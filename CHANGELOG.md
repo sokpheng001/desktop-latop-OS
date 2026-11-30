@@ -13,6 +13,12 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+- Version string set to `0.6.0-dev` for Phase 6 work
+
+### Planned
+- Phase 6 (v0.6.0): framebuffer on both boards, bitmap font and on-screen text console, keyboard input, a simple shell
+
 ## [0.5.0] - 2026-11-30
 
 Storage: the kernel finds and drives a disk on both boards (a virtio disk on QEMU `virt`, the SD
