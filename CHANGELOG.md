@@ -13,6 +13,12 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-30
+
+Storage: the kernel finds and drives a disk on both boards (a virtio disk on QEMU `virt`, the SD
+card on the Raspberry Pi 4) behind one block device layer, mounts a FAT32 volume, reads files
+from it, and loads a program from disk and runs it as a user process.
+
 ### Added
 - Device lookup in the Device Tree: `fdt_find_compatible` returns every enabled node with a given `compatible` string, with its first `reg` range (read with its parent's cell sizes) and interrupt cells
 - virtio-mmio driver (`drivers/virtio/`, from OASIS virtio 1.2, section 4.2): checks each slot's magic and version (only the modern interface), resets a block device, negotiates features (`VERSION_1`, read-only flag) and reads its capacity
@@ -36,12 +42,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Host tests for device lookup: a disabled node, a second compatible string, a bus with 32-bit cells, a device with a child node, and a prefix that must not match
 
 ### Changed
-- Version string set to `0.5.0-dev` for Phase 5 work
+- Version string set to `0.5.0`
 - Self-test kernels are also built with `KERNEL_SELFTEST` defined, so the normal kernel's boot-time program is left out of them
 - QEMU `virt` runs use the modern virtio-mmio interface (`-global virtio-mmio.force-legacy=false`)
-
-### Planned
-- Phase 5 (v0.5.0): virtio-blk driver (`virt`), SD card driver (`rpi4`), FAT32 read support and loading a program from disk
 
 ## [0.4.0] - 2026-11-27
 
@@ -173,7 +176,8 @@ First boot: OS-001 boots on QEMU `virt` and Raspberry Pi 4 (`raspi4b`) and print
 - `README.md`, `AUTHORS`, `.gitignore`
 - This changelog
 
-[Unreleased]: https://github.com/sokpheng001/desktop-latop-OS/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/sokpheng001/desktop-latop-OS/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/sokpheng001/desktop-latop-OS/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/sokpheng001/desktop-latop-OS/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/sokpheng001/desktop-latop-OS/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/sokpheng001/desktop-latop-OS/compare/v0.1.0...v0.2.0
