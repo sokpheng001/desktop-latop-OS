@@ -30,10 +30,14 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Read-only FAT32 (`fs/fat32.c`, from Microsoft's FAT32 specification, version 1.03): `fat32_mount` checks the boot sector, `fat32_find` looks up an 8.3 name (any letter case) in the root directory, `fat32_read` reads any byte range of a file by following its cluster chain. Values from the disk are checked before use, so a damaged volume makes a call fail instead of reading outside the volume or looping. The kernel mounts the first disk at boot (`FS:     FAT32 volume "OS-001 TEST" on vda`)
 - The disk boot runs read `HELLO.TXT` and `NOTES.TXT` from the test disk, whole and in 100-byte pieces, and check their sizes and Adler-32 checksums against the files in `tests/disk/`
 - `tests/fat32_test.sh`: host tests for the FAT32 reader on a volume made by `mkfat32`. Every file is read in pieces of every length from 1 to 1025 bytes; damaged boot sectors are refused, and broken or looping cluster chains, bad names and disk errors make calls fail
+- User programs on disk (`user/`): each `user/<name>.S` is assembled into a flat binary `<NAME>.BIN` and stored on the test disk. The first is `HELLO.BIN`, which prints a greeting and exits with its argument plus one
+- Program loading (`include/exec.h`, `kernel/exec.c`): `exec_file` reads a program file from a FAT32 volume and starts it with `user_spawn` in its own address space, with the permissions it is given; missing, empty, too-large files and directories are refused. A normal kernel starts `HELLO.BIN` from the boot disk once it is up (`Exec:   HELLO.BIN started from vda as program 1`)
+- The disk boot runs load `HELLO.BIN` from disk twice: with the console permission it prints and exits with the expected code; without it, it is refused printing but still runs. A missing program does not start and no memory is lost
 - Host tests for device lookup: a disabled node, a second compatible string, a bus with 32-bit cells, a device with a child node, and a prefix that must not match
 
 ### Changed
 - Version string set to `0.5.0-dev` for Phase 5 work
+- Self-test kernels are also built with `KERNEL_SELFTEST` defined, so the normal kernel's boot-time program is left out of them
 - QEMU `virt` runs use the modern virtio-mmio interface (`-global virtio-mmio.force-legacy=false`)
 
 ### Planned

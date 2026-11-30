@@ -9,12 +9,14 @@
 #include "arch.h"
 #include "block.h"
 #include "console.h"
+#include "exec.h"
 #include "fs/fat32.h"
 #include "hal.h"
 #include "heap.h"
 #include "kernel.h"
 #include "lib/kprintf.h"
 #include "mem.h"
+#include "perm.h"
 #include "selftest.h"
 #include "thread.h"
 #include "time.h"
@@ -27,6 +29,10 @@ extern char kernel_end[];
 
 /* The file system on the first disk, if it holds one. */
 static struct fat32 boot_fs;
+static bool boot_fs_mounted;
+
+/* The program started from the boot disk once the kernel is up. */
+#define FIRST_PROGRAM "HELLO.BIN"
 
 static void mount_boot_disk(void)
 {
@@ -34,11 +40,29 @@ static void mount_boot_disk(void)
 
 	if (!d)
 		return;
-	if (fat32_mount(&boot_fs, d) == 0)
+	boot_fs_mounted = fat32_mount(&boot_fs, d) == 0;
+	if (boot_fs_mounted)
 		kprintf("FS:     FAT32 volume \"%s\" on %s\n", boot_fs.label, d->name);
 	else
 		kprintf("FS:     no FAT32 volume on %s\n", d->name);
 }
+
+#if !defined(KERNEL_SELFTEST)
+/* Load the first program from the boot disk and start it, allowed to print only.
+ * Self-test kernels leave it out: they measure threads and memory themselves. */
+static void start_first_program(void)
+{
+	struct user_proc *p = NULL;
+
+	if (boot_fs_mounted)
+		p = exec_file(&boot_fs, FIRST_PROGRAM, 0, PERM_CONSOLE);
+	if (p)
+		kprintf("Exec:   %s started from %s as program %lu\n", FIRST_PROGRAM,
+			boot_fs.dev->name, (unsigned long)p->pid);
+	else
+		kprintf("Exec:   no %s to start\n", FIRST_PROGRAM);
+}
+#endif
 
 void kernel_main(uptr dtb)
 {
@@ -70,6 +94,9 @@ void kernel_main(uptr dtb)
 		(unsigned long)hal_counter_freq(), (unsigned long)time_uptime_ms());
 
 	selftest_run();
+#if !defined(KERNEL_SELFTEST)
+	start_first_program();
+#endif
 
 	/* Nothing else to do yet: sleep until the next interrupt, forever. */
 	for (;;)

@@ -100,6 +100,23 @@ disk_file() {
     echo "$1 $(wc -c < "tests/disk/$1" | tr -d ' ') bytes adler32 $sum"
 }
 
+# Name of the board's disk, as the kernel registers it.
+board_disk() {
+    case "$1" in
+    virt) echo vda ;;
+    rpi4) echo sd0 ;;
+    esac
+}
+
+# What user/hello.S prints when it runs.
+HELLO_BIN_LINE="Hello from HELLO.BIN, loaded from disk!"
+
+# A normal kernel (no self-test) starts HELLO.BIN from the disk once it is up.
+first_program_expect() {
+    printf '%s\n' "Exec:   HELLO.BIN started from $(board_disk "$1") as program" \
+        "$HELLO_BIN_LINE"
+}
+
 for run in $RUNS; do
     board=${run%%-*}
     variant=
@@ -110,8 +127,11 @@ for run in $RUNS; do
     machine_opts=
     expect=$(common_expect "$board")
     case "$variant" in
-    "") ;;
-    el2) machine_opts=",virtualization=on" ;;
+    "") expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")") ;;
+    el2)
+        machine_opts=",virtualization=on"
+        expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")")
+        ;;
     fault)
         make_args="$make_args KERNEL_TEST=fault"
         build_dir="build/$board-test-fault"
@@ -195,7 +215,9 @@ for run in $RUNS; do
         make_args="$make_args KERNEL_TEST=disk"
         build_dir="build/$board-test-disk"
         expect=$(printf '%s\n' "$expect" "Self-test: disk OK" \
-            "Self-test: FAT32 OK (volume \"OS-001 TEST\", $(disk_file HELLO.TXT), $(disk_file NOTES.TXT))")
+            "Self-test: FAT32 OK (volume \"OS-001 TEST\", $(disk_file HELLO.TXT), $(disk_file NOTES.TXT))" \
+            "$HELLO_BIN_LINE" "(hello.bin) denied console" \
+            "Self-test: exec OK (HELLO.BIN loaded from $(board_disk "$board") ran twice, exit code 42)")
         ;;
     heap)
         make_args="$make_args KERNEL_TEST=heap"

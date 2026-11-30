@@ -65,7 +65,7 @@ BUILD_DIR := build/$(BOARD)
 # Self-test kernels (kernel/selftest.c) build into their own directory.
 ifneq ($(KERNEL_TEST),)
 BUILD_DIR := build/$(BOARD)-test-$(KERNEL_TEST)
-CFLAGS    += -DKERNEL_TEST_$(shell echo '$(KERNEL_TEST)' | tr 'a-z-' 'A-Z_')
+CFLAGS    += -DKERNEL_SELFTEST -DKERNEL_TEST_$(shell echo '$(KERNEL_TEST)' | tr 'a-z-' 'A-Z_')
 endif
 LDSCRIPT  := board/$(BOARD)/linker.ld
 LDSCRIPTS := $(LDSCRIPT) arch/$(ARCH)/kernel.ld
@@ -98,6 +98,14 @@ DISK         := $(BUILD_DIR)/disk.img
 DISK_SECTORS := 131072
 DISK_TAIL    := 3
 DISK_FILES   := $(sort $(wildcard tests/disk/*.TXT))
+
+# User programs stored on the disk (user/README.md): user/<name>.S is assembled and
+# turned into the flat binary $(BUILD_DIR)/user/<NAME>.BIN, an upper-case 8.3 name.
+USER_SRCS := $(sort $(wildcard user/*.S))
+user_bin   = $(BUILD_DIR)/user/$(shell echo '$(basename $(notdir $(1)))' | tr 'a-z' 'A-Z').BIN
+USER_BINS := $(foreach s,$(USER_SRCS),$(call user_bin,$(s)))
+DISK_FILES += $(USER_BINS)
+
 QEMU_DTB  := $(if $(QEMU_DTS),$(BUILD_DIR)/qemu.dtb)
 
 # Files checked by format / check-format.
@@ -140,6 +148,18 @@ $(BUILD_DIR)/disk.img: $(MKFAT32) $(DISK_FILES)
 	$(call echo_cmd,MKFAT32,$@)
 	$(Q)mkdir -p $(dir $@)
 	$(Q)$(MKFAT32) $@ $(DISK_SECTORS) $(DISK_TAIL) $(DISK_FILES)
+
+# Assembled with the kernel's flags; only .text goes into the flat binary.
+define user_rule
+$(call user_bin,$(1)): $(1)
+	$$(call echo_cmd,AS,$(1))
+	$$(Q)mkdir -p $$(dir $$@)
+	$$(Q)$$(CC) $$(ASFLAGS) -MT $$@ -c $(1) -o $$(@:.BIN=.o)
+	$$(call echo_cmd,OBJCOPY,$$@)
+	$$(Q)$$(OBJCOPY) -O binary -j .text $$(@:.BIN=.o) $$@
+endef
+$(foreach s,$(USER_SRCS),$(eval $(call user_rule,$(s))))
+-include $(USER_BINS:.BIN=.d)
 
 $(BUILD_DIR)/qemu.dtb: $(QEMU_DTS)
 	$(call echo_cmd,DTC,$@)

@@ -11,6 +11,7 @@
 #include "arch.h"
 #include "block.h"
 #include "compiler.h"
+#include "exec.h"
 #include "fs/fat32.h"
 #include "hal.h"
 #include "heap.h"
@@ -254,6 +255,55 @@ static void selftest_fat32(void)
 		kprintf("Self-test: FAT32 FAILED\n");
 	if (buf)
 		pmm_free_page((uptr)buf);
+}
+#endif
+
+#if defined(KERNEL_TEST_DISK)
+/* user/hello.S exits with its argument plus one. */
+#define SELFTEST_EXEC_ARG   41u
+/* Yields to wait for a program to end before giving up. */
+#define SELFTEST_EXEC_SPINS 1000u
+
+/* Start name from fs and wait for it to end; its exit code, or -2 if it did not end. */
+static int selftest_exec_one(struct fat32 *fs, const char *name, u32 perms)
+{
+	struct user_proc *p = exec_file(fs, name, SELFTEST_EXEC_ARG, perms);
+
+	if (!p)
+		return -2;
+	for (u32 spins = 0; !p->exited && spins < SELFTEST_EXEC_SPINS; spins++)
+		thread_yield();
+
+	int code = p->exited ? p->exit_code : -2;
+
+	if (p->exited)
+		user_release(p);
+	return code;
+}
+
+/*
+ * Load HELLO.BIN (user/hello.S) from the first disk and run it twice: with the console
+ * permission, and without it (it must be refused printing, as the boot test checks, but
+ * still run). A missing file must not start, and no memory may be lost.
+ */
+static void selftest_exec(void)
+{
+	struct fat32 *fs = &selftest_fs;
+	usize pages_before = pmm_free_count() + heap_page_count();
+	bool ok = fat32_mount(fs, block_get(0)) == 0;
+	int with_console = ok ? selftest_exec_one(fs, "HELLO.BIN", PERM_CONSOLE) : -2;
+	int without = ok ? selftest_exec_one(fs, "hello.bin", PERM_NONE) : -2;
+
+	ok = ok && with_console == (int)SELFTEST_EXEC_ARG + 1 &&
+	     without == (int)SELFTEST_EXEC_ARG + 1 &&
+	     exec_file(fs, "MISSING.BIN", 0, PERM_CONSOLE) == NULL &&
+	     pmm_free_count() + heap_page_count() == pages_before;
+
+	if (ok)
+		kprintf("Self-test: exec OK (HELLO.BIN loaded from %s ran twice, exit code %d)\n",
+			fs->dev->name, with_console);
+	else
+		kprintf("Self-test: exec FAILED (exit codes %d and %d)\n", with_console, without);
 }
 #endif
 
@@ -632,6 +682,7 @@ void selftest_run(void)
 #if defined(KERNEL_TEST_DISK)
 	selftest_disk();
 	selftest_fat32();
+	selftest_exec();
 #endif
 #if defined(KERNEL_TEST_FAULT)
 	/* Must end in the exception handler's report, never return here. */
