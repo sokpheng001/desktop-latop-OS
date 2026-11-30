@@ -7,7 +7,9 @@
  */
 
 #include "arch.h"
+#include "block.h"
 #include "console.h"
+#include "fs/fat32.h"
 #include "hal.h"
 #include "heap.h"
 #include "kernel.h"
@@ -22,6 +24,21 @@
 /* Image bounds from the linker script (arch/aarch64/kernel.ld). */
 extern char kernel_start[];
 extern char kernel_end[];
+
+/* The file system on the first disk, if it holds one. */
+static struct fat32 boot_fs;
+
+static void mount_boot_disk(void)
+{
+	const struct block_dev *d = block_get(0);
+
+	if (!d)
+		return;
+	if (fat32_mount(&boot_fs, d) == 0)
+		kprintf("FS:     FAT32 volume \"%s\" on %s\n", boot_fs.label, d->name);
+	else
+		kprintf("FS:     no FAT32 volume on %s\n", d->name);
+}
 
 void kernel_main(uptr dtb)
 {
@@ -43,6 +60,7 @@ void kernel_main(uptr dtb)
 	heap_init();
 	thread_init();
 	hal_devices_init(dtb);
+	mount_boot_disk();
 	kprintf("Hello from OS-001!\n");
 
 	/* Each source is still disabled at the controller until a driver registers it. */

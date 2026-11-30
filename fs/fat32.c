@@ -1,0 +1,271 @@
+/*
+ * Project: OS-001
+ * Date: 2026-11-30
+ * Authors: kwan, oda, sokpheng001
+ *
+ * Read-only FAT32, written from Microsoft's "FAT32 File System Specification" (FAT:
+ * General Overview of On-Disk Format, version 1.03, 2000; section names below refer to
+ * it). Every value read from the disk is checked before it is used, so a damaged or
+ * hostile volume makes a call fail instead of reading outside the volume or looping.
+ */
+
+#include "fs/fat32.h"
+#include "lib/string.h"
+
+/* Boot sector and BPB fields: byte offsets ("Boot Sector and BPB"). */
+#define BPB_BYTS_PER_SEC 11u
+#define BPB_SEC_PER_CLUS 13u
+#define BPB_RSVD_SEC_CNT 14u
+#define BPB_NUM_FATS	 16u
+#define BPB_ROOT_ENT_CNT 17u
+#define BPB_TOT_SEC16	 19u
+#define BPB_FAT_SZ16	 22u
+#define BPB_TOT_SEC32	 32u
+#define BPB_FAT_SZ32	 36u
+#define BPB_ROOT_CLUS	 44u
+#define BS_VOL_LAB	 71u
+#define BS_SIGNATURE	 510u
+#define BS_LABEL_LEN	 11u
+
+/* Largest cluster the specification allows (32 KiB). */
+#define FAT32_MAX_CLUSTER_BYTES 32768u
+/* Fewer data clusters than this makes a volume FAT12 or FAT16 ("FAT Type Determination"). */
+#define FAT32_MIN_CLUSTERS	65525u
+
+/* FAT entries ("FAT Data Structure"): only the low 28 bits count. */
+#define FAT_ENTRY_SIZE	    4u
+#define FAT_ENTRY_MASK	    0x0fffffffu
+#define FAT_EOC_MIN	    0x0ffffff8u /* this value or above ends a chain */
+#define FAT_FIRST_CLUSTER   2u
+#define FAT_ENTRIES_PER_SEC (FAT32_SECTOR_SIZE / FAT_ENTRY_SIZE)
+
+/* Directory entries ("FAT Directory Structure"). */
+#define DIR_ENTRY_SIZE	    32u
+#define DIR_NAME_LEN	    11u
+#define DIR_ATTR	    11u
+#define DIR_FST_CLUS_HI	    20u
+#define DIR_FST_CLUS_LO	    26u
+#define DIR_FILE_SIZE	    28u
+#define DIR_END		    0x00u /* this entry and all after it are free */
+#define DIR_FREE	    0xe5u /* this entry is free */
+#define ATTR_DIRECTORY	    0x10u
+#define ATTR_VOLUME_ID	    0x08u
+#define ATTR_LONG_NAME	    0x0fu /* long-name part, ignored: only short names are matched */
+#define ATTR_LONG_NAME_MASK 0x3fu
+
+static u32 le16(const u8 *p)
+{
+	return (u32)p[0] | (u32)p[1] << 8;
+}
+
+static u32 le32(const u8 *p)
+{
+	return le16(p) | le16(p + 2) << 16;
+}
+
+/* Make sector the one held in fs->buf. */
+static int load(struct fat32 *fs, u64 sector)
+{
+	if (fs->cached == sector)
+		return 0;
+	if (block_read(fs->dev, sector, fs->buf, 1) != 0) {
+		fs->cached = FAT32_NO_SECTOR;
+		return -1;
+	}
+	fs->cached = sector;
+	return 0;
+}
+
+static bool cluster_valid(const struct fat32 *fs, u32 cluster)
+{
+	return cluster >= FAT_FIRST_CLUSTER && cluster - FAT_FIRST_CLUSTER < fs->clusters;
+}
+
+static u64 cluster_sector(const struct fat32 *fs, u32 cluster)
+{
+	return fs->data_start + (u64)(cluster - FAT_FIRST_CLUSTER) * fs->sec_per_clus;
+}
+
+/*
+ * The cluster after cluster in its chain. Returns 1 and sets *next, 0 at the end of the
+ * chain, or -1 if the entry points outside the volume (free, reserved or bad clusters
+ * included) or the FAT cannot be read.
+ */
+static int next_cluster(struct fat32 *fs, u32 cluster, u32 *next)
+{
+	if (load(fs, fs->fat_start + cluster / FAT_ENTRIES_PER_SEC) != 0)
+		return -1;
+
+	u32 v = le32(fs->buf + cluster % FAT_ENTRIES_PER_SEC * FAT_ENTRY_SIZE) & FAT_ENTRY_MASK;
+
+	if (v >= FAT_EOC_MIN)
+		return 0;
+	if (!cluster_valid(fs, v))
+		return -1;
+	*next = v;
+	return 1;
+}
+
+int fat32_mount(struct fat32 *fs, const struct block_dev *dev)
+{
+	fs->dev = dev;
+	fs->cached = FAT32_NO_SECTOR;
+	if (!dev || dev->sector_size != FAT32_SECTOR_SIZE || load(fs, 0) != 0)
+		return -1;
+
+	const u8 *b = fs->buf;
+	u32 spc = b[BPB_SEC_PER_CLUS];
+	u32 rsvd = le16(b + BPB_RSVD_SEC_CNT);
+	u32 nfats = b[BPB_NUM_FATS];
+	u32 fat_sz = le32(b + BPB_FAT_SZ32);
+	u64 total = le16(b + BPB_TOT_SEC16) ? le16(b + BPB_TOT_SEC16) : le32(b + BPB_TOT_SEC32);
+	u64 data_start = rsvd + (u64)nfats * fat_sz;
+
+	/* A FAT32 volume has no fixed root directory and no 16-bit FAT size ("Boot Sector
+	 * and BPB"). */
+	if (b[BS_SIGNATURE] != 0x55 || b[BS_SIGNATURE + 1] != 0xaa ||
+	    le16(b + BPB_BYTS_PER_SEC) != FAT32_SECTOR_SIZE || spc == 0 || (spc & (spc - 1)) ||
+	    spc * FAT32_SECTOR_SIZE > FAT32_MAX_CLUSTER_BYTES || rsvd == 0 || nfats == 0 ||
+	    le16(b + BPB_ROOT_ENT_CNT) != 0 || le16(b + BPB_FAT_SZ16) != 0 || fat_sz == 0 ||
+	    total > dev->sectors || data_start >= total)
+		return -1;
+
+	u64 clusters = (total - data_start) / spc;
+
+	/* Every data cluster, plus the two reserved entries, must have a FAT entry. */
+	if (clusters < FAT32_MIN_CLUSTERS || clusters > FAT_EOC_MIN - FAT_FIRST_CLUSTER ||
+	    (u64)fat_sz * FAT_ENTRIES_PER_SEC < clusters + FAT_FIRST_CLUSTER)
+		return -1;
+
+	fs->sec_per_clus = spc;
+	fs->fat_start = rsvd;
+	fs->data_start = (u32)data_start;
+	fs->clusters = (u32)clusters;
+	fs->root_cluster = le32(b + BPB_ROOT_CLUS);
+	if (!cluster_valid(fs, fs->root_cluster))
+		return -1;
+
+	usize n = BS_LABEL_LEN;
+
+	while (n > 0 && b[BS_VOL_LAB + n - 1] == ' ')
+		n--;
+	memcpy(fs->label, b + BS_VOL_LAB, n);
+	fs->label[n] = '\0';
+	return 0;
+}
+
+/* "hello.txt" -> "HELLO   TXT"; -1 if name is not a plain 8.3 name. */
+static int short_name(const char *name, u8 out[DIR_NAME_LEN])
+{
+	usize i = 0, len = 0, limit = 8;
+
+	memset(out, ' ', DIR_NAME_LEN);
+	for (const char *p = name; *p; p++) {
+		char c = *p;
+
+		if (c == '.') {
+			if (i >= 8 || len == 0)
+				return -1; /* a second dot, or no base name */
+			i = 8;
+			len = 0;
+			limit = 3;
+			continue;
+		}
+		if (c >= 'a' && c <= 'z')
+			c = (char)(c - 'a' + 'A');
+		if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') ||
+		    len == limit)
+			return -1;
+		out[i + len++] = (u8)c;
+	}
+	return out[0] != ' ' && !(i == 8 && len == 0) ? 0 : -1;
+}
+
+static bool name_equal(const u8 *a, const u8 *b)
+{
+	for (usize i = 0; i < DIR_NAME_LEN; i++)
+		if (a[i] != b[i])
+			return false;
+	return true;
+}
+
+int fat32_find(struct fat32 *fs, const char *name, struct fat32_file *out)
+{
+	u8 want[DIR_NAME_LEN];
+
+	if (short_name(name, want) != 0)
+		return -1;
+
+	u32 cluster = fs->root_cluster;
+
+	/* A chain longer than the volume has clusters must contain a loop. */
+	for (u32 walked = 0; walked < fs->clusters; walked++) {
+		for (u32 s = 0; s < fs->sec_per_clus; s++) {
+			if (load(fs, cluster_sector(fs, cluster) + s) != 0)
+				return -1;
+			for (u32 off = 0; off < FAT32_SECTOR_SIZE; off += DIR_ENTRY_SIZE) {
+				const u8 *e = fs->buf + off;
+				u32 attr = e[DIR_ATTR];
+
+				if (e[0] == DIR_END)
+					return -1;
+				if (e[0] == DIR_FREE ||
+				    (attr & ATTR_LONG_NAME_MASK) == ATTR_LONG_NAME ||
+				    (attr & ATTR_VOLUME_ID))
+					continue;
+				if (!name_equal(e, want))
+					continue;
+				out->first_cluster =
+				    le16(e + DIR_FST_CLUS_HI) << 16 | le16(e + DIR_FST_CLUS_LO);
+				out->size = le32(e + DIR_FILE_SIZE);
+				out->directory = (attr & ATTR_DIRECTORY) != 0;
+				return 0;
+			}
+		}
+		if (next_cluster(fs, cluster, &cluster) != 1)
+			return -1; /* end of the directory, or a damaged chain */
+	}
+	return -1;
+}
+
+long fat32_read(struct fat32 *fs, const struct fat32_file *f, u32 offset, void *buf, u32 len)
+{
+	if (offset >= f->size || len == 0)
+		return 0;
+	if (len > f->size - offset)
+		len = f->size - offset;
+
+	u32 cluster_bytes = fs->sec_per_clus * FAT32_SECTOR_SIZE;
+	u32 cluster = f->first_cluster;
+
+	if (!cluster_valid(fs, cluster))
+		return -1;
+	/* Walk to the cluster holding offset; the file size bounds the walk. */
+	for (u32 skip = offset / cluster_bytes; skip > 0; skip--)
+		if (next_cluster(fs, cluster, &cluster) != 1)
+			return -1;
+
+	u8 *dst = buf;
+	u32 pos = offset % cluster_bytes; /* byte position inside the current cluster */
+	u32 copied = 0;
+
+	while (copied < len) {
+		u32 in_sector = pos % FAT32_SECTOR_SIZE;
+		u32 n = FAT32_SECTOR_SIZE - in_sector;
+
+		if (n > len - copied)
+			n = len - copied;
+		if (load(fs, cluster_sector(fs, cluster) + pos / FAT32_SECTOR_SIZE) != 0)
+			return -1;
+		memcpy(dst + copied, fs->buf + in_sector, n);
+		copied += n;
+		pos += n;
+		/* The chain must go on as long as the file size says there is more. */
+		if (pos == cluster_bytes && copied < len) {
+			if (next_cluster(fs, cluster, &cluster) != 1)
+				return -1;
+			pos = 0;
+		}
+	}
+	return (long)copied;
+}

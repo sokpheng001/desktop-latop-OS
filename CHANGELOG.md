@@ -27,6 +27,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `rpi4-disk` boot run: the disk self-test now runs on the SD card too
 - The disk boot runs also check the host's disk image file: the sectors the self-test wrote must be at its end, so a driver that writes to the wrong place cannot pass by reading its own mistake back
 - `tests/mkfat32.c`: host tool (from Microsoft's FAT32 specification, version 1.03) that builds the test disk as a FAT32 file system holding the files in `tests/disk/` (`HELLO.TXT`, and `NOTES.TXT` spanning several clusters), written sparse; it leaves the last sectors outside the file system for the disk self-test. macOS `fsck_msdos` reports the image clean
+- Read-only FAT32 (`fs/fat32.c`, from Microsoft's FAT32 specification, version 1.03): `fat32_mount` checks the boot sector, `fat32_find` looks up an 8.3 name (any letter case) in the root directory, `fat32_read` reads any byte range of a file by following its cluster chain. Values from the disk are checked before use, so a damaged volume makes a call fail instead of reading outside the volume or looping. The kernel mounts the first disk at boot (`FS:     FAT32 volume "OS-001 TEST" on vda`)
+- The disk boot runs read `HELLO.TXT` and `NOTES.TXT` from the test disk, whole and in 100-byte pieces, and check their sizes and Adler-32 checksums against the files in `tests/disk/`
+- `tests/fat32_test.sh`: host tests for the FAT32 reader on a volume made by `mkfat32`. Every file is read in pieces of every length from 1 to 1025 bytes; damaged boot sectors are refused, and broken or looping cluster chains, bad names and disk errors make calls fail
 - Host tests for device lookup: a disabled node, a second compatible string, a bus with 32-bit cells, a device with a child node, and a prefix that must not match
 
 ### Changed

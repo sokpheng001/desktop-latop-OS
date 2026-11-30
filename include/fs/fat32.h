@@ -1,0 +1,70 @@
+/*
+ * Project: OS-001
+ * Date: 2026-11-30
+ * Authors: kwan, oda, sokpheng001
+ *
+ * FAT32 file system, read-only: mount a volume on a block device, find a file in the
+ * root directory by its 8.3 name and read it.
+ */
+
+#ifndef OS001_FS_FAT32_H
+#define OS001_FS_FAT32_H
+
+#include "block.h"
+#include "compiler.h"
+#include "types.h"
+
+#ifndef __ASSEMBLY__
+
+/* The only sector size supported: the one every disk driver here uses. */
+#define FAT32_SECTOR_SIZE 512u
+
+/* Volume label: 11 characters, trailing spaces removed, plus the terminating NUL. */
+#define FAT32_LABEL_SIZE 12u
+
+/* struct fat32's cached field when its buffer holds no sector. */
+#define FAT32_NO_SECTOR (~(u64)0)
+
+/* A mounted volume. All fields are set by fat32_mount. */
+struct fat32 {
+	const struct block_dev *dev;
+	u32 sec_per_clus; /* sectors per cluster (a power of two) */
+	u32 fat_start;	  /* first sector of the first FAT */
+	u32 data_start;	  /* first sector of cluster 2 */
+	u32 clusters;	  /* data clusters: valid numbers are 2 .. clusters + 1 */
+	u32 root_cluster; /* first cluster of the root directory */
+	char label[FAT32_LABEL_SIZE];
+	u64 cached; /* sector held in buf, or FAT32_NO_SECTOR */
+	u8 buf[FAT32_SECTOR_SIZE] ATTR_ALIGNED(16);
+};
+
+/* A file found by fat32_find. */
+struct fat32_file {
+	u32 first_cluster; /* 0 for an empty file */
+	u32 size;	   /* bytes */
+	bool directory;
+};
+
+/*
+ * Check the FAT32 boot sector on dev and fill in *fs. Returns 0, or -1 if the device
+ * cannot be read or does not hold a valid FAT32 volume of FAT32_SECTOR_SIZE sectors.
+ */
+int fat32_mount(struct fat32 *fs, const struct block_dev *dev);
+
+/*
+ * Look up name ("HELLO.TXT", any letter case) in the root directory. Returns 0 and
+ * fills *out, or -1 if the name is not a valid 8.3 name, is not there, or the
+ * directory cannot be read.
+ */
+int fat32_find(struct fat32 *fs, const char *name, struct fat32_file *out);
+
+/*
+ * Copy up to len bytes of file f starting at byte offset into buf. Returns the number
+ * of bytes copied (0 at or past the end of the file), or -1 if the file's cluster
+ * chain is damaged or the device reports an error.
+ */
+long fat32_read(struct fat32 *fs, const struct fat32_file *f, u32 offset, void *buf, u32 len);
+
+#endif /* !__ASSEMBLY__ */
+
+#endif /* OS001_FS_FAT32_H */

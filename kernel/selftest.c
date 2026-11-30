@@ -11,6 +11,7 @@
 #include "arch.h"
 #include "block.h"
 #include "compiler.h"
+#include "fs/fat32.h"
 #include "hal.h"
 #include "heap.h"
 #include "irq.h"
@@ -186,6 +187,71 @@ static void selftest_disk(void)
 			d->name, SELFTEST_DISK_RUN);
 	else
 		kprintf("Self-test: disk FAILED (disks=%d)\n", block_count());
+	if (buf)
+		pmm_free_page((uptr)buf);
+}
+/* Adler-32 of len bytes, continuing from sum (start with 1); RFC 1950, section 8.2. */
+#define SELFTEST_ADLER_MOD 65521u
+static u32 adler32(u32 sum, const u8 *p, usize len)
+{
+	u32 a = sum & 0xffffu, b = sum >> 16;
+
+	for (usize i = 0; i < len; i++) {
+		a = (a + p[i]) % SELFTEST_ADLER_MOD;
+		b = (b + a) % SELFTEST_ADLER_MOD;
+	}
+	return b << 16 | a;
+}
+
+/* Bytes per read when NOTES.TXT is read piece by piece: not a divisor of the sector size,
+ * so reads start and end inside sectors and some cross cluster boundaries. */
+#define SELFTEST_FAT32_CHUNK 100u
+
+static struct fat32 selftest_fs;
+
+/*
+ * Mount the first disk, read HELLO.TXT (looked up in lower case) whole and NOTES.TXT
+ * (several clusters) both whole and in pieces, and check that a missing file, a bad
+ * name and a read past the end fail. The checksums printed are compared with the
+ * files in tests/disk/ by tests/boot_test.sh.
+ */
+static void selftest_fat32(void)
+{
+	struct fat32 *fs = &selftest_fs;
+	struct fat32_file hello, notes, f;
+	u8 *buf = (u8 *)pmm_alloc_page();
+	u32 hello_sum = 1, notes_sum = 1, piece_sum = 1;
+	bool ok = buf && fat32_mount(fs, block_get(0)) == 0;
+
+	ok = ok && fat32_find(fs, "hello.txt", &hello) == 0 && !hello.directory &&
+	     hello.size <= PMM_PAGE_SIZE &&
+	     fat32_read(fs, &hello, 0, buf, PMM_PAGE_SIZE) == hello.size;
+	if (ok)
+		hello_sum = adler32(hello_sum, buf, hello.size);
+
+	ok = ok && fat32_find(fs, "NOTES.TXT", &notes) == 0 &&
+	     notes.size > fs->sec_per_clus * FAT32_SECTOR_SIZE && notes.size <= PMM_PAGE_SIZE &&
+	     fat32_read(fs, &notes, 0, buf, notes.size) == notes.size;
+	if (ok)
+		notes_sum = adler32(notes_sum, buf, notes.size);
+	for (u32 off = 0; ok && off < notes.size; off += SELFTEST_FAT32_CHUNK) {
+		u32 want = notes.size - off < SELFTEST_FAT32_CHUNK ? notes.size - off
+								   : SELFTEST_FAT32_CHUNK;
+
+		ok = fat32_read(fs, &notes, off, buf, SELFTEST_FAT32_CHUNK) == want;
+		if (ok)
+			piece_sum = adler32(piece_sum, buf, want);
+	}
+	ok = ok && piece_sum == notes_sum && fat32_read(fs, &notes, notes.size, buf, 1) == 0 &&
+	     fat32_find(fs, "MISSING.TXT", &f) != 0 && fat32_find(fs, "NOTES.TXT.X", &f) != 0 &&
+	     fat32_find(fs, "TOOLONGNAME.TXT", &f) != 0;
+
+	if (ok)
+		kprintf("Self-test: FAT32 OK (volume \"%s\", HELLO.TXT %u bytes adler32 %x, "
+			"NOTES.TXT %u bytes adler32 %x)\n",
+			fs->label, hello.size, hello_sum, notes.size, notes_sum);
+	else
+		kprintf("Self-test: FAT32 FAILED\n");
 	if (buf)
 		pmm_free_page((uptr)buf);
 }
@@ -565,6 +631,7 @@ void selftest_run(void)
 #endif
 #if defined(KERNEL_TEST_DISK)
 	selftest_disk();
+	selftest_fat32();
 #endif
 #if defined(KERNEL_TEST_FAULT)
 	/* Must end in the exception handler's report, never return here. */

@@ -70,7 +70,7 @@ endif
 LDSCRIPT  := board/$(BOARD)/linker.ld
 LDSCRIPTS := $(LDSCRIPT) arch/$(ARCH)/kernel.ld
 
-SRC_DIRS  := arch/$(ARCH) board/$(BOARD) kernel lib
+SRC_DIRS  := arch/$(ARCH) board/$(BOARD) kernel lib fs
 # Each board lists the drivers it needs in board/<board>/board.mk (DRIVERS := pl011 ...).
 DRIVERS   :=
 -include board/$(BOARD)/board.mk
@@ -101,7 +101,7 @@ DISK_FILES   := $(sort $(wildcard tests/disk/*.TXT))
 QEMU_DTB  := $(if $(QEMU_DTS),$(BUILD_DIR)/qemu.dtb)
 
 # Files checked by format / check-format.
-FMT_FILES := $(shell find arch board kernel drivers lib include tests \
+FMT_FILES := $(shell find arch board kernel drivers fs lib include tests \
 		-type f \( -name '*.c' -o -name '*.h' \) 2>/dev/null | sort)
 
 # ---------------------------------------------------------------------------

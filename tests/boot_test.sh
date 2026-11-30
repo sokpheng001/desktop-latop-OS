@@ -84,9 +84,20 @@ common_expect() {
         "Timer:  100 Hz tick"
     case "$1" in
     virt) printf '%s\n' "Disk:   virtio block device at 0x" "131072 sectors (65536 KiB)" \
-        "virtio: 32 slots, 1 in use" ;;
-    rpi4) printf '%s\n' "Disk:   SD card (SDSC) at 0x" "131072 sectors (65536 KiB)" ;;
+        "virtio: 32 slots, 1 in use" 'FS:     FAT32 volume "OS-001 TEST" on vda' ;;
+    rpi4) printf '%s\n' "Disk:   SD card (SDSC) at 0x" "131072 sectors (65536 KiB)" \
+        'FS:     FAT32 volume "OS-001 TEST" on sd0' ;;
     esac
+}
+
+# "NAME SIZE bytes adler32 SUM" for a file in tests/disk/, as the FAT32 self-test prints
+# it after reading the file from the disk: Adler-32 from RFC 1950, section 8.2.
+disk_file() {
+    sum=$(od -An -v -tu1 "tests/disk/$1" |
+        awk 'BEGIN { a = 1; b = 0 }
+             { for (i = 1; i <= NF; i++) { a = (a + $i) % 65521; b = (b + a) % 65521 } }
+             END { printf "%x", b * 65536 + a }')
+    echo "$1 $(wc -c < "tests/disk/$1" | tr -d ' ') bytes adler32 $sum"
 }
 
 for run in $RUNS; do
@@ -183,7 +194,8 @@ for run in $RUNS; do
     disk)
         make_args="$make_args KERNEL_TEST=disk"
         build_dir="build/$board-test-disk"
-        expect=$(printf '%s\n' "$expect" "Self-test: disk OK")
+        expect=$(printf '%s\n' "$expect" "Self-test: disk OK" \
+            "Self-test: FAT32 OK (volume \"OS-001 TEST\", $(disk_file HELLO.TXT), $(disk_file NOTES.TXT))")
         ;;
     heap)
         make_args="$make_args KERNEL_TEST=heap"
@@ -253,10 +265,10 @@ for run in $RUNS; do
             missing=${missing#"${missing%%[![:space:]]*}"}
         fi
     fi
-        # The sectors the disk self-test wrote must be at the end of the image file itself,
+    # The sectors the disk self-test wrote must be at the end of the image file itself,
     # not just read back the same (which a wrong address would also do): byte o of
     # sector s holds (s * 31 + o * 7 + 1) mod 256, as in kernel/selftest.c.
-        if [ "$variant" = disk ] && ! tail -c 1536 "$build_dir/disk.img" | od -An -v -tu1 |
+    if [ "$variant" = disk ] && ! tail -c 1536 "$build_dir/disk.img" | od -An -v -tu1 |
         awk -v first=$(($(wc -c < "$build_dir/disk.img") / 512 - 3)) \
             '{ for (i = 1; i <= NF; i++) { s = first + int(n / 512); o = n % 512;
                    if ($i != (s * 31 + o * 7 + 1) % 256) bad = 1; n++ } }
