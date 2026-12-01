@@ -189,14 +189,24 @@ static bool name_equal(const u8 *a, const u8 *b)
 	return true;
 }
 
-int fat32_find(struct fat32 *fs, const char *name, struct fat32_file *out)
+/* Fill *out from directory entry e. */
+static void entry_file(const u8 *e, struct fat32_file *out)
 {
-	u8 want[DIR_NAME_LEN];
+	out->first_cluster = le16(e + DIR_FST_CLUS_HI) << 16 | le16(e + DIR_FST_CLUS_LO);
+	out->size = le32(e + DIR_FILE_SIZE);
+	out->directory = (e[DIR_ATTR] & ATTR_DIRECTORY) != 0;
+}
 
-	if (short_name(name, want) != 0)
-		return -1;
-
+/*
+ * Walk the root directory's files and directories (not free entries, long-name parts or
+ * the volume label). Stops at the one whose name is want, or if want is NULL at the
+ * index-th, and copies its entry to entry. Returns 0 if found, 1 if the directory ended
+ * first, -1 on a read error or a damaged chain.
+ */
+static int root_entry(struct fat32 *fs, const u8 *want, u32 index, u8 entry[DIR_ENTRY_SIZE])
+{
 	u32 cluster = fs->root_cluster;
+	u32 seen = 0;
 
 	/* A chain longer than the volume has clusters must contain a loop. */
 	for (u32 walked = 0; walked < fs->clusters; walked++) {
@@ -208,24 +218,55 @@ int fat32_find(struct fat32 *fs, const char *name, struct fat32_file *out)
 				u32 attr = e[DIR_ATTR];
 
 				if (e[0] == DIR_END)
-					return -1;
+					return 1;
 				if (e[0] == DIR_FREE ||
 				    (attr & ATTR_LONG_NAME_MASK) == ATTR_LONG_NAME ||
 				    (attr & ATTR_VOLUME_ID))
 					continue;
-				if (!name_equal(e, want))
-					continue;
-				out->first_cluster =
-				    le16(e + DIR_FST_CLUS_HI) << 16 | le16(e + DIR_FST_CLUS_LO);
-				out->size = le32(e + DIR_FILE_SIZE);
-				out->directory = (attr & ATTR_DIRECTORY) != 0;
-				return 0;
+				if (want ? name_equal(e, want) : seen++ == index) {
+					memcpy(entry, e, DIR_ENTRY_SIZE);
+					return 0;
+				}
 			}
 		}
-		if (next_cluster(fs, cluster, &cluster) != 1)
-			return -1; /* end of the directory, or a damaged chain */
+		int r = next_cluster(fs, cluster, &cluster);
+
+		if (r != 1)
+			return r == 0 ? 1 : -1; /* chain ended (no end marker), or damaged */
 	}
 	return -1;
+}
+
+int fat32_find(struct fat32 *fs, const char *name, struct fat32_file *out)
+{
+	u8 want[DIR_NAME_LEN], e[DIR_ENTRY_SIZE];
+
+	if (short_name(name, want) != 0 || root_entry(fs, want, 0, e) != 0)
+		return -1;
+	entry_file(e, out);
+	return 0;
+}
+
+int fat32_readdir(struct fat32 *fs, u32 index, char name[FAT32_NAME_SIZE], struct fat32_file *out)
+{
+	u8 e[DIR_ENTRY_SIZE];
+	int r = root_entry(fs, NULL, index, e);
+
+	if (r != 0)
+		return r;
+	entry_file(e, out);
+
+	/* "HELLO   TXT" -> "HELLO.TXT": base and extension without their padding. */
+	usize n = 0;
+
+	for (usize i = 0; i < 8 && e[i] != ' '; i++)
+		name[n++] = (char)e[i];
+	if (e[8] != ' ')
+		name[n++] = '.';
+	for (usize i = 8; i < DIR_NAME_LEN && e[i] != ' '; i++)
+		name[n++] = (char)e[i];
+	name[n] = '\0';
+	return 0;
 }
 
 long fat32_read(struct fat32 *fs, const struct fat32_file *f, u32 offset, void *buf, u32 len)

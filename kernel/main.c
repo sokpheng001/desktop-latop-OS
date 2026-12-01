@@ -20,6 +20,7 @@
 #include "mem.h"
 #include "perm.h"
 #include "selftest.h"
+#include "shell.h"
 #include "thread.h"
 #include "time.h"
 #include "version.h"
@@ -50,19 +51,24 @@ static void mount_boot_disk(void)
 }
 
 #if !defined(KERNEL_SELFTEST)
-/* Load the first program from the boot disk and start it, allowed to print only.
- * Self-test kernels leave it out: they measure threads and memory themselves. */
-static void start_first_program(void)
+/* Load the first program from the boot disk and run it, allowed to print only, then
+ * wait for it to end so its output comes before the shell's. Self-test kernels leave
+ * this and the shell out: they measure threads and memory themselves. */
+static void run_first_program(void)
 {
 	struct user_proc *p = NULL;
 
 	if (boot_fs_mounted)
 		p = exec_file(&boot_fs, FIRST_PROGRAM, 0, PERM_CONSOLE);
-	if (p)
-		kprintf("Exec:   %s started from %s as program %lu\n", FIRST_PROGRAM,
-			boot_fs.dev->name, (unsigned long)p->pid);
-	else
+	if (!p) {
 		kprintf("Exec:   no %s to start\n", FIRST_PROGRAM);
+		return;
+	}
+	kprintf("Exec:   %s started from %s as program %lu\n", FIRST_PROGRAM, boot_fs.dev->name,
+		(unsigned long)p->pid);
+	while (!p->exited)
+		thread_yield();
+	user_release(p);
 }
 #endif
 
@@ -104,10 +110,11 @@ void kernel_main(uptr dtb)
 
 	selftest_run();
 #if !defined(KERNEL_SELFTEST)
-	start_first_program();
-#endif
-
-	/* Nothing else to do yet: sleep until the next interrupt, forever. */
+	run_first_program();
+	shell_run(boot_fs_mounted ? &boot_fs : NULL);
+#else
+	/* Nothing else to do: sleep until the next interrupt, forever. */
 	for (;;)
 		arch_wait_for_interrupt();
+#endif
 }

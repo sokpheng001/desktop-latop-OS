@@ -97,6 +97,15 @@ static bool bytes_equal(const u8 *a, const u8 *b, usize n)
 	return true;
 }
 
+static bool str_equal(const char *a, const char *b)
+{
+	while (*a && *a == *b) {
+		a++;
+		b++;
+	}
+	return *a == *b;
+}
+
 static struct fat32 fs;
 
 static bool mounts(void)
@@ -178,6 +187,28 @@ static void test_boot_sector(void)
 	check(!mounts(), "mount: succeeded although the disk cannot be read");
 	fail_reads = false;
 	check(mounts(), "mount: the undamaged volume is refused after the tests");
+}
+
+static void test_readdir(void)
+{
+	static const char *const want[] = {"HELLO.TXT", "NOTES.TXT"};
+	char name[FAT32_NAME_SIZE];
+	struct fat32_file f, g;
+	u32 n = 0;
+
+	while (fat32_readdir(&fs, n, name, &f) == 0) {
+		check(n < 2 && str_equal(name, want[n]), "readdir: wrong name or order");
+		check(n >= 2 || (fat32_find(&fs, name, &g) == 0 &&
+				 g.first_cluster == f.first_cluster && g.size == f.size),
+		      "readdir: entry differs from what find gives");
+		n++;
+	}
+	check(n == 2, "readdir: wrong number of entries");
+	check(fat32_readdir(&fs, n, name, &f) == 1, "readdir: no clean end after the last entry");
+	fail_reads = true;
+	fs.cached = FAT32_NO_SECTOR;
+	check(fat32_readdir(&fs, 0, name, &f) < 0, "readdir: succeeded although the disk failed");
+	fail_reads = false;
 }
 
 static void test_names(void)
@@ -288,6 +319,12 @@ static void test_chains(void)
 	 * clusters. */
 	check(reads <= 2u * (u64)fs.clusters * fs.sec_per_clus + 2u,
 	      "chains: a looping directory was walked more often than the volume has clusters");
+	{
+		char name[FAT32_NAME_SIZE];
+
+		check(fat32_readdir(&fs, 0, name, &f) < 0,
+		      "chains: listing a looping directory did not fail");
+	}
 	memcpy(root, root_saved, FAT32_SECTOR_SIZE);
 	put32(fat_entry(fs.root_cluster), root_link);
 	fs.cached = FAT32_NO_SECTOR;
@@ -318,6 +355,7 @@ int main(int argc, char **argv)
 		  bytes_equal((const u8 *)fs.label, (const u8 *)"OS-001 TEST", 11),
 	      "mount: wrong volume label");
 	test_files(argv[2]);
+	test_readdir();
 	test_names();
 	test_chains();
 	test_boot_sector();

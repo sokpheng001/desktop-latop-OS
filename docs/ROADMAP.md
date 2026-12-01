@@ -60,7 +60,7 @@ Coarse items (later phases) are split into small steps before work on them start
 - [x] Framebuffer on `rpi4`: mailbox framebuffer from the VideoCore firmware
 - [x] Bitmap font and on-screen text console
 - [x] Keyboard input (virtio-input on `virt`; USB later)
-- [ ] Simple shell
+- [x] Simple shell
 
 ## Phase 7 — x86_64 PCs (v0.7.0)
 First target: a PC virtual machine in VMware Workstation, then a real laptop (ASUS ROG

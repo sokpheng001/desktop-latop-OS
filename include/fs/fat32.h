@@ -58,6 +58,16 @@ int fat32_mount(struct fat32 *fs, const struct block_dev *dev);
  */
 int fat32_find(struct fat32 *fs, const char *name, struct fat32_file *out);
 
+/* "NAME.EXT" plus the terminating NUL. */
+#define FAT32_NAME_SIZE 13u
+
+/*
+ * The index-th file or directory in the root directory (0 is the first), in directory
+ * order. Returns 0 and fills name ("HELLO.TXT") and *out, 1 if the directory has no
+ * more entries, or -1 if it cannot be read.
+ */
+int fat32_readdir(struct fat32 *fs, u32 index, char name[FAT32_NAME_SIZE], struct fat32_file *out);
+
 /*
  * Copy up to len bytes of file f starting at byte offset into buf. Returns the number
  * of bytes copied (0 at or past the end of the file), or -1 if the file's cluster

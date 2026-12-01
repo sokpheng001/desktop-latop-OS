@@ -4,14 +4,14 @@
 #
 # Types text on a running QEMU's keyboard through its QMP socket (QMP command
 # "send-key", US layout: Shift is pressed for capitals and shifted symbols).
-# Usage: send_keys.py SOCKET TEXT   ("\n" in TEXT is the Enter key)
+# Usage: send_keys.py SOCKET TEXT   ("\n" in TEXT is Enter, "\b" is Backspace)
 
 import json
 import socket
 import sys
 
 # Characters typed without Shift, and the key each needs (QEMU "qcode" names).
-PLAIN = {" ": "spc", "\n": "ret", "\t": "tab", "-": "minus", "=": "equal",
+PLAIN = {" ": "spc", "\n": "ret", "\t": "tab", "\b": "backspace", "-": "minus", "=": "equal",
          "[": "bracket_left", "]": "bracket_right", ";": "semicolon",
          "'": "apostrophe", "`": "grave_accent", "\\": "backslash", ",": "comma",
          ".": "dot", "/": "slash"}
@@ -36,7 +36,7 @@ def keys_for(c):
 
 
 def main():
-    sock_path, text = sys.argv[1], sys.argv[2].replace("\\n", "\n")
+    sock_path, text = sys.argv[1], sys.argv[2].replace("\\n", "\n").replace("\\b", "\b")
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.settimeout(10)
     s.connect(sock_path)

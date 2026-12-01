@@ -35,6 +35,8 @@
 #          a program that gave up the console permission is refused printing;
 #          a server answers two clients by message and a send to a program that
 #          ends without receiving fails
+#   shell  the normal kernel (virt): commands typed at its shell through QMP must give
+#          the right answers (version, ls, cat, run with an argument, echo, unknown)
 #   keyboard self-test kernel (make KERNEL_TEST=keyboard, virt only): once it is
 #          ready, a line typed through QMP (tests/send_keys.py) must come back exactly
 #   disk   self-test kernel (make KERNEL_TEST=disk): the test disk's
@@ -51,13 +53,18 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 PYTHON=${PYTHON:-python3}
 
 # What the keyboard run types: capitals and shifted symbols exercise Shift.
 KEYS_TEXT='Hello, OS-001! a+b=(c) "ok"? [x]_y'
+
+# The shell's prompt (include/shell.h), and the commands the shell run types ("\b" is
+# Backspace: "echo Hi theX\bre" must print "Hi there").
+SHELL_PROMPT="os-001> "
+SHELL_INPUT='version\nls\ncat HELLO.TXT\nrun HELLO.BIN 41\necho Hi theX\bre\nbogus\n'
 
 # Screen mode of both boards (board/*/board.h), the console's character cell height and
 # background color (include/fbcon.h), and the banner the kernel prints first.
@@ -140,9 +147,10 @@ board_disk() {
 HELLO_BIN_LINE="Hello from HELLO.BIN, loaded from disk!"
 
 # A normal kernel (no self-test) starts HELLO.BIN from the disk once it is up.
+# ...waits for it to end, then starts the shell.
 first_program_expect() {
     printf '%s\n' "Exec:   HELLO.BIN started from $(board_disk "$1") as program" \
-        "$HELLO_BIN_LINE"
+        "$HELLO_BIN_LINE" "Shell:  type help for the commands" "$SHELL_PROMPT"
 }
 
 for run in $RUNS; do
@@ -151,6 +159,8 @@ for run in $RUNS; do
     case "$run" in *-*) variant=${run#*-} ;; esac
 
     make_args="BOARD=$board"
+    type_when=
+    type_text=
     build_dir="build/$board"
     machine_opts=
     expect=$(common_expect "$board")
@@ -239,7 +249,19 @@ for run in $RUNS; do
             "[user] send to an ended program failed" \
             "Self-test: user mode OK")
         ;;
+    shell)
+        # The normal kernel: commands typed at its shell must give these answers.
+        type_when="$SHELL_PROMPT"
+        type_text="$SHELL_INPUT"
+        # (ls also lists HELLO.BIN with its size: added once it is built, below.)
+        expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")" \
+            "${SHELL_PROMPT}version" "$BANNER" \
+            "      99  HELLO.TXT" "    2372  NOTES.TXT" "3 files" \
+            "Hello from the OS-001 test disk!" "[HELLO.BIN exited with code 42]" "Hi there")
+        ;;
     keyboard)
+        type_when="Self-test: keyboard ready"
+        type_text="$KEYS_TEXT\n"
         make_args="$make_args KERNEL_TEST=keyboard"
         build_dir="build/$board-test-keyboard"
         expect=$(printf '%s\n' "$expect" "Self-test: keyboard ready" \
@@ -295,6 +317,11 @@ for run in $RUNS; do
         status=1
         continue
     fi
+    if [ "$variant" = shell ]; then
+        expect=$(printf '%s\n' "$expect" \
+            "$(printf '%8s  HELLO.BIN' "$(wc -c < "$build_dir/user/HELLO.BIN" | tr -d ' ')")" \
+            "bogus: unknown command or wrong arguments (try help)")
+    fi
 
     # shellcheck disable=SC2086 # qemu_args holds several words on purpose
     # QMP socket for screen dumps; a short relative path (Unix socket paths are limited).
@@ -308,11 +335,10 @@ for run in $RUNS; do
     waited=0
     typed=
     while [ "$waited" -lt "$BOOT_TIMEOUT" ] && ! grep -qF -- "$last" "$log"; do
-        # The keyboard self-test reads a line: type it once the kernel is ready.
-        if [ "$variant" = keyboard ] && [ -z "$typed" ] &&
-            grep -qF "Self-test: keyboard ready" "$log"; then
+        # Runs that read the keyboard: type their input once the kernel is ready for it.
+        if [ -n "$type_when" ] && [ -z "$typed" ] && grep -qF -- "$type_when" "$log"; then
             typed=1
-            $PYTHON tests/send_keys.py "$qmp" "$KEYS_TEXT\n" > "$LOG_DIR/keys-$run.log" 2>&1 ||
+            $PYTHON tests/send_keys.py "$qmp" "$type_text" > "$LOG_DIR/keys-$run.log" 2>&1 ||
                 echo "  NOTE    boot $run: typing failed (see $LOG_DIR/keys-$run.log)"
         fi
         sleep 1
