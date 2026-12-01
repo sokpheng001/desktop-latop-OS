@@ -19,7 +19,10 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 - `pc` board (x86_64 PCs with UEFI, `make BOARD=pc`, rules in `board/pc/pc.mk`), built with clang and lld-link
 - OS-001 UEFI loader (`boot/uefi/`, from the UEFI 2.10 specification): a PE32+ application installed as `\EFI\BOOT\BOOTX64.EFI` in an EFI system partition folder. It programs COM1 directly through x86 port I/O, reports itself, the UEFI version, the firmware vendor and the free memory from the memory map, shows its name on the firmware's screen console, and stops the firmware's watchdog. `make BOARD=pc run` boots it in QEMU `q35` with OVMF
-- `pc` boot run: OVMF must start the loader and its report must appear on COM1
+- The loader reads `\OS001\KERNEL.ELF` from its own disk (Loaded Image and Simple File System protocols), checks the ELF headers, takes the pages at the kernel's physical addresses from the firmware and copies its segments there, records the screen from the Graphics Output Protocol, leaves the firmware (`ExitBootServices`, retried once if the memory map changed) and jumps to the kernel with a `struct boot_info` (`include/arch/x86_64/boot_info.h`): the memory map in five simple region types, the kernel's range and the framebuffer
+- First x86_64 kernel (`arch/x86_64/`): entered in long mode at 2 MiB on its own stack, it checks the boot information and reports the kernel range, usable RAM, the other memory by type and the screen on COM1 through `kprintf`. Built with clang for x86_64 ELF and linked with `ld.lld`
+- 16550 UART driver (`drivers/uart16550/`, from the PC16550D datasheet), shared by the loader and the kernel; x86 port I/O helpers (`include/arch/x86_64/io.h`)
+- `pc` boot run: OVMF must start the loader, the loader must load and start the kernel, and the kernel must report 900-1024 MiB of usable RAM out of QEMU's 1 GiB and a screen from UEFI
 - CI installs clang, lld, QEMU for x86 and OVMF, and builds `BOARD=pc`
 
 ### Planned

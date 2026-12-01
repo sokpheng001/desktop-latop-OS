@@ -1,0 +1,88 @@
+/*
+ * Project: OS-001
+ * Date: 2026-12-01
+ * Authors: kwan, oda, sokpheng001
+ *
+ * First C code of the x86_64 kernel: checks what the UEFI loader handed over, reports
+ * it on COM1 through kprintf, and stops. The CPU setup, memory and interrupts of the
+ * portable kernel follow in the next steps of the port.
+ */
+
+#include "arch/x86_64/boot_info.h"
+#include "compiler.h"
+#include "drivers/uart16550.h"
+#include "lib/kprintf.h"
+#include "version.h"
+
+#define COM1 UART16550_COM1
+
+static void serial_sink(char c, void *ctx)
+{
+	(void)ctx;
+	if (c == '\n')
+		uart16550_putc(COM1, '\r');
+	uart16550_putc(COM1, c);
+}
+
+static const char *const region_names[] = {
+    [BOOT_MEM_USABLE] = "usable",
+    [BOOT_MEM_LOADER] = "kernel and loader",
+    [BOOT_MEM_ACPI_RECLAIM] = "ACPI tables",
+    [BOOT_MEM_ACPI_NVS] = "ACPI firmware",
+    [BOOT_MEM_RESERVED] = "reserved",
+};
+
+void x86_start(const struct boot_info *bi) ATTR_NORETURN;
+
+void x86_start(const struct boot_info *bi)
+{
+	uart16550_init(COM1);
+	kprintf_set_output(serial_sink, NULL);
+	kprintf("\n%s %s\n", OS001_NAME, OS001_VERSION);
+	kprintf("Board:  pc (x86_64, UEFI)\n");
+
+	if (!bi || bi->magic != BOOT_INFO_MAGIC || bi->nregions > BOOT_INFO_MAX_REGIONS) {
+		kprintf("Boot:   no valid boot information from the loader, halting\n");
+		for (;;)
+			__asm__ volatile("cli; hlt");
+	}
+	kprintf("Kernel: %p - %p\n", (void *)bi->kernel_base, (void *)bi->kernel_end);
+
+	u64 usable = 0, total = 0;
+	u32 nusable = 0;
+
+	for (u32 i = 0; i < bi->nregions; i++) {
+		const struct boot_mem_region *r = &bi->regions[i];
+
+		total += r->size;
+		if (r->type == BOOT_MEM_USABLE) {
+			usable += r->size;
+			nusable++;
+		}
+	}
+	kprintf("RAM:    %lu MiB usable in %u regions (memory map: %u regions, %lu MiB)\n",
+		(unsigned long)(usable >> 20), nusable, bi->nregions, (unsigned long)(total >> 20));
+	/* The rest, one line per type (a real PC has dozens of small regions). */
+	for (u32 type = BOOT_MEM_LOADER; type <= BOOT_MEM_RESERVED; type++) {
+		u64 bytes = 0;
+		u32 n = 0;
+
+		for (u32 i = 0; i < bi->nregions; i++)
+			if (bi->regions[i].type == type) {
+				bytes += bi->regions[i].size;
+				n++;
+			}
+		if (n)
+			kprintf("        %s: %lu KiB in %u region%s\n", region_names[type],
+				(unsigned long)(bytes >> 10), n, n == 1 ? "" : "s");
+	}
+	if (bi->fb.format != BOOT_FB_NONE)
+		kprintf("Screen: %ux%u, 32-bit %s pixels at %p (from UEFI)\n", bi->fb.width,
+			bi->fb.height, bi->fb.format == BOOT_FB_XRGB8888 ? "XRGB" : "XBGR",
+			(void *)bi->fb.base);
+	else
+		kprintf("Screen: none from UEFI\n");
+	kprintf("Hello from OS-001 on x86_64!\n");
+	for (;;)
+		__asm__ volatile("cli; hlt");
+}

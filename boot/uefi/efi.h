@@ -19,9 +19,23 @@ typedef void *efi_handle;
 typedef u16 efi_char16;
 
 /* Status codes (Appendix D): errors have the top bit set. */
-#define EFI_SUCCESS	     0ull
-#define EFI_ERROR_BIT	     (1ull << 63)
-#define EFI_BUFFER_TOO_SMALL (EFI_ERROR_BIT | 5)
+#define EFI_SUCCESS	      0ull
+#define EFI_ERROR_BIT	      (1ull << 63)
+#define EFI_BUFFER_TOO_SMALL  (EFI_ERROR_BIT | 5)
+#define EFI_INVALID_PARAMETER (EFI_ERROR_BIT | 2)
+
+/* Protocols are identified by GUIDs (Appendix A). */
+struct efi_guid {
+	u32 data1;
+	u16 data2;
+	u16 data3;
+	u8 data4[8];
+};
+
+/* AllocatePages (7.2): where, and as what type of memory. */
+#define EFI_ALLOCATE_ANY_PAGES 0u /* anywhere */
+#define EFI_ALLOCATE_ADDRESS   2u /* exactly at the given address */
+#define EFI_LOADER_DATA	       2u /* memory type for what the loader allocates */
 
 /* Every table starts with this header (4.2). */
 struct efi_table_header {
@@ -56,7 +70,13 @@ struct efi_memory_descriptor {
 	u64 attribute;
 };
 
+/* Memory types (7.2, EFI_MEMORY_TYPE). */
+#define EFI_LOADER_CODE		1u
+#define EFI_BOOT_SERVICES_CODE	3u
+#define EFI_BOOT_SERVICES_DATA	4u
 #define EFI_CONVENTIONAL_MEMORY 7u /* free RAM */
+#define EFI_ACPI_RECLAIM_MEMORY 9u
+#define EFI_ACPI_MEMORY_NVS	10u
 #define EFI_PAGE_SIZE		4096ull
 
 /* Boot Services table (4.4): function pointers in the order the specification lists. */
@@ -64,7 +84,7 @@ struct efi_boot_services {
 	struct efi_table_header hdr;
 	void *raise_tpl;
 	void *restore_tpl;
-	void *allocate_pages;
+	efi_status (*allocate_pages)(u32 type, u32 memory_type, u64 pages, u64 *address);
 	void *free_pages;
 	efi_status (*get_memory_map)(u64 *map_size, struct efi_memory_descriptor *map, u64 *map_key,
 				     u64 *descriptor_size, u32 *descriptor_version);
@@ -79,7 +99,8 @@ struct efi_boot_services {
 	void *install_protocol_interface;
 	void *reinstall_protocol_interface;
 	void *uninstall_protocol_interface;
-	void *handle_protocol;
+	efi_status (*handle_protocol)(efi_handle handle, const struct efi_guid *protocol,
+				      void **interface);
 	void *reserved;
 	void *register_protocol_notify;
 	void *locate_handle;
@@ -89,7 +110,7 @@ struct efi_boot_services {
 	void *start_image;
 	void *exit;
 	void *unload_image;
-	void *exit_boot_services;
+	efi_status (*exit_boot_services)(efi_handle image, u64 map_key);
 	void *get_next_monotonic_count;
 	void *stall;
 	efi_status (*set_watchdog_timer)(u64 timeout_seconds, u64 code, u64 data_size,
@@ -101,7 +122,8 @@ struct efi_boot_services {
 	void *open_protocol_information;
 	void *protocols_per_handle;
 	void *locate_handle_buffer;
-	void *locate_protocol;
+	efi_status (*locate_protocol)(const struct efi_guid *protocol, void *registration,
+				      void **interface);
 	void *install_multiple_protocol_interfaces;
 	void *uninstall_multiple_protocol_interfaces;
 	void *calculate_crc32;
@@ -125,6 +147,75 @@ struct efi_system_table {
 	struct efi_boot_services *boot_services;
 	u64 number_of_table_entries;
 	void *configuration_table;
+};
+
+/* Loaded Image Protocol (9.1): which device the loader itself was read from. */
+#define EFI_LOADED_IMAGE_PROTOCOL_GUID                                                             \
+	{0x5b1b31a1, 0x9562, 0x11d2, {0x8e, 0x3f, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}}
+
+struct efi_loaded_image {
+	u32 revision;
+	efi_handle parent_handle;
+	struct efi_system_table *system_table;
+	efi_handle device_handle;
+	/* more fields follow that the loader does not use */
+};
+
+/* Simple File System Protocol (13.4) and File Protocol (13.5). */
+#define EFI_SIMPLE_FILE_SYSTEM_PROTOCOL_GUID                                                       \
+	{0x964e5b22, 0x6459, 0x11d2, {0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}}
+
+struct efi_file;
+
+struct efi_simple_file_system {
+	u64 revision;
+	efi_status (*open_volume)(struct efi_simple_file_system *self, struct efi_file **root);
+};
+
+#define EFI_FILE_MODE_READ 1ull
+
+struct efi_file {
+	u64 revision;
+	efi_status (*open)(struct efi_file *self, struct efi_file **file, const efi_char16 *name,
+			   u64 mode, u64 attributes);
+	efi_status (*close)(struct efi_file *self);
+	void *delete_file;
+	/* *size: bytes wanted in, bytes read out (0 at the end of the file). */
+	efi_status (*read)(struct efi_file *self, u64 *size, void *buffer);
+	/* more functions follow that the loader does not use */
+};
+
+/* Graphics Output Protocol (12.9): the screen as a linear framebuffer. */
+#define EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID                                                          \
+	{0x9042a9de, 0x23dc, 0x4a38, {0x96, 0xfb, 0x7a, 0xde, 0xd0, 0x80, 0x51, 0x6a}}
+
+/* Pixel formats (EFI_GRAPHICS_PIXEL_FORMAT). */
+#define EFI_PIXEL_RGB_RESERVED_8BIT 0u /* bytes red, green, blue, unused */
+#define EFI_PIXEL_BGR_RESERVED_8BIT 1u /* bytes blue, green, red, unused */
+
+struct efi_gop_mode_info {
+	u32 version;
+	u32 horizontal_resolution;
+	u32 vertical_resolution;
+	u32 pixel_format;
+	u32 pixel_masks[4];
+	u32 pixels_per_scan_line;
+};
+
+struct efi_gop_mode {
+	u32 max_mode;
+	u32 mode;
+	struct efi_gop_mode_info *info;
+	u64 size_of_info;
+	u64 frame_buffer_base;
+	u64 frame_buffer_size;
+};
+
+struct efi_graphics_output {
+	void *query_mode;
+	void *set_mode;
+	void *blt;
+	struct efi_gop_mode *mode;
 };
 
 #endif /* OS001_BOOT_EFI_H */

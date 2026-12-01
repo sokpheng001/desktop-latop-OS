@@ -35,8 +35,9 @@
 #          a program that gave up the console permission is refused printing;
 #          a server answers two clients by message and a send to a program that
 #          ends without receiving fails
-#   pc     (board) x86_64 PC: OVMF firmware must start the OS-001 UEFI loader, which
-#          reports itself, the firmware and its memory map on COM1
+#   pc     (board) x86_64 PC: OVMF firmware must start the OS-001 UEFI loader, which must
+#          load the kernel, leave the firmware and start it; the kernel must report the
+#          memory map and screen it was handed, on COM1
 #   shell  the normal kernel (virt): commands typed at its shell through QMP must give
 #          the right answers (version, ls, cat, run with an argument, echo, unknown)
 #   keyboard self-test kernel (make KERNEL_TEST=keyboard, virt only): once it is
@@ -120,12 +121,15 @@ board_pages() {
 # Lines every kernel must print; the kernel must always end up at EL1. Both boards
 # also boot with the 64 MiB FAT32 test disk from the Makefile and must find it.
 common_expect() {
-    # pc: so far only the UEFI loader runs; it reports itself and the firmware (OVMF's
-    # vendor string varies: "EDK II" from Homebrew, "Debian distribution of EDK II").
+    # pc: OVMF starts our UEFI loader, which loads the kernel at 2 MiB, leaves the
+    # firmware and starts it; the kernel reports what it was handed. (OVMF's vendor string
+    # varies: "EDK II" from Homebrew, "Debian distribution of EDK II".)
     if [ "$1" = pc ]; then
         printf '%s\n' "$(sed -n 's/^#define OS001_NAME *"\(.*\)"/\1/p' include/version.h) UEFI loader" \
-            "UEFI:   2." ", firmware " "EDK II" " MiB free in " \
-            "Loader: no kernel to start yet, halting"
+            "UEFI:   2." ", firmware " "EDK II" 'Loader: kernel \OS001\KERNEL.ELF, ' \
+            ", entry 0x0000000000200000" "Loader: left UEFI, starting the kernel" "$BANNER" \
+            "Board:  pc (x86_64, UEFI)" "Kernel: 0x0000000000200000 - " " MiB usable in " \
+            "Screen: " " pixels at 0x" "(from UEFI)" "Hello from OS-001 on x86_64!"
         return
     fi
     printf '%s\n' "Board:  $(board_name "$1")" "EL:     1" "$(board_ram "$1")" \
@@ -411,6 +415,15 @@ for run in $RUNS; do
              END { exit (bad || n != 1536) }'; then
         missing=$(printf '%s\n' "$missing" "the written sectors at the end of $build_dir/disk.img")
         missing=${missing#"${missing%%[![:space:]]*}"}
+    fi
+    # pc: the kernel must see nearly all of QEMU's 1 GiB as usable (the firmware keeps a
+    # few MiB), so a memory map turned into the wrong region types cannot pass.
+    if [ "$board" = pc ]; then
+        mib=$(tr -d '\r' < "$log" | sed -n 's/^RAM: *\([0-9]*\) MiB usable in .*/\1/p' | head -n 1)
+        if [ -z "$mib" ] || [ "$mib" -lt 900 ] || [ "$mib" -gt 1024 ]; then
+            missing=$(printf '%s\n' "$missing" "900-1024 MiB usable RAM (got ${mib:-none})")
+            missing=${missing#"${missing%%[![:space:]]*}"}
+        fi
     fi
     if [ -n "$screen_bad" ]; then
         missing=$(printf '%s\n' "$missing" "the boot messages on screen: $screen_bad")

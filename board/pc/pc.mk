@@ -9,6 +9,7 @@
 
 CLANG	 ?= clang
 LLD_LINK ?= lld-link
+LD_LLD	 ?= ld.lld
 QEMU_X86 ?= qemu-system-x86_64
 
 # UEFI firmware for QEMU (OVMF, from EDK II): Homebrew's QEMU ships it; on Debian it is
@@ -25,9 +26,17 @@ BUILD_DIR := build/pc
 ESP	  := $(BUILD_DIR)/esp
 LOADER	  := $(ESP)/EFI/BOOT/BOOTX64.EFI
 
-LOADER_SRCS := $(sort $(wildcard boot/uefi/*.c))
-LOADER_OBJS := $(patsubst %,$(BUILD_DIR)/%.o,$(LOADER_SRCS))
-DEPS	    := $(LOADER_OBJS:.o=.d)
+KERNEL	  := $(ESP)/OS001/KERNEL.ELF
+ELF	  := $(BUILD_DIR)/os001.elf
+
+# The loader shares the COM1 driver with the kernel; each is compiled for its own target.
+LOADER_SRCS := $(sort $(wildcard boot/uefi/*.c)) drivers/uart16550/uart16550.c
+LOADER_OBJS := $(patsubst %,$(BUILD_DIR)/loader/%.o,$(LOADER_SRCS))
+
+KERNEL_SRCS := $(sort $(wildcard arch/x86_64/*.S arch/x86_64/*.c)) lib/kprintf.c lib/string.c \
+	       drivers/uart16550/uart16550.c
+KERNEL_OBJS := $(patsubst %,$(BUILD_DIR)/kernel/%.o,$(KERNEL_SRCS))
+DEPS	    := $(LOADER_OBJS:.o=.d) $(KERNEL_OBJS:.o=.d)
 
 # -mno-red-zone and -mgeneral-regs-only: firmware interrupt handlers may run on our
 # stack, and the loader must not depend on SSE state. -fshort-wchar: UEFI strings are
@@ -37,12 +46,41 @@ UEFI_CFLAGS := -target x86_64-unknown-windows -std=c17 -ffreestanding -fno-built
 	       -O2 -Wall -Wextra -Werror -ffile-prefix-map=$(CURDIR)=. \
 	       -Iinclude -Iboot/uefi -MMD -MP $(CFLAGS_EXTRA)
 
-all: $(LOADER)
+# The kernel: an ELF executable linked at physical 2 MiB (arch/x86_64/kernel.ld), loaded
+# there by the loader. No red zone and no SSE in the kernel (interrupts will use the
+# stack; FPU state is not saved).
+KERNEL_CFLAGS := -target x86_64-unknown-elf -std=c17 -ffreestanding -fno-builtin \
+		 -fno-stack-protector -fno-pic -fno-pie -mno-red-zone -mgeneral-regs-only \
+		 -mcmodel=small -O2 -g -Wall -Wextra -Werror -ffile-prefix-map=$(CURDIR)=. \
+		 -Iinclude -MMD -MP $(CFLAGS_EXTRA)
+KERNEL_LDFLAGS := -nostdlib -static -z max-page-size=4096 --build-id=none \
+		  -T arch/x86_64/kernel.ld
 
-$(BUILD_DIR)/boot/uefi/%.c.o: boot/uefi/%.c
+all: $(LOADER) $(KERNEL)
+
+$(BUILD_DIR)/loader/%.c.o: %.c
 	$(call echo_cmd,CC,$<)
 	$(Q)mkdir -p $(dir $@)
 	$(Q)$(CLANG) $(UEFI_CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/kernel/%.c.o: %.c
+	$(call echo_cmd,CC,$<)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(CLANG) $(KERNEL_CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/kernel/%.S.o: %.S
+	$(call echo_cmd,AS,$<)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(CLANG) $(KERNEL_CFLAGS) -D__ASSEMBLY__ -c $< -o $@
+
+$(ELF): $(KERNEL_OBJS) arch/x86_64/kernel.ld
+	$(call echo_cmd,LD,$@)
+	$(Q)$(LD_LLD) $(KERNEL_LDFLAGS) -o $@ $(KERNEL_OBJS)
+
+$(KERNEL): $(ELF)
+	$(call echo_cmd,INSTALL,$@)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)cp $< $@
 
 $(LOADER): $(LOADER_OBJS)
 	$(call echo_cmd,LD,$@)
@@ -51,7 +89,8 @@ $(LOADER): $(LOADER_OBJS)
 		-out:$@ $(LOADER_OBJS)
 
 # q35: a PCI Express PC. The ESP folder is served as a FAT disk (QEMU's vvfat); OVMF
-# boots \EFI\BOOT\BOOTX64.EFI from it, the path for removable media.
+# boots \EFI\BOOT\BOOTX64.EFI from it, the path for removable media; the loader then
+# reads \OS001\KERNEL.ELF from the same disk.
 QEMU_ARGS := -M q35 -m 1G -nic none \
 	     -drive if=pflash,format=raw,readonly=on,file=$(OVMF) \
 	     -drive format=raw,file=fat:rw:$(ESP)

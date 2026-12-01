@@ -67,7 +67,7 @@ First target: a PC virtual machine in VMware Workstation, then a real laptop (AS
 Zephyrus) booted from a USB stick. Development and tests use QEMU's `q35` PC with UEFI
 firmware (OVMF). No legacy BIOS.
 - [x] `pc` board and x86_64 toolchain (clang + lld): our own UEFI loader (`BOOTX64.EFI`) started by OVMF in QEMU `q35` reports itself, the firmware and the memory map on COM1
-- [ ] The loader loads the x86_64 kernel, leaves the firmware (memory map and screen handed over) and the kernel prints on the serial port
+- [x] The loader loads the x86_64 kernel, leaves the firmware (memory map and screen handed over) and the kernel prints on the serial port
 - [ ] CPU setup: GDT, IDT, exceptions reported like on AArch64
 - [ ] Memory: UEFI memory map into the page allocator; page tables with the kernel mapped least-privilege
 - [ ] Interrupts and timer: local APIC timer and I/O APIC behind the HAL
