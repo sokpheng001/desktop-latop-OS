@@ -51,6 +51,7 @@ from `board/rpi4/qemu.dts` for the Pi (QEMU fills in the memory node). Self-test
 |---|---|
 | `virt`, `rpi4` | Normal boot on both boards; console, GIC and timer come up; every run must find the 64 MiB FAT32 test disk (virtio on `virt`, SD card on `rpi4`) and mount its volume; the normal `virt`, `virt-el2` and `rpi4` kernels then load `HELLO.BIN` from the disk and run it |
 | `virt`, `virt-el2`, `rpi4` (screen) | The kernel sets up the screen (QEMU's `ramfb` through `fw_cfg` on `virt`, the firmware framebuffer through the mailbox on `rpi4`) and shows its boot messages there; a screen dump taken through QMP (`tests/screen_check.py`) must be 1024x768, its first three text lines (empty, banner, board) must match the host's rendering by `fbcon_test` pixel for pixel, and the strip below the last line must be the background color |
+| `pc` | x86_64 PC (QEMU `q35`): OVMF UEFI firmware must start our loader from the EFI system partition folder, and the loader's report (banner, UEFI version and vendor, free memory from the memory map) must appear on COM1; the PC is emulated, so it gets `PC_BOOT_TIMEOUT` (40 s) |
 | `virt-el2` | `virt` with virtualization: entered at EL2, the kernel drops to EL1 (the Pi is always entered at EL2) |
 | `virt-fault`, `rpi4-fault` | A breakpoint reaches the exception vectors and is reported (EC `0x3c`) |
 | `virt-abort`, `rpi4-abort` | With the MMU on, a load from an unmapped address is reported as a data abort, level 1 translation fault, with FAR = that address |

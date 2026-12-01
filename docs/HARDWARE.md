@@ -51,6 +51,7 @@ No legacy BIOS. Pi firmware or UEFI only.
 ```
 arch/<cpu>/      CPU-specific: boot assembly, exceptions, MMU
 board/<board>/   Board-specific: addresses, HAL implementation
+boot/uefi/       The UEFI loader for x86_64 PCs (BOOTX64.EFI)
 kernel/          Portable core: never touches hardware directly
 drivers/         Device drivers
 fs/              File systems (FAT32), on top of the block device layer

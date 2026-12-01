@@ -35,6 +35,8 @@
 #          a program that gave up the console permission is refused printing;
 #          a server answers two clients by message and a send to a program that
 #          ends without receiving fails
+#   pc     (board) x86_64 PC: OVMF firmware must start the OS-001 UEFI loader, which
+#          reports itself, the firmware and its memory map on COM1
 #   shell  the normal kernel (virt): commands typed at its shell through QMP must give
 #          the right answers (version, ls, cat, run with an argument, echo, unknown)
 #   keyboard self-test kernel (make KERNEL_TEST=keyboard, virt only): once it is
@@ -53,9 +55,16 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
+QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
+# x86 PCs are emulated (not virtualized) and boot through UEFI firmware: allow longer.
+PC_BOOT_TIMEOUT=${PC_BOOT_TIMEOUT:-40}
+# UEFI firmware for the pc runs (the same search as board/pc/pc.mk).
+OVMF=${OVMF:-$(for f in /opt/homebrew/share/qemu/edk2-x86_64-code.fd \
+    /usr/local/share/qemu/edk2-x86_64-code.fd /usr/share/qemu/edk2-x86_64-code.fd \
+    /usr/share/ovmf/OVMF.fd /usr/share/OVMF/OVMF.fd; do [ -f "$f" ] && echo "$f" && break; done)}
 PYTHON=${PYTHON:-python3}
 
 # What the keyboard run types: capitals and shifted symbols exercise Shift.
@@ -111,6 +120,13 @@ board_pages() {
 # Lines every kernel must print; the kernel must always end up at EL1. Both boards
 # also boot with the 64 MiB FAT32 test disk from the Makefile and must find it.
 common_expect() {
+    # pc: so far only the UEFI loader runs; it reports itself and the firmware.
+    if [ "$1" = pc ]; then
+        printf '%s\n' "$(sed -n 's/^#define OS001_NAME *"\(.*\)"/\1/p' include/version.h) UEFI loader" \
+            "UEFI:   2." ", firmware EDK II" " MiB free in " \
+            "Loader: no kernel to start yet, halting"
+        return
+    fi
     printf '%s\n' "Board:  $(board_name "$1")" "EL:     1" "$(board_ram "$1")" \
         "$(board_pages "$1")" "MMU:    on, caches on" "Hello from OS-001!" \
         "Timer:  100 Hz tick"
@@ -159,13 +175,16 @@ for run in $RUNS; do
     case "$run" in *-*) variant=${run#*-} ;; esac
 
     make_args="BOARD=$board"
+    qemu_cmd=$QEMU
+    timeout=$BOOT_TIMEOUT
+    [ "$board" = pc ] && timeout=$PC_BOOT_TIMEOUT
     type_when=
     type_text=
     build_dir="build/$board"
     machine_opts=
     expect=$(common_expect "$board")
     case "$variant" in
-    "") expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")") ;;
+    "") [ "$board" = pc ] || expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")") ;;
     el2)
         machine_opts=",virtualization=on"
         expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")")
@@ -301,6 +320,11 @@ for run in $RUNS; do
               -device virtio-keyboard-device" ;;
     rpi4) qemu_args="-M raspi4b$machine_opts -kernel $build_dir/kernel8.img -dtb $build_dir/qemu.dtb
               -drive if=sd,format=raw,file=$build_dir/disk.img" ;;
+    pc)
+        # OVMF boots the loader from the EFI system partition folder (board/pc/pc.mk).
+        qemu_cmd=$QEMU_X86
+        qemu_args="-M q35 -m 1G -nic none -drive if=pflash,format=raw,readonly=on,file=$OVMF
+              -drive format=raw,file=fat:rw:$build_dir/esp" ;;
     *)
         echo "  FAIL    boot $run: unknown board '$board'"
         status=1
@@ -327,14 +351,14 @@ for run in $RUNS; do
     # QMP socket for screen dumps; a short relative path (Unix socket paths are limited).
     qmp="$LOG_DIR/qmp-$run.sock"
     rm -f "$qmp"
-    $QEMU $qemu_args -display none -monitor none -serial "file:$log" \
+    $qemu_cmd $qemu_args -display none -monitor none -serial "file:$log" \
         -qmp "unix:$qmp,server=on,wait=off" 2> "$LOG_DIR/qemu-$run.err" &
     pid=$!
 
     last=$(printf '%s\n' "$expect" | tail -n 1)
     waited=0
     typed=
-    while [ "$waited" -lt "$BOOT_TIMEOUT" ] && ! grep -qF -- "$last" "$log"; do
+    while [ "$waited" -lt "$timeout" ] && ! grep -qF -- "$last" "$log"; do
         # Runs that read the keyboard: type their input once the kernel is ready for it.
         if [ -n "$type_when" ] && [ -z "$typed" ] && grep -qF -- "$type_when" "$log"; then
             typed=1
@@ -349,7 +373,7 @@ for run in $RUNS; do
     # banner, the board) must match the host's rendering pixel for pixel, and the strip
     # below the last whole line must have the background color.
     screen_bad=
-    if [ -z "$variant" ] || [ "$variant" = el2 ]; then
+    if [ "$board" != pc ] && { [ -z "$variant" ] || [ "$variant" = el2 ]; }; then
         ref="$LOG_DIR/screen-ref-$board.ppm"
         if build/host/fbcon_test render "$ref" $SCREEN_W $SCREEN_H "" "$BANNER" \
             "Board:  $(board_name "$board")"; then
@@ -394,7 +418,7 @@ for run in $RUNS; do
     if [ -z "$missing" ]; then
         echo "  PASS    boot $run"
     else
-        echo "  FAIL    boot $run: missing within ${BOOT_TIMEOUT}s:"
+        echo "  FAIL    boot $run: missing within ${timeout}s:"
         printf '%s\n' "$missing" | sed 's/^/          - /'
         echo "          console output:"
         sed 's/^/          | /' "$log"

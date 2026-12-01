@@ -16,12 +16,17 @@ KERNEL_TEST   ?=
 QEMU          ?= qemu-system-aarch64
 CLANG_FORMAT  ?= clang-format
 
-BOARDS := virt rpi4
+BOARDS := virt rpi4 pc
 ifeq ($(filter $(BOARD),$(BOARDS)),)
 $(error Unknown BOARD '$(BOARD)'. Supported: $(BOARDS))
 endif
 
+# pc: x86_64 PCs with UEFI (board/pc/pc.mk); the others are AArch64.
+ifeq ($(BOARD),pc)
+ARCH := x86_64
+else
 ARCH := aarch64
+endif
 
 # ---------------------------------------------------------------------------
 # Quiet / verbose output
@@ -33,6 +38,17 @@ else
 Q    := @
 echo_cmd = @printf '  %-7s %s\n' $(1) $(2);
 endif
+
+# Files checked by format / check-format (every board).
+FMT_FILES := $(shell find arch board boot kernel drivers fs lib include tests \
+		-type f \( -name '*.c' -o -name '*.h' \) 2>/dev/null | sort)
+
+.PHONY: all run debug test format check-format clean distclean help
+.DEFAULT_GOAL := all
+
+ifeq ($(ARCH),x86_64)
+include board/pc/pc.mk
+else
 
 # ---------------------------------------------------------------------------
 # Toolchain
@@ -108,10 +124,6 @@ DISK_FILES += $(USER_BINS)
 
 QEMU_DTB  := $(if $(QEMU_DTS),$(BUILD_DIR)/qemu.dtb)
 
-# Files checked by format / check-format.
-FMT_FILES := $(shell find arch board kernel drivers fs lib include tests \
-		-type f \( -name '*.c' -o -name '*.h' \) 2>/dev/null | sort)
-
 # ---------------------------------------------------------------------------
 # QEMU
 # ---------------------------------------------------------------------------
@@ -130,8 +142,6 @@ endif
 # ---------------------------------------------------------------------------
 # Targets
 # ---------------------------------------------------------------------------
-.PHONY: all run debug test format check-format clean distclean help
-.DEFAULT_GOAL := all
 
 ifeq ($(strip $(SRCS)),)
 all:
@@ -193,6 +203,8 @@ debug: all
 	@echo "Waiting for GDB: target remote :1234  (symbols: $(ELF))"
 	$(QEMU) $(QEMU_ARGS) -s -S
 
+endif # ARCH
+
 test:
 	@tests=$$(find tests -maxdepth 1 -name '*.sh' 2>/dev/null | sort); \
 	if [ -z "$$tests" ]; then echo "No tests yet."; exit 0; fi; \
@@ -233,7 +245,7 @@ help:
 	@echo "  help          Show this help"
 	@echo ""
 	@echo "Variables:"
-	@echo "  BOARD=virt|rpi4          Target board (default: virt)"
+	@echo "  BOARD=virt|rpi4|pc       Target board (default: virt; pc: x86_64 UEFI, built with clang)"
 	@echo "  CROSS_COMPILE=<prefix>   Toolchain prefix (default: aarch64-elf-)"
 	@echo "  V=1                      Show full commands"
 	@echo "  CFLAGS_EXTRA=<flags>     Extra compiler flags"

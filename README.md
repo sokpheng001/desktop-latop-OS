@@ -23,12 +23,15 @@ Our own kernel, written from scratch. Raspberry Pi first, then x86_64 PCs, and V
 
 Needs `aarch64-elf-gcc` (or `aarch64-linux-gnu-gcc` with `CROSS_COMPILE=aarch64-linux-gnu-`),
 `qemu-system-aarch64` (9.0 or newer for the Raspberry Pi 4 machine), `dtc` (Device Tree compiler)
-and `clang-format`.
+and `clang-format`. The x86_64 PC build (`BOARD=pc`) also needs `clang`, `lld` (for `lld-link`),
+`qemu-system-x86_64` and its OVMF UEFI firmware (Homebrew's QEMU includes it; on Debian:
+`ovmf`).
 
 ```sh
 make                 # build for QEMU virt (default)
 make run             # boot it in QEMU; quit with Ctrl-A then X
 make BOARD=rpi4 run  # Raspberry Pi 4: build/rpi4/kernel8.img
+make BOARD=pc run    # x86_64 PC (QEMU q35 + OVMF): the UEFI loader, build/pc/esp/
 make test            # unit tests and QEMU boot tests for every board
 make help            # all targets and options
 ```

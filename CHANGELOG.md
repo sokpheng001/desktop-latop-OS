@@ -16,6 +16,12 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 - Version string set to `0.7.0-dev` for Phase 7 work
 
+### Added
+- `pc` board (x86_64 PCs with UEFI, `make BOARD=pc`, rules in `board/pc/pc.mk`), built with clang and lld-link
+- OS-001 UEFI loader (`boot/uefi/`, from the UEFI 2.10 specification): a PE32+ application installed as `\EFI\BOOT\BOOTX64.EFI` in an EFI system partition folder. It programs COM1 directly through x86 port I/O, reports itself, the UEFI version, the firmware vendor and the free memory from the memory map, shows its name on the firmware's screen console, and stops the firmware's watchdog. `make BOARD=pc run` boots it in QEMU `q35` with OVMF
+- `pc` boot run: OVMF must start the loader and its report must appear on COM1
+- CI installs clang, lld, QEMU for x86 and OVMF, and builds `BOARD=pc`
+
 ### Planned
 - Phase 7 (v0.7.0): x86_64 PCs with UEFI boot, in VMware Workstation and on a real laptop
 
