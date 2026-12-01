@@ -1,0 +1,61 @@
+# Project: OS-001
+# Date: 2026-12-01
+# Authors: kwan, oda, sokpheng001
+#
+# Types text on a running QEMU's keyboard through its QMP socket (QMP command
+# "send-key", US layout: Shift is pressed for capitals and shifted symbols).
+# Usage: send_keys.py SOCKET TEXT   ("\n" in TEXT is the Enter key)
+
+import json
+import socket
+import sys
+
+# Characters typed without Shift, and the key each needs (QEMU "qcode" names).
+PLAIN = {" ": "spc", "\n": "ret", "\t": "tab", "-": "minus", "=": "equal",
+         "[": "bracket_left", "]": "bracket_right", ";": "semicolon",
+         "'": "apostrophe", "`": "grave_accent", "\\": "backslash", ",": "comma",
+         ".": "dot", "/": "slash"}
+# Characters typed with Shift, and the key under them.
+SHIFTED = {"!": "1", "@": "2", "#": "3", "$": "4", "%": "5", "^": "6", "&": "7",
+           "*": "8", "(": "9", ")": "0", "_": "minus", "+": "equal",
+           "{": "bracket_left", "}": "bracket_right", ":": "semicolon",
+           '"': "apostrophe", "~": "grave_accent", "|": "backslash", "<": "comma",
+           ">": "dot", "?": "slash"}
+
+
+def keys_for(c):
+    if c.islower() or c.isdigit():
+        return [c]
+    if c.isupper():
+        return ["shift", c.lower()]
+    if c in PLAIN:
+        return [PLAIN[c]]
+    if c in SHIFTED:
+        return ["shift", SHIFTED[c]]
+    sys.exit("send_keys: no key for %r" % c)
+
+
+def main():
+    sock_path, text = sys.argv[1], sys.argv[2].replace("\\n", "\n")
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(10)
+    s.connect(sock_path)
+    f = s.makefile("rw")
+    f.readline()  # greeting
+    cmds = [{"execute": "qmp_capabilities"}]
+    for c in text:
+        keys = [{"type": "qcode", "data": k} for k in keys_for(c)]
+        cmds.append({"execute": "send-key", "arguments": {"keys": keys, "hold-time": 20}})
+    for cmd in cmds:
+        f.write(json.dumps(cmd) + "\n")
+        f.flush()
+        while True:  # skip asynchronous events until the command's answer
+            reply = json.loads(f.readline())
+            if "return" in reply or "error" in reply:
+                break
+        if "error" in reply:
+            sys.exit("send_keys: %s" % reply["error"].get("desc"))
+    s.close()
+
+
+main()

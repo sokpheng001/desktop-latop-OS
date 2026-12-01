@@ -17,6 +17,7 @@
 /* Device IDs (spec 5). 0 means an empty slot. */
 #define VIRTIO_ID_NONE	0u
 #define VIRTIO_ID_BLOCK 2u
+#define VIRTIO_ID_INPUT 18u
 
 /* Bytes in one block-device sector: capacity and requests count in these (spec 5.2.4). */
 #define VIRTIO_BLK_SECTOR_SIZE 512u
@@ -53,6 +54,28 @@ int virtio_mmio_probe(uptr base, u32 irq, struct virtio_blk *blk);
  * outside the disk, the disk is read-only for a write, or the device reports an error.
  */
 int virtio_blk_rw(struct virtio_blk *blk, u64 sector, void *buf, u32 count, bool write);
+
+/* Longest input device name kept, including the terminating NUL. */
+#define VIRTIO_INPUT_NAME_SIZE 32u
+
+/* A keyboard found by virtio_input_probe. */
+struct virtio_input {
+	uptr base;     /* MMIO registers */
+	u32 irq;       /* interrupt number at the board's interrupt controller */
+	uptr queue;    /* one page: the event queue and its event buffers */
+	u16 avail_idx; /* buffers handed to the device so far (wraps) */
+	u16 used_idx;  /* buffers the device has filled so far (wraps) */
+	char name[VIRTIO_INPUT_NAME_SIZE]; /* the device's name, e.g. "QEMU Virtio Keyboard" */
+	u64 events;			   /* key events received */
+};
+
+/*
+ * Set up the virtio input device at base (VIRTIO_ID_INPUT) if it is a keyboard (it
+ * reports letter keys): its event queue is filled with buffers and its interrupt irq
+ * registered, so every key press and release goes to keyboard_event (keyboard.h).
+ * Returns false, leaving the device alone, if it is not a keyboard or cannot be set up.
+ */
+bool virtio_input_probe(uptr base, u32 irq, struct virtio_input *in);
 
 #endif /* !__ASSEMBLY__ */
 

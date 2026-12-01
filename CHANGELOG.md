@@ -22,10 +22,14 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The OS-001 bitmap font (`lib/font.c`): our own 5x8 glyphs for printable ASCII, written as `#`/`.` pictures in the source; other characters show as a box
 - Text console on the screen (`include/fbcon.h`, `kernel/fbcon.c`): 85x38 characters at 1024x768 (each font pixel drawn 2x2), light gray on dark blue, with line wrap, tab stops, backspace and scrolling. Kernel console output goes to the screen as well as the serial port; output from before the screen exists is kept (the last 4 KiB) and shown first, so the screen shows the whole boot (`Console: 85x38 characters on the screen`)
 - `tests/fbcon_test.sh`: host tests for the font (every glyph drawn, all different, capitals on the baseline) and the console (text, wrap, carriage return, tab, backspace, scrolling, nothing drawn outside the cells); the same program renders reference screens as PPM files
+- Keyboard input (`include/keyboard.h`, `kernel/keyboard.c`): keyboard drivers report key codes (the evdev numbering virtio-input uses); the kernel turns them into characters, US layout, with Shift, Caps Lock and Ctrl, and buffers them for `keyboard_getc`
+- virtio keyboard driver (`drivers/virtio/virtio_input.c`, virtio 1.2 section 5.8): checks the input device reports letter keys, reads its name, keeps its event queue full and turns its interrupts into key events. `virt` reports it (`Keys:   QEMU Virtio Keyboard at ..., irq 78`); `make run` and the boot tests add `-device virtio-keyboard-device`
+- `virt-keyboard` boot run (`make KERNEL_TEST=keyboard`): `tests/send_keys.py` types a line with capitals and shifted symbols through QMP once the kernel is ready, and the kernel must read it back exactly
 - `tests/screen_check.py`: takes a screen dump of a running QEMU through QMP and checks its size, pixel colors, and rows against a reference image. The `virt`, `virt-el2` and `rpi4` boot runs compare the first three console lines with the host's rendering pixel for pixel
 
 ### Changed
 - Version string set to `0.6.0-dev` for Phase 6 work
+- The virtio transport code shared by the block and input drivers (registers, feature negotiation, queue setup) moved into `drivers/virtio/virtio_mmio.h`
 - The heap self-test counts objects and pages relative to its start, since the kernel now holds heap memory of its own (the screen console's text)
 
 - Roadmap: the x86_64 port moves up to Phase 7 (v0.7.0), right after screen and input, aiming first at a VMware Workstation virtual PC and then an ASUS ROG Zephyrus laptop; SMP moves to Phase 8

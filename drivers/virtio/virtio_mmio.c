@@ -11,86 +11,18 @@
 
 #include "arch.h"
 #include "drivers/virtio.h"
+#include "virtio_mmio.h"
 #include "mmio.h"
 #include "pmm.h"
 
-/* MMIO register offsets (4.2.2). */
-#define VIRTIO_MMIO_MAGIC	      0x000
-#define VIRTIO_MMIO_VERSION	      0x004
-#define VIRTIO_MMIO_DEVICE_ID	      0x008
-#define VIRTIO_MMIO_DEVICE_FEATURES   0x010
-#define VIRTIO_MMIO_DEVICE_FEAT_SEL   0x014
-#define VIRTIO_MMIO_DRIVER_FEATURES   0x020
-#define VIRTIO_MMIO_DRIVER_FEAT_SEL   0x024
-#define VIRTIO_MMIO_QUEUE_SEL	      0x030
-#define VIRTIO_MMIO_QUEUE_NUM_MAX     0x034
-#define VIRTIO_MMIO_QUEUE_NUM	      0x038
-#define VIRTIO_MMIO_QUEUE_READY	      0x044
-#define VIRTIO_MMIO_QUEUE_NOTIFY      0x050
-#define VIRTIO_MMIO_INTERRUPT_STATUS  0x060
-#define VIRTIO_MMIO_INTERRUPT_ACK     0x064
-#define VIRTIO_MMIO_STATUS	      0x070
-#define VIRTIO_MMIO_QUEUE_DESC_LOW    0x080
-#define VIRTIO_MMIO_QUEUE_DESC_HIGH   0x084
-#define VIRTIO_MMIO_QUEUE_DRIVER_LOW  0x090 /* the available ring */
-#define VIRTIO_MMIO_QUEUE_DRIVER_HIGH 0x094
-#define VIRTIO_MMIO_QUEUE_DEVICE_LOW  0x0a0 /* the used ring */
-#define VIRTIO_MMIO_QUEUE_DEVICE_HIGH 0x0a4
-#define VIRTIO_MMIO_CONFIG_GENERATION 0x0fc
-#define VIRTIO_MMIO_CONFIG	      0x100
-
-#define VIRTIO_MMIO_MAGIC_VALUE 0x74726976u /* "virt" in little-endian */
-#define VIRTIO_MMIO_VERSION_2	2u
-
-/* Device status bits (2.1). Writing 0 resets the device. */
-#define VIRTIO_STATUS_ACKNOWLEDGE 1u
-#define VIRTIO_STATUS_DRIVER	  2u
-#define VIRTIO_STATUS_DRIVER_OK	  4u
-#define VIRTIO_STATUS_FEATURES_OK 8u
-#define VIRTIO_STATUS_FAILED	  128u
-
-/* Feature bits: 64 bits, read and written as two 32-bit halves selected by *_SEL. */
-#define VIRTIO_F_VERSION_1 32u /* the device follows this spec, not the legacy one (6) */
-#define VIRTIO_BLK_F_RO	   5u  /* the block device is read-only (5.2.3) */
+/* Block device feature bits (5.2.3). */
+#define VIRTIO_BLK_F_RO 5u /* the block device is read-only (5.2.3) */
 
 /* Block device configuration space (5.2.4): capacity in sectors, a 64-bit field. */
 #define VIRTIO_BLK_CFG_CAPACITY 0x00
 
 /* The block device's only queue, "requestq" (5.2.2). */
 #define VIRTIO_BLK_REQUESTQ 0u
-
-/*
- * Split virtqueue (2.7): a descriptor table, the available ring (driver to device) and
- * the used ring (device to driver), all little-endian, here packed into one page with
- * the request header and status byte after them. Offsets meet each part's alignment
- * (16, 2 and 4 bytes, 2.7.2) and fit VIRTIO_BLK_QUEUE_SIZE entries.
- */
-struct virtq_desc {
-	u64 addr; /* physical address of the buffer */
-	u32 len;
-	u16 flags;
-	u16 next; /* next descriptor in the chain, if VIRTQ_DESC_F_NEXT */
-};
-
-struct virtq_avail {
-	u16 flags;
-	u16 idx; /* where the driver puts the next entry (free-running) */
-	u16 ring[VIRTIO_BLK_QUEUE_SIZE];
-};
-
-struct virtq_used_elem {
-	u32 id; /* head descriptor of the finished chain */
-	u32 len;
-};
-
-struct virtq_used {
-	u16 flags;
-	u16 idx; /* where the device puts the next entry (free-running) */
-	struct virtq_used_elem ring[VIRTIO_BLK_QUEUE_SIZE];
-};
-
-#define VIRTQ_DESC_F_NEXT  1u /* the chain continues at next */
-#define VIRTQ_DESC_F_WRITE 2u /* the device writes this buffer (otherwise it reads it) */
 
 /* Block request (5.2.6): header, data, then one status byte the device writes. */
 struct virtio_blk_req {
@@ -103,11 +35,8 @@ struct virtio_blk_req {
 #define VIRTIO_BLK_T_OUT 1u /* write */
 #define VIRTIO_BLK_S_OK	 0u
 
-#define QUEUE_OFF_DESC	 0u
-#define QUEUE_OFF_AVAIL	 256u
-#define QUEUE_OFF_USED	 512u
-#define QUEUE_OFF_REQ	 1024u
-#define QUEUE_OFF_STATUS 1040u
+#define QUEUE_OFF_REQ	 QUEUE_OFF_FREE
+#define QUEUE_OFF_STATUS (QUEUE_OFF_FREE + 16u)
 
 /* Largest transfer one descriptor can describe: its length is 32 bits. */
 #define VIRTIO_BLK_MAX_SECTORS (0xffffffffu / VIRTIO_BLK_SECTOR_SIZE)
@@ -156,61 +85,86 @@ static u64 read_config64(uptr base, u32 offset)
 	return v;
 }
 
-/*
- * Driver initialisation, steps 1-6 of 3.1.1: reset, acknowledge, negotiate features.
- * We accept only what we use: VERSION_1 (required) and the read-only flag. Step 7,
- * setting DRIVER_OK, follows once the request queue exists.
- */
-static bool blk_init(uptr base, struct virtio_blk *blk)
+bool virtio_mmio_negotiate(uptr base, u64 wanted, u64 *offered)
 {
-	mmio_write32(base + VIRTIO_MMIO_STATUS, 0);
-	mmio_write32(base + VIRTIO_MMIO_STATUS, VIRTIO_STATUS_ACKNOWLEDGE);
-	mmio_write32(base + VIRTIO_MMIO_STATUS, VIRTIO_STATUS_ACKNOWLEDGE | VIRTIO_STATUS_DRIVER);
-
-	u64 offered = read_features(base);
-	u64 wanted = (1ull << VIRTIO_F_VERSION_1) | (1ull << VIRTIO_BLK_F_RO);
 	u32 status = VIRTIO_STATUS_ACKNOWLEDGE | VIRTIO_STATUS_DRIVER;
 
-	if (!(offered & (1ull << VIRTIO_F_VERSION_1))) {
+	mmio_write32(base + VIRTIO_MMIO_STATUS, 0);
+	mmio_write32(base + VIRTIO_MMIO_STATUS, VIRTIO_STATUS_ACKNOWLEDGE);
+	mmio_write32(base + VIRTIO_MMIO_STATUS, status);
+
+	*offered = read_features(base);
+	if (!(*offered & (1ull << VIRTIO_F_VERSION_1))) {
 		mmio_write32(base + VIRTIO_MMIO_STATUS, status | VIRTIO_STATUS_FAILED);
 		return false;
 	}
-	write_features(base, offered & wanted);
+	write_features(base, *offered & (wanted | (1ull << VIRTIO_F_VERSION_1)));
 	mmio_write32(base + VIRTIO_MMIO_STATUS, status | VIRTIO_STATUS_FEATURES_OK);
 	/* The device clears FEATURES_OK if it cannot work with what we accepted. */
 	if (!(mmio_read32(base + VIRTIO_MMIO_STATUS) & VIRTIO_STATUS_FEATURES_OK)) {
 		mmio_write32(base + VIRTIO_MMIO_STATUS, status | VIRTIO_STATUS_FAILED);
 		return false;
 	}
+	return true;
+}
 
+static void mark_failed(uptr base)
+{
+	mmio_write32(base + VIRTIO_MMIO_STATUS,
+		     mmio_read32(base + VIRTIO_MMIO_STATUS) | VIRTIO_STATUS_FAILED);
+}
+
+bool virtio_mmio_setup_queue(uptr base, u32 q, uptr page)
+{
+	mmio_write32(base + VIRTIO_MMIO_QUEUE_SEL, q);
+	if (mmio_read32(base + VIRTIO_MMIO_QUEUE_READY) != 0 ||
+	    mmio_read32(base + VIRTIO_MMIO_QUEUE_NUM_MAX) < VIRTQ_SIZE) {
+		mark_failed(base);
+		return false;
+	}
+	mmio_write32(base + VIRTIO_MMIO_QUEUE_NUM, VIRTQ_SIZE);
+	write_addr(base, VIRTIO_MMIO_QUEUE_DESC_LOW, page + QUEUE_OFF_DESC);
+	write_addr(base, VIRTIO_MMIO_QUEUE_DRIVER_LOW, page + QUEUE_OFF_AVAIL);
+	write_addr(base, VIRTIO_MMIO_QUEUE_DEVICE_LOW, page + QUEUE_OFF_USED);
+	mmio_write32(base + VIRTIO_MMIO_QUEUE_READY, 1);
+	return true;
+}
+
+void virtio_mmio_driver_ok(uptr base)
+{
+	mmio_write32(base + VIRTIO_MMIO_STATUS,
+		     mmio_read32(base + VIRTIO_MMIO_STATUS) | VIRTIO_STATUS_DRIVER_OK);
+}
+
+/*
+ * Block device: features VERSION_1 and the read-only flag, then the request queue in
+ * one zeroed page, with the request header and status byte after the rings.
+ */
+static bool blk_init(uptr base, struct virtio_blk *blk)
+{
+	u64 offered;
+
+	if (!virtio_mmio_negotiate(base, 1ull << VIRTIO_BLK_F_RO, &offered))
+		return false;
 	blk->base = base;
 	blk->sectors = read_config64(base, VIRTIO_BLK_CFG_CAPACITY);
 	blk->read_only = (offered & (1ull << VIRTIO_BLK_F_RO)) != 0;
-
-	/* Step 7 (4.2.3.2): set up the request queue, then tell the device we are ready. */
-	mmio_write32(base + VIRTIO_MMIO_QUEUE_SEL, VIRTIO_BLK_REQUESTQ);
-	if (mmio_read32(base + VIRTIO_MMIO_QUEUE_READY) != 0 ||
-	    mmio_read32(base + VIRTIO_MMIO_QUEUE_NUM_MAX) < VIRTIO_BLK_QUEUE_SIZE) {
-		mmio_write32(base + VIRTIO_MMIO_STATUS, status | VIRTIO_STATUS_FAILED);
-		return false;
-	}
+	blk->avail_idx = 0;
+	blk->used_idx = 0;
+	blk->failed = false;
 	blk->queue = pmm_alloc_page();
 	if (!blk->queue) {
-		mmio_write32(base + VIRTIO_MMIO_STATUS, status | VIRTIO_STATUS_FAILED);
+		mark_failed(base);
 		return false;
 	}
 	for (usize i = 0; i < PMM_PAGE_SIZE; i++)
 		((volatile u8 *)blk->queue)[i] = 0;
-	blk->avail_idx = 0;
-	blk->used_idx = 0;
-	blk->failed = false;
-	mmio_write32(base + VIRTIO_MMIO_QUEUE_NUM, VIRTIO_BLK_QUEUE_SIZE);
-	write_addr(base, VIRTIO_MMIO_QUEUE_DESC_LOW, blk->queue + QUEUE_OFF_DESC);
-	write_addr(base, VIRTIO_MMIO_QUEUE_DRIVER_LOW, blk->queue + QUEUE_OFF_AVAIL);
-	write_addr(base, VIRTIO_MMIO_QUEUE_DEVICE_LOW, blk->queue + QUEUE_OFF_USED);
-	mmio_write32(base + VIRTIO_MMIO_QUEUE_READY, 1);
-	mmio_write32(base + VIRTIO_MMIO_STATUS,
-		     status | VIRTIO_STATUS_FEATURES_OK | VIRTIO_STATUS_DRIVER_OK);
+	if (!virtio_mmio_setup_queue(base, VIRTIO_BLK_REQUESTQ, blk->queue)) {
+		pmm_free_page(blk->queue);
+		blk->queue = 0;
+		return false;
+	}
+	virtio_mmio_driver_ok(base);
 	return true;
 }
 
@@ -268,7 +222,7 @@ int virtio_blk_rw(struct virtio_blk *blk, u64 sector, void *buf, u32 count, bool
 	desc[2].flags = VIRTQ_DESC_F_WRITE;
 	desc[2].next = 0;
 
-	avail->ring[blk->avail_idx % VIRTIO_BLK_QUEUE_SIZE] = 0;
+	avail->ring[blk->avail_idx % VIRTQ_SIZE] = 0;
 	/* The device must see the chain and ring entry before the new index (2.7.13.3). */
 	mmio_order();
 	avail->idx = ++blk->avail_idx;

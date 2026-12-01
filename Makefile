@@ -121,7 +121,7 @@ ifeq ($(BOARD),virt)
 QEMU_ARGS := -M virt -cpu cortex-a72 -m 1G -nic none -nographic -kernel $(IMG) \
 	     -global virtio-mmio.force-legacy=false \
 	     -drive if=none,format=raw,file=$(DISK),id=disk0 -device virtio-blk-device,drive=disk0 \
-	     -device ramfb
+	     -device ramfb -device virtio-keyboard-device
 else
 QEMU_ARGS := -M raspi4b -serial stdio -display none -kernel $(IMG) -dtb $(QEMU_DTB) \
 	     -drive if=sd,format=raw,file=$(DISK)

@@ -61,6 +61,8 @@ int hal_mmio_ranges(const struct hal_mmio_range **ranges)
 /* The disk, if QEMU was given one, registered with the block layer as "vda". */
 static struct virtio_blk disk;
 static bool have_disk;
+static struct virtio_input keyboard;
+static bool have_keyboard;
 
 static int disk_read(void *ctx, u64 sector, void *buf, u32 count)
 {
@@ -160,10 +162,18 @@ void hal_devices_init(uptr dtb)
 			    (unsigned long)(disk.sectors * VIRTIO_BLK_SECTOR_SIZE / 1024),
 			    disk.read_only ? ", read-only" : "");
 		}
+		if (id == (int)VIRTIO_ID_INPUT && !have_keyboard &&
+		    virtio_input_probe((uptr)dev[i].base, dt_irq(&dev[i]), &keyboard)) {
+			have_keyboard = true;
+			kprintf("Keys:   %s at %p, irq %u\n", keyboard.name, (void *)keyboard.base,
+				keyboard.irq);
+		}
 	}
 	kprintf("virtio: %d slots, %d in use\n", n, used);
 	if (!have_disk)
 		kprintf("Disk:   none\n");
+	if (!have_keyboard)
+		kprintf("Keys:   no keyboard\n");
 	screen_init(dtb);
 }
 

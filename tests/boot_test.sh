@@ -35,6 +35,8 @@
 #          a program that gave up the console permission is refused printing;
 #          a server answers two clients by message and a send to a program that
 #          ends without receiving fails
+#   keyboard self-test kernel (make KERNEL_TEST=keyboard, virt only): once it is
+#          ready, a line typed through QMP (tests/send_keys.py) must come back exactly
 #   disk   self-test kernel (make KERNEL_TEST=disk): the test disk's
 #          signature must be read, sectors written at its end read back the same,
 #          and out-of-range requests refused
@@ -49,10 +51,13 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 PYTHON=${PYTHON:-python3}
+
+# What the keyboard run types: capitals and shifted symbols exercise Shift.
+KEYS_TEXT='Hello, OS-001! a+b=(c) "ok"? [x]_y'
 
 # Screen mode of both boards (board/*/board.h), the console's character cell height and
 # background color (include/fbcon.h), and the banner the kernel prints first.
@@ -104,7 +109,7 @@ common_expect() {
         "Timer:  100 Hz tick"
     case "$1" in
     virt) printf '%s\n' "Disk:   virtio block device at 0x" "131072 sectors (65536 KiB)" \
-        "virtio: 32 slots, 1 in use" 'FS:     FAT32 volume "OS-001 TEST" on vda' \
+        "virtio: 32 slots, 2 in use" "Keys:   QEMU Virtio Keyboard at 0x" 'FS:     FAT32 volume "OS-001 TEST" on vda' \
         "Screen: 1024x768 ramfb, 32-bit pixels at 0x" "Console: 85x38 characters on the screen" ;;
     rpi4) printf '%s\n' "Disk:   SD card (SDSC) at 0x" "131072 sectors (65536 KiB)" \
         'FS:     FAT32 volume "OS-001 TEST" on sd0' \
@@ -234,6 +239,12 @@ for run in $RUNS; do
             "[user] send to an ended program failed" \
             "Self-test: user mode OK")
         ;;
+    keyboard)
+        make_args="$make_args KERNEL_TEST=keyboard"
+        build_dir="build/$board-test-keyboard"
+        expect=$(printf '%s\n' "$expect" "Self-test: keyboard ready" \
+            "Self-test: keyboard got \"$KEYS_TEXT\" (0 dropped)")
+        ;;
     disk)
         make_args="$make_args KERNEL_TEST=disk"
         build_dir="build/$board-test-disk"
@@ -264,7 +275,8 @@ for run in $RUNS; do
     virt) qemu_args="-M virt$machine_opts -cpu cortex-a72 -m 1G -nic none -kernel $build_dir/kernel8.img
               -global virtio-mmio.force-legacy=false
               -drive if=none,format=raw,file=$build_dir/disk.img,id=disk0
-              -device virtio-blk-device,drive=disk0 -device ramfb" ;;
+              -device virtio-blk-device,drive=disk0 -device ramfb
+              -device virtio-keyboard-device" ;;
     rpi4) qemu_args="-M raspi4b$machine_opts -kernel $build_dir/kernel8.img -dtb $build_dir/qemu.dtb
               -drive if=sd,format=raw,file=$build_dir/disk.img" ;;
     *)
@@ -294,7 +306,15 @@ for run in $RUNS; do
 
     last=$(printf '%s\n' "$expect" | tail -n 1)
     waited=0
+    typed=
     while [ "$waited" -lt "$BOOT_TIMEOUT" ] && ! grep -qF -- "$last" "$log"; do
+        # The keyboard self-test reads a line: type it once the kernel is ready.
+        if [ "$variant" = keyboard ] && [ -z "$typed" ] &&
+            grep -qF "Self-test: keyboard ready" "$log"; then
+            typed=1
+            $PYTHON tests/send_keys.py "$qmp" "$KEYS_TEXT\n" > "$LOG_DIR/keys-$run.log" 2>&1 ||
+                echo "  NOTE    boot $run: typing failed (see $LOG_DIR/keys-$run.log)"
+        fi
         sleep 1
         waited=$((waited + 1))
     done

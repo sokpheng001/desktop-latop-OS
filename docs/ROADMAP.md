@@ -59,7 +59,7 @@ Coarse items (later phases) are split into small steps before work on them start
 - [x] Framebuffer on `virt`: QEMU `ramfb` set up through `fw_cfg`; checked from a screen dump
 - [x] Framebuffer on `rpi4`: mailbox framebuffer from the VideoCore firmware
 - [x] Bitmap font and on-screen text console
-- [ ] Keyboard input (virtio-input on `virt`; USB later)
+- [x] Keyboard input (virtio-input on `virt`; USB later)
 - [ ] Simple shell
 
 ## Phase 7 — x86_64 PCs (v0.7.0)
