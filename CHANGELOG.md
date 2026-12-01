@@ -13,6 +13,15 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Planned
+- Phase 7 (v0.7.0): x86_64 PCs with UEFI boot, in VMware Workstation and on a real laptop
+
+## [0.6.0] - 2026-12-01
+
+Screen and input: both boards draw on a screen (QEMU's ramfb on `virt`, the firmware
+framebuffer on the Pi), the kernel shows its console there in the OS-001 font, reads a virtio
+keyboard on `virt`, and gives a simple shell to list and print files and run programs from disk.
+
 ### Added
 - Framebuffer layer (`include/fb.h`, `kernel/fb.c`): a board registers its screen (`fb_register`); the kernel fills rectangles on it
 - QEMU `fw_cfg` driver (`drivers/fw_cfg/`, from QEMU's fw_cfg specification): signature and DMA feature check, file directory lookup, DMA writes
@@ -31,15 +40,11 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `tests/screen_check.py`: takes a screen dump of a running QEMU through QMP and checks its size, pixel colors, and rows against a reference image. The `virt`, `virt-el2` and `rpi4` boot runs compare the first three console lines with the host's rendering pixel for pixel
 
 ### Changed
-- Version string set to `0.6.0-dev` for Phase 6 work
+- Version string set to `0.6.0`
 - The virtio transport code shared by the block and input drivers (registers, feature negotiation, queue setup) moved into `drivers/virtio/virtio_mmio.h`
 - The heap self-test counts objects and pages relative to its start, since the kernel now holds heap memory of its own (the screen console's text)
 
 - Roadmap: the x86_64 port moves up to Phase 7 (v0.7.0), right after screen and input, aiming first at a VMware Workstation virtual PC and then an ASUS ROG Zephyrus laptop; SMP moves to Phase 8
-
-### Planned
-- Phase 6 (v0.6.0): framebuffer on both boards, bitmap font and on-screen text console, keyboard input, a simple shell
-- Phase 7 (v0.7.0): x86_64 PCs with UEFI boot, in VMware Workstation and on a real laptop
 
 ## [0.5.0] - 2026-11-30
 
@@ -204,7 +209,8 @@ First boot: OS-001 boots on QEMU `virt` and Raspberry Pi 4 (`raspi4b`) and print
 - `README.md`, `AUTHORS`, `.gitignore`
 - This changelog
 
-[Unreleased]: https://github.com/sokpheng001/desktop-latop-OS/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/sokpheng001/desktop-latop-OS/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/sokpheng001/desktop-latop-OS/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/sokpheng001/desktop-latop-OS/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/sokpheng001/desktop-latop-OS/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/sokpheng001/desktop-latop-OS/compare/v0.2.0...v0.3.0
