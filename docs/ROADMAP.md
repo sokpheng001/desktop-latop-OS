@@ -57,7 +57,7 @@ Coarse items (later phases) are split into small steps before work on them start
 
 ## Phase 6 — Screen and input (v0.6.0)
 - [x] Framebuffer on `virt`: QEMU `ramfb` set up through `fw_cfg`; a test pattern checked from a screen dump
-- [ ] Framebuffer on `rpi4`: mailbox framebuffer from the VideoCore firmware
+- [x] Framebuffer on `rpi4`: mailbox framebuffer from the VideoCore firmware
 - [ ] Bitmap font and on-screen text console
 - [ ] Keyboard input (virtio-input on `virt`; USB later)
 - [ ] Simple shell

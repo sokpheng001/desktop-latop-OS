@@ -41,8 +41,9 @@
 #   pmm    self-test kernel (make KERNEL_TEST=pmm): every free page must be handed out
 #          once, written, and returned; double and misaligned frees are refused
 #
-# The normal virt kernels (virt, virt-el2) draw a test pattern on QEMU's ramfb screen;
-# a screen dump taken through QMP (tests/screen_check.py) must show its eight bars.
+# The normal kernels (virt, virt-el2, rpi4) draw a test pattern on the screen (QEMU's
+# ramfb on virt, the firmware framebuffer on the Pi); a screen dump taken through QMP
+# (tests/screen_check.py) must show its eight bars.
 
 set -u
 
@@ -53,7 +54,7 @@ LOG_DIR=build/test
 MAKE=${MAKE:-make}
 PYTHON=${PYTHON:-python3}
 
-# Screen mode of the virt kernel (board/virt/board.h) and the color at the middle of
+# Screen mode of both boards (board/*/board.h) and the color at the middle of
 # each of the test pattern's eight bars, left to right (include/fb.h).
 SCREEN_W=1024
 SCREEN_H=768
@@ -97,7 +98,8 @@ common_expect() {
         "virtio: 32 slots, 1 in use" 'FS:     FAT32 volume "OS-001 TEST" on vda' \
         "Screen: 1024x768 ramfb, 32-bit pixels at 0x" ;;
     rpi4) printf '%s\n' "Disk:   SD card (SDSC) at 0x" "131072 sectors (65536 KiB)" \
-        'FS:     FAT32 volume "OS-001 TEST" on sd0' ;;
+        'FS:     FAT32 volume "OS-001 TEST" on sd0' \
+        "Screen: 1024x768 firmware framebuffer, 32-bit pixels at 0x" ;;
     esac
 }
 
@@ -289,7 +291,7 @@ for run in $RUNS; do
 
     # The pattern is drawn before the last expected line, so it is on screen now.
     screen_bad=
-    if [ "$board" = virt ] && { [ -z "$variant" ] || [ "$variant" = el2 ]; }; then
+    if [ -z "$variant" ] || [ "$variant" = el2 ]; then
         pixels=$(i=0; for c in $SCREEN_BARS; do
             printf '%s,%s=%s ' $((SCREEN_W / 8 * i + SCREEN_W / 16)) $((SCREEN_H / 2)) "$c"
             i=$((i + 1))

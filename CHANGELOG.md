@@ -17,7 +17,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Framebuffer layer (`include/fb.h`, `kernel/fb.c`): a board registers its screen (`fb_register`); the kernel fills rectangles and draws a boot test pattern of eight colored bars
 - QEMU `fw_cfg` driver (`drivers/fw_cfg/`, from QEMU's fw_cfg specification): signature and DMA feature check, file directory lookup, DMA writes
 - QEMU `ramfb` display driver (`drivers/ramfb/`): a 1024x768 XRGB8888 framebuffer in RAM handed to the display through `fw_cfg`. `virt` finds `fw_cfg` in the Device Tree and reports the screen (`Screen: 1024x768 ramfb, 32-bit pixels at ...`); `make run` and the boot tests add `-device ramfb`
-- `tests/screen_check.py`: takes a screen dump of a running QEMU through QMP and checks its size and pixel colors. The `virt` and `virt-el2` boot runs check all eight bars of the test pattern
+- VideoCore mailbox driver (`drivers/bcm_mbox/`, from the Raspberry Pi firmware wiki's mailbox and property interface pages): property messages to the GPU firmware, with cache maintenance so it also works on real hardware; asks for a 1024x768, 32-bit framebuffer and accepts it only if every setting was granted. `rpi4` reports it (`Screen: 1024x768 firmware framebuffer, 32-bit pixels at ...`) and the kernel draws the same test pattern as on `virt`
+- `arch_mmu_map_kernel` / `vm_map_framebuffer`: map memory outside RAM (the Pi's framebuffer in GPU memory) after the MMU is on, as a new memory type for screens (normal, uncached, writes combined, never executed); refused if any page is already mapped or a program's address space exists. `arch_dcache_flush` writes back and invalidates a range for devices that do not see the caches
+- `tests/screen_check.py`: takes a screen dump of a running QEMU through QMP and checks its size and pixel colors. The `virt`, `virt-el2` and `rpi4` boot runs check all eight bars of the test pattern
 
 ### Changed
 - Version string set to `0.6.0-dev` for Phase 6 work

@@ -10,13 +10,16 @@
 #include "block.h"
 #include "board.h"
 #include "compiler.h"
+#include "fb.h"
 #include "drivers/arm_gtimer.h"
+#include "drivers/bcm_mbox.h"
 #include "drivers/gicv2.h"
 #include "drivers/pl011.h"
 #include "drivers/sdhci.h"
 #include "hal.h"
 #include "lib/kprintf.h"
 #include "mmio.h"
+#include "vm.h"
 
 #define CONSOLE_BAUD 115200u
 
@@ -119,6 +122,27 @@ static struct block_dev sd_dev = {
     .write = sd_write,
 };
 
+static struct fb screen;
+
+/* The framebuffer the VideoCore firmware sets up in GPU memory, asked for by mailbox. */
+static void screen_init(void)
+{
+	static const struct bcm_mbox mbox = {.base = BOARD_MBOX_BASE};
+	usize size;
+
+	if (!bcm_mbox_framebuffer(&mbox, BOARD_SCREEN_WIDTH, BOARD_SCREEN_HEIGHT, &screen, &size)) {
+		kprintf("Screen: none (the firmware gave no framebuffer)\n");
+		return;
+	}
+	if (!vm_map_framebuffer(screen.base, size)) {
+		kprintf("Screen: none (framebuffer at %p cannot be mapped)\n", (void *)screen.base);
+		return;
+	}
+	fb_register(&screen);
+	kprintf("Screen: %ux%u firmware framebuffer, 32-bit pixels at %p\n", screen.width,
+		screen.height, (void *)screen.base);
+}
+
 void hal_devices_init(uptr dtb)
 {
 	/* The controllers sit at fixed addresses on the BCM2711: no Device Tree needed. */
@@ -139,6 +163,7 @@ void hal_devices_init(uptr dtb)
 	} else {
 		kprintf("Disk:   none (no SD card found)\n");
 	}
+	screen_init();
 }
 
 const char *hal_board_name(void)

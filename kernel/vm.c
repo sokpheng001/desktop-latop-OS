@@ -105,3 +105,8 @@ void vm_init(void)
 	kprintf("MMU:    on, caches on, W^X, %u-bit identity map, %d table page%s\n",
 		arch_mmu_va_bits(), tables, tables == 1 ? "" : "s");
 }
+
+bool vm_map_framebuffer(uptr base, usize size)
+{
+	return arch_mmu_map_kernel(base, size, ARCH_MEM_FRAMEBUFFER);
+}

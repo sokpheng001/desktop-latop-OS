@@ -50,12 +50,15 @@
 
 /*
  * MAIR_EL1 attribute encodings (D19.2, MAIR_EL1), one byte per index:
- * 0x00 Device-nGnRnE; 0xff Normal, inner and outer write-back, read- and write-allocate.
+ * 0x00 Device-nGnRnE; 0xff Normal, inner and outer write-back, read- and write-allocate;
+ * 0x44 Normal, inner and outer non-cacheable (writes may be combined: framebuffers).
  */
 #define MAIR_DEVICE_NGNRNE UL(0x00)
 #define MAIR_NORMAL_WB	   UL(0xff)
+#define MAIR_NORMAL_NC	   UL(0x44)
 #define MAIR_IDX_DEVICE	   UL(0)
 #define MAIR_IDX_NORMAL	   UL(1)
+#define MAIR_IDX_NORMAL_NC UL(2)
 
 /* TCR_EL1 fields (D19.2, TCR_EL1). */
 #define TCR_T0SZ_SHIFT UL(0)

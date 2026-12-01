@@ -17,10 +17,11 @@
 
 /* Memory types the MMU can map a range as. */
 enum arch_mem_type {
-	ARCH_MEM_NORMAL, /* RAM: cached, read/write, never executed */
-	ARCH_MEM_TEXT,	 /* kernel code: cached, read-only, executable */
-	ARCH_MEM_RODATA, /* kernel constants: cached, read-only, never executed */
-	ARCH_MEM_DEVICE, /* device registers: uncached, strictly ordered, never executed */
+	ARCH_MEM_NORMAL,      /* RAM: cached, read/write, never executed */
+	ARCH_MEM_TEXT,	      /* kernel code: cached, read-only, executable */
+	ARCH_MEM_RODATA,      /* kernel constants: cached, read-only, never executed */
+	ARCH_MEM_DEVICE,      /* device registers: uncached, strictly ordered, never executed */
+	ARCH_MEM_FRAMEBUFFER, /* screen memory: uncached, writes combined, never executed */
 };
 
 struct arch_mem_map {
@@ -75,6 +76,22 @@ bool arch_mmu_map_user(uptr space, u64 va, u64 pa, enum arch_user_perm perm);
 
 /* Remove the user mapping at va from space and flush it from the TLB. */
 void arch_mmu_unmap_user(uptr space, u64 va);
+
+/*
+ * Map [base, base + size) into the kernel's identity map after the MMU is on, as type.
+ * Only before the first address space is created (spaces copy the kernel's mappings
+ * when they are made). Returns false, mapping nothing, if any page of the range is
+ * already mapped, the range is outside the address space or a space exists; also
+ * false if page tables run out (part of the range may then be mapped).
+ */
+bool arch_mmu_map_kernel(u64 base, u64 size, enum arch_mem_type type);
+
+/*
+ * Write back and invalidate the data cache lines of [addr, addr + len), so a device
+ * that does not snoop the caches sees what the CPU wrote and the CPU then reads what
+ * the device wrote.
+ */
+void arch_dcache_flush(uptr addr, usize len);
 
 /* Make len bytes of code just written at kernel address addr safe to execute. */
 void arch_sync_icache(uptr addr, usize len);

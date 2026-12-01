@@ -40,7 +40,7 @@ from `board/rpi4/qemu.dts` for the Pi (QEMU fills in the memory node). Self-test
 | Run | What it proves |
 |---|---|
 | `virt`, `rpi4` | Normal boot on both boards; console, GIC and timer come up; every run must find the 64 MiB FAT32 test disk (virtio on `virt`, SD card on `rpi4`) and mount its volume; the normal `virt`, `virt-el2` and `rpi4` kernels then load `HELLO.BIN` from the disk and run it |
-| `virt`, `virt-el2` (screen) | The kernel sets up QEMU's `ramfb` display through `fw_cfg` and draws its test pattern; a screen dump taken through QMP (`tests/screen_check.py`) must be 1024x768 with the eight bars in the right colors |
+| `virt`, `virt-el2`, `rpi4` (screen) | The kernel sets up the screen (QEMU's `ramfb` through `fw_cfg` on `virt`, the firmware framebuffer through the mailbox on `rpi4`) and draws its test pattern; a screen dump taken through QMP (`tests/screen_check.py`) must be 1024x768 with the eight bars in the right colors |
 | `virt-el2` | `virt` with virtualization: entered at EL2, the kernel drops to EL1 (the Pi is always entered at EL2) |
 | `virt-fault`, `rpi4-fault` | A breakpoint reaches the exception vectors and is reported (EC `0x3c`) |
 | `virt-abort`, `rpi4-abort` | With the MMU on, a load from an unmapped address is reported as a data abort, level 1 translation fault, with FAR = that address |

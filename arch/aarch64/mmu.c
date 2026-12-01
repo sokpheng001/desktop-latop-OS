@@ -52,6 +52,9 @@ static u64 type_attrs(enum arch_mem_type type)
 		return ATTRS_RAM | DESC_AP_EL1_RO;
 	case ARCH_MEM_RODATA:
 		return ATTRS_RAM | DESC_AP_EL1_RO | DESC_PXN;
+	case ARCH_MEM_FRAMEBUFFER:
+		return DESC_ATTRIDX(MAIR_IDX_NORMAL_NC) | DESC_AP_EL1_RW | DESC_AF | DESC_PXN |
+		       DESC_UXN;
 	case ARCH_MEM_DEVICE:
 		return DESC_ATTRIDX(MAIR_IDX_DEVICE) | DESC_AP_EL1_RW | DESC_AF | DESC_PXN |
 		       DESC_UXN;
@@ -63,6 +66,7 @@ static u64 type_attrs(enum arch_mem_type type)
 
 static u64 *root;
 static int table_pages;
+static int spaces_live; /* address spaces created and not yet destroyed */
 
 static unsigned int level_shift(int level)
 {
@@ -163,6 +167,54 @@ static void dcache_clean_inval(uptr start, uptr end)
 	__asm__ volatile("dsb sy" ::: "memory");
 }
 
+void arch_dcache_flush(uptr addr, usize len)
+{
+	if (len)
+		dcache_clean_inval(addr, addr + len);
+}
+
+/* True if the kernel's map translates va (by a block or a page). */
+static bool kernel_mapped(u64 va)
+{
+	const u64 *table = root;
+
+	for (int level = LEVEL_FIRST; level <= LEVEL_LAST; level++) {
+		u64 e = table[(va >> level_shift(level)) % ENTRIES];
+
+		if (!(e & DESC_VALID))
+			return false;
+		if (level == LEVEL_LAST || !(e & DESC_TABLE))
+			return true;
+		table = (const u64 *)(uptr)(e & DESC_ADDR_MASK);
+	}
+	return false;
+}
+
+bool arch_mmu_map_kernel(u64 base, u64 size, enum arch_mem_type type)
+{
+	u64 page = 1ul << L3_SHIFT;
+	u64 start = base & ~(page - 1);
+	u64 end = (base + size + page - 1) & ~(page - 1);
+
+	if (!root || spaces_live > 0 || size == 0 || end > (1ul << VA_BITS) || end < start)
+		return false;
+	/* Check first, so an overlap maps nothing at all. */
+	for (u64 va = start; va < end; va += page)
+		if (kernel_mapped(va))
+			return false;
+	if (!map_range(base, size, type_attrs(type)))
+		return false;
+	/*
+	 * The new entries replace invalid ones, which the TLB never holds, so no TLB
+	 * maintenance is needed: only make the table writes visible to the walker
+	 * (D8.2.6, "Ordering of memory accesses from translation table walks").
+	 */
+	__asm__ volatile("dsb ishst\n"
+			 "isb" ::
+			     : "memory");
+	return true;
+}
+
 /* Clean every table reachable from table (at level) out of the data cache. */
 static void clean_tables(const u64 *table, int level)
 {
@@ -196,7 +248,8 @@ int arch_mmu_init(const struct arch_mem_map *maps, int n)
 
 	__asm__ volatile("mrs %0, id_aa64mmfr0_el1" : "=r"(mmfr0));
 	u64 mair = (MAIR_DEVICE_NGNRNE << (8 * MAIR_IDX_DEVICE)) |
-		   (MAIR_NORMAL_WB << (8 * MAIR_IDX_NORMAL));
+		   (MAIR_NORMAL_WB << (8 * MAIR_IDX_NORMAL)) |
+		   (MAIR_NORMAL_NC << (8 * MAIR_IDX_NORMAL_NC));
 	u64 tcr = ((64ul - VA_BITS) << TCR_T0SZ_SHIFT) | TCR_IRGN0_WBWA | TCR_ORGN0_WBWA |
 		  TCR_SH0_INNER | TCR_TG0_4K | ((64ul - VA_BITS) << TCR_T1SZ_SHIFT) | TCR_EPD1 |
 		  TCR_TG1_4K | ((mmfr0 & ID_AA64MMFR0_PARANGE_MASK) << TCR_IPS_SHIFT);
@@ -250,6 +303,7 @@ uptr arch_mmu_space_create(u32 asid)
 	/* Share the kernel's mappings: same lower-level tables, so nothing is copied twice. */
 	for (unsigned int i = 0; i < ENTRIES; i++)
 		t[i] = root[i];
+	spaces_live++;
 	return (uptr)t | ((uptr)asid << TTBR_ASID_SHIFT);
 }
 
@@ -276,6 +330,7 @@ void arch_mmu_space_destroy(uptr space)
 			free_tables((u64 *)(uptr)(t[i] & DESC_ADDR_MASK), LEVEL_FIRST + 1);
 	pmm_free_page((uptr)t);
 	table_pages--;
+	spaces_live--;
 	/* Drop every TLB entry tagged with this ASID, so the ASID can be reused. */
 	__asm__ volatile("dsb ishst\n"
 			 "tlbi aside1, %0\n"

@@ -50,4 +50,11 @@
 #define BOARD_EMMC2_BASE (BOARD_PERIPH_BASE + 0x340000ul)
 #define BOARD_EMMC_BASE	 (BOARD_PERIPH_BASE + 0x300000ul)
 
+/* VideoCore mailbox (BCM2711: bus 0x7e00b880, ARM view in low-peripheral mode). */
+#define BOARD_MBOX_BASE (BOARD_PERIPH_BASE + 0xb880ul)
+
+/* Screen mode asked of the firmware. */
+#define BOARD_SCREEN_WIDTH  1024u
+#define BOARD_SCREEN_HEIGHT 768u
+
 #endif /* OS001_BOARD_H */

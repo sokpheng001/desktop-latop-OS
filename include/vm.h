@@ -9,6 +9,8 @@
 #ifndef OS001_VM_H
 #define OS001_VM_H
 
+#include "types.h"
+
 #ifndef __ASSEMBLY__
 
 /*
@@ -17,6 +19,13 @@
  * the page tables come from.
  */
 void vm_init(void);
+
+/*
+ * Map screen memory outside RAM (such as the Pi's framebuffer in GPU memory) for the
+ * kernel: uncached, writes combined, never executed. Call while setting up devices,
+ * before any program starts. Returns false if it cannot be mapped.
+ */
+bool vm_map_framebuffer(uptr base, usize size);
 
 #endif /* !__ASSEMBLY__ */
 
