@@ -13,6 +13,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+- Version string set to `0.7.0-dev` for Phase 7 work
+
 ### Planned
 - Phase 7 (v0.7.0): x86_64 PCs with UEFI boot, in VMware Workstation and on a real laptop
 

@@ -10,6 +10,6 @@
 #define OS001_VERSION_H
 
 #define OS001_NAME    "OS-001"
-#define OS001_VERSION "0.6.0"
+#define OS001_VERSION "0.7.0-dev"
 
 #endif /* OS001_VERSION_H */
