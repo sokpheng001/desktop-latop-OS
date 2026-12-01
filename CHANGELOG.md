@@ -13,6 +13,12 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- Framebuffer layer (`include/fb.h`, `kernel/fb.c`): a board registers its screen (`fb_register`); the kernel fills rectangles and draws a boot test pattern of eight colored bars
+- QEMU `fw_cfg` driver (`drivers/fw_cfg/`, from QEMU's fw_cfg specification): signature and DMA feature check, file directory lookup, DMA writes
+- QEMU `ramfb` display driver (`drivers/ramfb/`): a 1024x768 XRGB8888 framebuffer in RAM handed to the display through `fw_cfg`. `virt` finds `fw_cfg` in the Device Tree and reports the screen (`Screen: 1024x768 ramfb, 32-bit pixels at ...`); `make run` and the boot tests add `-device ramfb`
+- `tests/screen_check.py`: takes a screen dump of a running QEMU through QMP and checks its size and pixel colors. The `virt` and `virt-el2` boot runs check all eight bars of the test pattern
+
 ### Changed
 - Version string set to `0.6.0-dev` for Phase 6 work
 

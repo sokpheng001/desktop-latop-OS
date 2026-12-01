@@ -9,9 +9,12 @@
 #include "block.h"
 #include "board.h"
 #include "compiler.h"
+#include "fb.h"
 #include "drivers/arm_gtimer.h"
+#include "drivers/fw_cfg.h"
 #include "drivers/gicv2.h"
 #include "drivers/pl011.h"
+#include "drivers/ramfb.h"
 #include "drivers/virtio.h"
 #include "hal.h"
 #include "lib/fdt.h"
@@ -97,6 +100,28 @@ static bool in_mmio(u64 base, u64 size)
 	       base - BOARD_MMIO_BASE <= BOARD_MMIO_SIZE - size;
 }
 
+static struct fb screen;
+
+/* QEMU's ramfb display (-device ramfb), set up through the fw_cfg device. */
+static void screen_init(uptr dtb)
+{
+	struct fdt_device dev;
+	struct fw_cfg fw;
+
+	if (!dtb || fdt_find_compatible((const void *)dtb, "qemu,fw-cfg-mmio", &dev, 1) < 1 ||
+	    !in_mmio(dev.base, dev.size) || !fw_cfg_probe(&fw, (uptr)dev.base)) {
+		kprintf("Screen: none (no fw_cfg device)\n");
+		return;
+	}
+	if (!ramfb_init(&fw, BOARD_SCREEN_WIDTH, BOARD_SCREEN_HEIGHT, &screen)) {
+		kprintf("Screen: none (no ramfb device)\n");
+		return;
+	}
+	fb_register(&screen);
+	kprintf("Screen: %ux%u ramfb, 32-bit pixels at %p\n", screen.width, screen.height,
+		(void *)screen.base);
+}
+
 void hal_devices_init(uptr dtb)
 {
 	struct fdt_device dev[BOARD_VIRTIO_MAX];
@@ -139,6 +164,7 @@ void hal_devices_init(uptr dtb)
 	kprintf("virtio: %d slots, %d in use\n", n, used);
 	if (!have_disk)
 		kprintf("Disk:   none\n");
+	screen_init(dtb);
 }
 
 const char *hal_board_name(void)

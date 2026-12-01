@@ -6,4 +6,4 @@
 
 # `board/virt/`
 
-QEMU `virt` board: linker script (load address 0x40080000), `board.mk` driver list, board HAL glue, and virtio device discovery from the Device Tree (QEMU runs with a 64 MiB FAT32 test disk).
+QEMU `virt` board: linker script (load address 0x40080000), `board.mk` driver list, board HAL glue, virtio device discovery from the Device Tree (QEMU runs with a 64 MiB FAT32 test disk), and the screen: QEMU's `ramfb` display (`-device ramfb`) at 1024x768, set up through the `fw_cfg` device found in the Device Tree.

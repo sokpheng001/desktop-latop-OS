@@ -40,6 +40,9 @@
 #          and out-of-range requests refused
 #   pmm    self-test kernel (make KERNEL_TEST=pmm): every free page must be handed out
 #          once, written, and returned; double and misaligned frees are refused
+#
+# The normal virt kernels (virt, virt-el2) draw a test pattern on QEMU's ramfb screen;
+# a screen dump taken through QMP (tests/screen_check.py) must show its eight bars.
 
 set -u
 
@@ -48,6 +51,13 @@ BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
 RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
+PYTHON=${PYTHON:-python3}
+
+# Screen mode of the virt kernel (board/virt/board.h) and the color at the middle of
+# each of the test pattern's eight bars, left to right (include/fb.h).
+SCREEN_W=1024
+SCREEN_H=768
+SCREEN_BARS="ffffff ffff00 00ffff 00ff00 ff00ff ff0000 0000ff 000000"
 
 mkdir -p "$LOG_DIR"
 status=0
@@ -84,7 +94,8 @@ common_expect() {
         "Timer:  100 Hz tick"
     case "$1" in
     virt) printf '%s\n' "Disk:   virtio block device at 0x" "131072 sectors (65536 KiB)" \
-        "virtio: 32 slots, 1 in use" 'FS:     FAT32 volume "OS-001 TEST" on vda' ;;
+        "virtio: 32 slots, 1 in use" 'FS:     FAT32 volume "OS-001 TEST" on vda' \
+        "Screen: 1024x768 ramfb, 32-bit pixels at 0x" ;;
     rpi4) printf '%s\n' "Disk:   SD card (SDSC) at 0x" "131072 sectors (65536 KiB)" \
         'FS:     FAT32 volume "OS-001 TEST" on sd0' ;;
     esac
@@ -241,7 +252,7 @@ for run in $RUNS; do
     virt) qemu_args="-M virt$machine_opts -cpu cortex-a72 -m 1G -nic none -kernel $build_dir/kernel8.img
               -global virtio-mmio.force-legacy=false
               -drive if=none,format=raw,file=$build_dir/disk.img,id=disk0
-              -device virtio-blk-device,drive=disk0" ;;
+              -device virtio-blk-device,drive=disk0 -device ramfb" ;;
     rpi4) qemu_args="-M raspi4b$machine_opts -kernel $build_dir/kernel8.img -dtb $build_dir/qemu.dtb
               -drive if=sd,format=raw,file=$build_dir/disk.img" ;;
     *)
@@ -262,8 +273,11 @@ for run in $RUNS; do
     fi
 
     # shellcheck disable=SC2086 # qemu_args holds several words on purpose
+    # QMP socket for screen dumps; a short relative path (Unix socket paths are limited).
+    qmp="$LOG_DIR/qmp-$run.sock"
+    rm -f "$qmp"
     $QEMU $qemu_args -display none -monitor none -serial "file:$log" \
-        2> "$LOG_DIR/qemu-$run.err" &
+        -qmp "unix:$qmp,server=on,wait=off" 2> "$LOG_DIR/qemu-$run.err" &
     pid=$!
 
     last=$(printf '%s\n' "$expect" | tail -n 1)
@@ -272,6 +286,18 @@ for run in $RUNS; do
         sleep 1
         waited=$((waited + 1))
     done
+
+    # The pattern is drawn before the last expected line, so it is on screen now.
+    screen_bad=
+    if [ "$board" = virt ] && { [ -z "$variant" ] || [ "$variant" = el2 ]; }; then
+        pixels=$(i=0; for c in $SCREEN_BARS; do
+            printf '%s,%s=%s ' $((SCREEN_W / 8 * i + SCREEN_W / 16)) $((SCREEN_H / 2)) "$c"
+            i=$((i + 1))
+        done)
+        # shellcheck disable=SC2086 # one argument per pixel
+        screen_bad=$($PYTHON tests/screen_check.py "$qmp" "$LOG_DIR/screen-$run.ppm" \
+            $SCREEN_W $SCREEN_H $pixels 2>&1) || screen_bad=${screen_bad:-"screen check failed"}
+    fi
     kill "$pid" 2>/dev/null
     wait "$pid" 2>/dev/null
 
@@ -296,6 +322,10 @@ for run in $RUNS; do
                    if ($i != (s * 31 + o * 7 + 1) % 256) bad = 1; n++ } }
              END { exit (bad || n != 1536) }'; then
         missing=$(printf '%s\n' "$missing" "the written sectors at the end of $build_dir/disk.img")
+        missing=${missing#"${missing%%[![:space:]]*}"}
+    fi
+    if [ -n "$screen_bad" ]; then
+        missing=$(printf '%s\n' "$missing" "the test pattern on screen: $screen_bad")
         missing=${missing#"${missing%%[![:space:]]*}"}
     fi
     if [ -z "$missing" ]; then

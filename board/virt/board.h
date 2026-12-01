@@ -20,6 +20,10 @@
 #define BOARD_MMIO_BASE 0x08000000ul
 #define BOARD_MMIO_SIZE 0x38000000ul
 
+/* Screen mode asked of QEMU's ramfb display. */
+#define BOARD_SCREEN_WIDTH  1024u
+#define BOARD_SCREEN_HEIGHT 768u
+
 /* PL011 UART0 */
 #define BOARD_UART_BASE	    0x09000000ul
 #define BOARD_UART_CLOCK_HZ 24000000u /* apb-pclk "clk24mhz" in QEMU's Device Tree */

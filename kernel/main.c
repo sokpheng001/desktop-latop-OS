@@ -10,6 +10,7 @@
 #include "block.h"
 #include "console.h"
 #include "exec.h"
+#include "fb.h"
 #include "fs/fat32.h"
 #include "hal.h"
 #include "heap.h"
@@ -84,6 +85,8 @@ void kernel_main(uptr dtb)
 	heap_init();
 	thread_init();
 	hal_devices_init(dtb);
+	if (fb_get())
+		fb_draw_test_pattern(fb_get());
 	mount_boot_disk();
 	kprintf("Hello from OS-001!\n");
 
