@@ -120,10 +120,11 @@ board_pages() {
 # Lines every kernel must print; the kernel must always end up at EL1. Both boards
 # also boot with the 64 MiB FAT32 test disk from the Makefile and must find it.
 common_expect() {
-    # pc: so far only the UEFI loader runs; it reports itself and the firmware.
+    # pc: so far only the UEFI loader runs; it reports itself and the firmware (OVMF's
+    # vendor string varies: "EDK II" from Homebrew, "Debian distribution of EDK II").
     if [ "$1" = pc ]; then
         printf '%s\n' "$(sed -n 's/^#define OS001_NAME *"\(.*\)"/\1/p' include/version.h) UEFI loader" \
-            "UEFI:   2." ", firmware EDK II" " MiB free in " \
+            "UEFI:   2." ", firmware " "EDK II" " MiB free in " \
             "Loader: no kernel to start yet, halting"
         return
     fi
