@@ -14,15 +14,19 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
-- Framebuffer layer (`include/fb.h`, `kernel/fb.c`): a board registers its screen (`fb_register`); the kernel fills rectangles and draws a boot test pattern of eight colored bars
+- Framebuffer layer (`include/fb.h`, `kernel/fb.c`): a board registers its screen (`fb_register`); the kernel fills rectangles on it
 - QEMU `fw_cfg` driver (`drivers/fw_cfg/`, from QEMU's fw_cfg specification): signature and DMA feature check, file directory lookup, DMA writes
 - QEMU `ramfb` display driver (`drivers/ramfb/`): a 1024x768 XRGB8888 framebuffer in RAM handed to the display through `fw_cfg`. `virt` finds `fw_cfg` in the Device Tree and reports the screen (`Screen: 1024x768 ramfb, 32-bit pixels at ...`); `make run` and the boot tests add `-device ramfb`
-- VideoCore mailbox driver (`drivers/bcm_mbox/`, from the Raspberry Pi firmware wiki's mailbox and property interface pages): property messages to the GPU firmware, with cache maintenance so it also works on real hardware; asks for a 1024x768, 32-bit framebuffer and accepts it only if every setting was granted. `rpi4` reports it (`Screen: 1024x768 firmware framebuffer, 32-bit pixels at ...`) and the kernel draws the same test pattern as on `virt`
+- VideoCore mailbox driver (`drivers/bcm_mbox/`, from the Raspberry Pi firmware wiki's mailbox and property interface pages): property messages to the GPU firmware, with cache maintenance so it also works on real hardware; asks for a 1024x768, 32-bit framebuffer and accepts it only if every setting was granted. `rpi4` reports it (`Screen: 1024x768 firmware framebuffer, 32-bit pixels at ...`)
 - `arch_mmu_map_kernel` / `vm_map_framebuffer`: map memory outside RAM (the Pi's framebuffer in GPU memory) after the MMU is on, as a new memory type for screens (normal, uncached, writes combined, never executed); refused if any page is already mapped or a program's address space exists. `arch_dcache_flush` writes back and invalidates a range for devices that do not see the caches
-- `tests/screen_check.py`: takes a screen dump of a running QEMU through QMP and checks its size and pixel colors. The `virt`, `virt-el2` and `rpi4` boot runs check all eight bars of the test pattern
+- The OS-001 bitmap font (`lib/font.c`): our own 5x8 glyphs for printable ASCII, written as `#`/`.` pictures in the source; other characters show as a box
+- Text console on the screen (`include/fbcon.h`, `kernel/fbcon.c`): 85x38 characters at 1024x768 (each font pixel drawn 2x2), light gray on dark blue, with line wrap, tab stops, backspace and scrolling. Kernel console output goes to the screen as well as the serial port; output from before the screen exists is kept (the last 4 KiB) and shown first, so the screen shows the whole boot (`Console: 85x38 characters on the screen`)
+- `tests/fbcon_test.sh`: host tests for the font (every glyph drawn, all different, capitals on the baseline) and the console (text, wrap, carriage return, tab, backspace, scrolling, nothing drawn outside the cells); the same program renders reference screens as PPM files
+- `tests/screen_check.py`: takes a screen dump of a running QEMU through QMP and checks its size, pixel colors, and rows against a reference image. The `virt`, `virt-el2` and `rpi4` boot runs compare the first three console lines with the host's rendering pixel for pixel
 
 ### Changed
 - Version string set to `0.6.0-dev` for Phase 6 work
+- The heap self-test counts objects and pages relative to its start, since the kernel now holds heap memory of its own (the screen console's text)
 
 - Roadmap: the x86_64 port moves up to Phase 7 (v0.7.0), right after screen and input, aiming first at a VMware Workstation virtual PC and then an ASUS ROG Zephyrus laptop; SMP moves to Phase 8
 

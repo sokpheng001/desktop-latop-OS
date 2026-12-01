@@ -3,9 +3,10 @@
 # Authors: kwan, oda, sokpheng001
 #
 # Takes a screen dump of a running QEMU through its QMP socket and checks pixel colors.
-# Usage: screen_check.py SOCKET DUMP.ppm WIDTH HEIGHT X,Y=RRGGBB...
-# Exits 0 if the screen has that size and every listed pixel has that color; otherwise
-# prints what differs and exits 1. Used by tests/boot_test.sh.
+# Usage: screen_check.py SOCKET DUMP.ppm WIDTH HEIGHT [--ref REF.ppm Y0 Y1] X,Y=RRGGBB...
+# Exits 0 if the screen has that size, every listed pixel has that color and, with
+# --ref, rows Y0 up to Y1 are exactly those of REF.ppm; otherwise prints what differs
+# and exits 1. Used by tests/boot_test.sh.
 
 import json
 import socket
@@ -54,13 +55,30 @@ def read_ppm(path):
 
 def main():
     sock_path, dump_path, width, height = sys.argv[1:5]
+    args = sys.argv[5:]
+    ref = None
+    if args[:1] == ["--ref"]:
+        ref = (args[1], int(args[2]), int(args[3]))
+        args = args[4:]
     qmp(sock_path, dump_path)
     w, h, rgb = read_ppm(dump_path)
     bad = []
     if (w, h) != (int(width), int(height)):
         bad.append("screen is %dx%d, expected %sx%s" % (w, h, width, height))
     else:
-        for spec in sys.argv[5:]:
+        if ref:
+            rw, rh, rrgb = read_ppm(ref[0])
+            y0, y1 = ref[1], ref[2]
+            if (rw, rh) != (w, h):
+                bad.append("reference is %dx%d" % (rw, rh))
+            else:
+                for y in range(y0, y1):
+                    row = slice(y * w * 3, (y + 1) * w * 3)
+                    if rgb[row] != rrgb[row]:
+                        x = next(i for i in range(w * 3) if rgb[row][i] != rrgb[row][i]) // 3
+                        bad.append("row %d differs from %s from x=%d" % (y, ref[0], x))
+                        break
+        for spec in args:
             xy, want = spec.split("=")
             x, y = (int(v) for v in xy.split(","))
             i = (y * w + x) * 3

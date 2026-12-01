@@ -9,6 +9,7 @@
 #ifndef OS001_CONSOLE_H
 #define OS001_CONSOLE_H
 
+#include "fb.h"
 #include "types.h"
 
 #ifndef __ASSEMBLY__
@@ -18,6 +19,16 @@ void console_init(void);
 
 /* Write len bytes to the console exactly as kprintf would (newline becomes CR+LF). */
 void console_write(const char *buf, usize len);
+
+/*
+ * Also show console output on the screen fb (needs the heap). The output written so far
+ * is replayed first (the last CONSOLE_EARLY_LOG bytes of it), so the screen shows the
+ * boot messages too. Returns false if the screen is too small or out of memory.
+ */
+bool console_attach_screen(const struct fb *fb);
+
+/* Bytes of output kept until a screen is attached. */
+#define CONSOLE_EARLY_LOG 4096u
 
 #endif /* !__ASSEMBLY__ */
 

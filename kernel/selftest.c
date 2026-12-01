@@ -540,11 +540,14 @@ static bool heap_pattern(usize i, bool check)
 /*
  * Two rounds of allocate, fill, check, free. Overlapping objects would break a
  * pattern; the second round must reuse the first round's pages; and every page and
- * object must be accounted for at the end.
+ * object must be accounted for at the end. Counts are taken relative to the start: the
+ * kernel itself already holds heap objects (such as the screen console's text).
  */
 static void selftest_heap(void)
 {
 	usize free0 = pmm_free_count();
+	usize live0 = heap_live_count();
+	usize pages0 = heap_page_count();
 	usize pages_after_first = 0;
 	bool ok = true;
 
@@ -557,14 +560,14 @@ static void selftest_heap(void)
 		}
 		for (usize i = 0; i < SELFTEST_HEAP_OBJS && ok; i++)
 			ok = heap_pattern(i, true);
-		ok = ok && heap_live_count() == SELFTEST_HEAP_OBJS;
+		ok = ok && heap_live_count() == live0 + SELFTEST_HEAP_OBJS;
 		for (usize i = 0; i < SELFTEST_HEAP_OBJS && ok; i++)
 			kfree(heap_objs[i]);
-		ok = ok && heap_live_count() == 0 && heap_bad_frees() == 0;
+		ok = ok && heap_live_count() == live0 && heap_bad_frees() == 0;
 		if (round == 0)
-			pages_after_first = heap_page_count();
+			pages_after_first = heap_page_count() - pages0;
 	}
-	ok = ok && heap_page_count() == pages_after_first &&
+	ok = ok && heap_page_count() == pages0 + pages_after_first &&
 	     pmm_free_count() == free0 - pages_after_first;
 
 	/* Zeroed memory, a multi-page object, and refused bad frees. */

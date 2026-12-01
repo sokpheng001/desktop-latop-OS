@@ -41,9 +41,9 @@
 #   pmm    self-test kernel (make KERNEL_TEST=pmm): every free page must be handed out
 #          once, written, and returned; double and misaligned frees are refused
 #
-# The normal kernels (virt, virt-el2, rpi4) draw a test pattern on the screen (QEMU's
-# ramfb on virt, the firmware framebuffer on the Pi); a screen dump taken through QMP
-# (tests/screen_check.py) must show its eight bars.
+# The normal kernels (virt, virt-el2, rpi4) show their boot messages on the screen
+# (QEMU's ramfb on virt, the firmware framebuffer on the Pi); a screen dump taken through
+# QMP (tests/screen_check.py) must match the host's rendering of the first lines.
 
 set -u
 
@@ -54,14 +54,23 @@ LOG_DIR=build/test
 MAKE=${MAKE:-make}
 PYTHON=${PYTHON:-python3}
 
-# Screen mode of both boards (board/*/board.h) and the color at the middle of
-# each of the test pattern's eight bars, left to right (include/fb.h).
+# Screen mode of both boards (board/*/board.h), the console's character cell height and
+# background color (include/fbcon.h), and the banner the kernel prints first.
 SCREEN_W=1024
 SCREEN_H=768
-SCREEN_BARS="ffffff ffff00 00ffff 00ff00 ff00ff ff0000 0000ff 000000"
+CELL_H=20
+CONSOLE_BG=000030
+BANNER="$(sed -n 's/^#define OS001_NAME *"\(.*\)"/\1/p' include/version.h) $(sed -n \
+    's/^#define OS001_VERSION *"\(.*\)"/\1/p' include/version.h)"
 
 mkdir -p "$LOG_DIR"
 status=0
+
+# The reference screens are drawn on the host by the same console code (fbcon_test).
+if ! sh tests/fbcon_test.sh > "$LOG_DIR/fbcon-build.log" 2>&1; then
+    echo "  FAIL    boot: cannot build the screen reference (see $LOG_DIR/fbcon-build.log)"
+    exit 1
+fi
 
 board_name() {
     case "$1" in
@@ -96,10 +105,11 @@ common_expect() {
     case "$1" in
     virt) printf '%s\n' "Disk:   virtio block device at 0x" "131072 sectors (65536 KiB)" \
         "virtio: 32 slots, 1 in use" 'FS:     FAT32 volume "OS-001 TEST" on vda' \
-        "Screen: 1024x768 ramfb, 32-bit pixels at 0x" ;;
+        "Screen: 1024x768 ramfb, 32-bit pixels at 0x" "Console: 85x38 characters on the screen" ;;
     rpi4) printf '%s\n' "Disk:   SD card (SDSC) at 0x" "131072 sectors (65536 KiB)" \
         'FS:     FAT32 volume "OS-001 TEST" on sd0' \
-        "Screen: 1024x768 firmware framebuffer, 32-bit pixels at 0x" ;;
+        "Screen: 1024x768 firmware framebuffer, 32-bit pixels at 0x" \
+        "Console: 85x38 characters on the screen" ;;
     esac
 }
 
@@ -289,16 +299,21 @@ for run in $RUNS; do
         waited=$((waited + 1))
     done
 
-    # The pattern is drawn before the last expected line, so it is on screen now.
+    # The console shows the boot messages: its first three lines (an empty one, the
+    # banner, the board) must match the host's rendering pixel for pixel, and the strip
+    # below the last whole line must have the background color.
     screen_bad=
     if [ -z "$variant" ] || [ "$variant" = el2 ]; then
-        pixels=$(i=0; for c in $SCREEN_BARS; do
-            printf '%s,%s=%s ' $((SCREEN_W / 8 * i + SCREEN_W / 16)) $((SCREEN_H / 2)) "$c"
-            i=$((i + 1))
-        done)
-        # shellcheck disable=SC2086 # one argument per pixel
-        screen_bad=$($PYTHON tests/screen_check.py "$qmp" "$LOG_DIR/screen-$run.ppm" \
-            $SCREEN_W $SCREEN_H $pixels 2>&1) || screen_bad=${screen_bad:-"screen check failed"}
+        ref="$LOG_DIR/screen-ref-$board.ppm"
+        if build/host/fbcon_test render "$ref" $SCREEN_W $SCREEN_H "" "$BANNER" \
+            "Board:  $(board_name "$board")"; then
+            screen_bad=$($PYTHON tests/screen_check.py "$qmp" "$LOG_DIR/screen-$run.ppm" \
+                $SCREEN_W $SCREEN_H --ref "$ref" 0 $((3 * CELL_H)) \
+                "$((SCREEN_W - 1)),$((SCREEN_H - 1))=$CONSOLE_BG" 2>&1) ||
+                screen_bad=${screen_bad:-"screen check failed"}
+        else
+            screen_bad="cannot render the reference screen"
+        fi
     fi
     kill "$pid" 2>/dev/null
     wait "$pid" 2>/dev/null
@@ -327,7 +342,7 @@ for run in $RUNS; do
         missing=${missing#"${missing%%[![:space:]]*}"}
     fi
     if [ -n "$screen_bad" ]; then
-        missing=$(printf '%s\n' "$missing" "the test pattern on screen: $screen_bad")
+        missing=$(printf '%s\n' "$missing" "the boot messages on screen: $screen_bad")
         missing=${missing#"${missing%%[![:space:]]*}"}
     fi
     if [ -z "$missing" ]; then

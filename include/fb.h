@@ -27,10 +27,6 @@
 #define FB_CYAN	   0x00ffffu
 #define FB_MAGENTA 0xff00ffu
 
-/* Vertical bars in the boot test pattern, left to right: white, yellow, cyan, green,
- * magenta, red, blue, black (each width / FB_PATTERN_BARS pixels wide). */
-#define FB_PATTERN_BARS 8u
-
 struct fb {
 	uptr base;  /* first pixel, top left; a kernel address */
 	u32 width;  /* pixels */
@@ -46,9 +42,6 @@ const struct fb *fb_get(void);
 
 /* Fill a rectangle with color; parts outside the screen are left out. */
 void fb_fill_rect(const struct fb *fb, u32 x, u32 y, u32 w, u32 h, u32 color);
-
-/* Draw the boot test pattern (FB_PATTERN_BARS colored bars across the screen). */
-void fb_draw_test_pattern(const struct fb *fb);
 
 #endif /* !__ASSEMBLY__ */
 

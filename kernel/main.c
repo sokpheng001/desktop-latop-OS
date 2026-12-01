@@ -11,6 +11,7 @@
 #include "console.h"
 #include "exec.h"
 #include "fb.h"
+#include "fbcon.h"
 #include "fs/fat32.h"
 #include "hal.h"
 #include "heap.h"
@@ -85,8 +86,13 @@ void kernel_main(uptr dtb)
 	heap_init();
 	thread_init();
 	hal_devices_init(dtb);
-	if (fb_get())
-		fb_draw_test_pattern(fb_get());
+	if (fb_get()) {
+		if (console_attach_screen(fb_get()))
+			kprintf("Console: %ux%u characters on the screen\n",
+				fb_get()->width / FBCON_CELL_W, fb_get()->height / FBCON_CELL_H);
+		else
+			kprintf("Console: cannot use the screen\n");
+	}
 	mount_boot_disk();
 	kprintf("Hello from OS-001!\n");
 
