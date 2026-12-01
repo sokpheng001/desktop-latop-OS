@@ -61,8 +61,21 @@ Coarse items (later phases) are split into small steps before work on them start
 - [ ] Keyboard input (virtio-input on `virt`; USB later)
 - [ ] Simple shell
 
-## Phase 7 and beyond
+## Phase 7 — x86_64 PCs (v0.7.0)
+First target: a PC virtual machine in VMware Workstation, then a real laptop (ASUS ROG
+Zephyrus) booted from a USB stick. Development and tests use QEMU's `q35` PC with UEFI
+firmware (OVMF). No legacy BIOS.
+- [ ] `pc` board and x86_64 toolchain; the kernel starts from our own UEFI loader and prints on the serial port (QEMU `q35` + OVMF)
+- [ ] CPU setup: GDT, IDT, exceptions reported like on AArch64
+- [ ] Memory: UEFI memory map into the page allocator; page tables with the kernel mapped least-privilege
+- [ ] Interrupts and timer: local APIC timer and I/O APIC behind the HAL
+- [ ] Screen: UEFI GOP framebuffer with the on-screen text console from Phase 6
+- [ ] Keyboard: PS/2 (i8042) keyboard, as VMware and most laptop firmware provide
+- [ ] Disk: AHCI (SATA) or NVMe driver, so FAT32 files and programs load on x86_64
+- [ ] Bootable image (`make BOARD=pc image`) that boots in VMware Workstation and from a USB stick (Secure Boot off)
+- [ ] Checked on VMware Workstation and on the ASUS ROG Zephyrus laptop
+
+## Phase 8 and beyond
 - [ ] SMP: use all CPU cores
-- [ ] x86_64 port (UEFI boot)
 - [ ] Semantic file index and local AI service (see VISION.md)
 - [ ] Networking, USB, audio, laptop power management

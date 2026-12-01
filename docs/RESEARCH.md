@@ -53,7 +53,7 @@ OS-001 is two systems in one: a **normal OS** (kernel, processes, files, desktop
 - **Exokernel: An Operating System Architecture for Application-Level Resource Management**, D. Engler, M. F. Kaashoek, J. O'Toole. SOSP 1995. [PDF](https://pdos.csail.mit.edu/6.1810/2019/readings/engler95exokernel.pdf)
   Lets the AI service manage its own memory and accelerators directly instead of through generic layers.
 - **The Multikernel: A New OS Architecture for Scalable Multicore Systems**, A. Baumann et al. SOSP 2009. [PDF](https://pdos.csail.mit.edu/6.828/2010/readings/barrelfish_sosp09.pdf)
-  Per-core kernels with message passing; guides SMP on the Pi's 4 cores (Phase 7).
+  Per-core kernels with message passing; guides SMP on the Pi's 4 cores (Phase 8).
 - **Unikernels: Library Operating Systems for the Cloud**, A. Madhavapeddy et al. ASPLOS 2013. [PDF](https://sites.cs.ucsb.edu/~rich/class/cs270/papers/unikernel.pdf)
   Sealed single-purpose images; a model for an isolated "inference appliance" or driver servers.
 

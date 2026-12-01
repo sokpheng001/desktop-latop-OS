@@ -16,8 +16,11 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 - Version string set to `0.6.0-dev` for Phase 6 work
 
+- Roadmap: the x86_64 port moves up to Phase 7 (v0.7.0), right after screen and input, aiming first at a VMware Workstation virtual PC and then an ASUS ROG Zephyrus laptop; SMP moves to Phase 8
+
 ### Planned
 - Phase 6 (v0.6.0): framebuffer on both boards, bitmap font and on-screen text console, keyboard input, a simple shell
+- Phase 7 (v0.7.0): x86_64 PCs with UEFI boot, in VMware Workstation and on a real laptop
 
 ## [0.5.0] - 2026-11-30
 
