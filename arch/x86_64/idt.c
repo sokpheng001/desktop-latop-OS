@@ -3,11 +3,11 @@
  * Date: 2026-12-02
  * Authors: kwan, oda, sokpheng001
  *
- * The kernel's Interrupt Descriptor Table and CPU exception reports. Every CPU exception
- * gets an interrupt gate to its stub in vectors.S; the handler reports the exception with
- * the registers needed to debug it, in the same shape as on AArch64, and stops. Vectors
- * 32-255 stay empty until interrupts are set up: reaching one raises a #GP whose error
- * code names the vector.
+ * The kernel's Interrupt Descriptor Table and CPU exception reports. Every vector gets
+ * an interrupt gate to its stub in vectors.S. Vectors 32-255 are interrupts and go to
+ * x86_irq_entry; a CPU exception is reported with the registers needed to debug it, in
+ * the same shape as on AArch64, and the system stops. All gates have DPL 0, so a user
+ * program's INT instruction raises a #GP instead of entering the kernel.
  */
 
 #include "arch/x86_64/cpu.h"
@@ -46,7 +46,7 @@ struct idt_ptr {
 #define PF_RSVD	   (1u << 3)
 #define PF_FETCH   (1u << 4)
 
-extern const u64 x86_exc_stubs[X86_EXC_COUNT];
+extern const char x86_vector_stubs[];
 
 static struct idt_gate idt[IDT_ENTRIES] ATTR_ALIGNED(16);
 
@@ -103,8 +103,8 @@ static u8 ist_slot(unsigned int vector)
 
 void x86_idt_init(void)
 {
-	for (unsigned int v = 0; v < X86_EXC_COUNT; v++) {
-		u64 addr = x86_exc_stubs[v];
+	for (unsigned int v = 0; v < X86_VECTORS; v++) {
+		u64 addr = (u64)(uptr)x86_vector_stubs + (u64)v * X86_STUB_SIZE;
 
 		idt[v] = (struct idt_gate){
 		    .offset_low = (u16)addr,
@@ -156,6 +156,11 @@ static bool has_selector_error(u64 vector)
 void x86_exception_handler(struct x86_frame *frame)
 {
 	u64 v = frame->vector;
+
+	if (v >= X86_EXC_COUNT) {
+		x86_irq_entry(v);
+		return;
+	}
 	const char *const *name = exc_names[v < X86_EXC_COUNT ? v : X86_EXC_COUNT - 1];
 
 	kprintf("\n*** Unexpected exception: %s %s (vector %lu)\n", name[0], name[1],

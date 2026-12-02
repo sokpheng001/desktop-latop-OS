@@ -28,6 +28,8 @@
 /* Paging entry bits (Intel SDM Vol. 3A, Tables 4-14 to 4-20). */
 #define PTE_PRESENT   (1ull << 0)
 #define PTE_WRITABLE  (1ull << 1)
+#define PTE_PWT	      (1ull << 3)
+#define PTE_PCD	      (1ull << 4)
 #define PTE_LARGE     (1ull << 7)
 #define PTE_NX	      (1ull << 63)
 #define PTE_ADDR_MASK 0x000ffffffffff000ull
@@ -55,9 +57,11 @@
 #define CPUID_7_ECX_UMIP      (1u << 2)
 
 /* Permissions of a mapping, before the NX bit is dropped on CPUs without it. */
-#define MAP_RX 0ull
-#define MAP_R  PTE_NX
-#define MAP_RW (PTE_WRITABLE | PTE_NX)
+#define MAP_RX	   0ull
+#define MAP_R	   PTE_NX
+#define MAP_RW	   (PTE_WRITABLE | PTE_NX)
+/* Device registers: uncached (PCD and PWT with the default PAT: UC; Intel SDM Vol. 3A, 13.12.3). */
+#define MAP_DEVICE (PTE_WRITABLE | PTE_NX | PTE_PCD | PTE_PWT)
 
 extern char kernel_start[], kernel_rodata_start[], kernel_data_start[], kernel_end[];
 extern char boot_stack_guard[], boot_stack_bottom[];
@@ -274,4 +278,22 @@ void x86_mmu_init(const struct boot_info *bi)
 
 	kprintf("Pages:  %lu firmware pages released; %lu free\n", (unsigned long)freed,
 		(unsigned long)pmm_free_count());
+}
+
+bool x86_mmu_map_device(u64 base, u64 size)
+{
+	u64 end = (base + size + PAGE_4K - 1) & ~(PAGE_4K - 1);
+
+	if (!root)
+		return false;
+	for (u64 a = base & ~(PAGE_4K - 1); a < end && !out_of_pages && !overlap; a += PAGE_4K) {
+		map_page(a, a, 1, MAP_DEVICE);
+		__asm__ volatile("invlpg (%0)" : : "r"(a) : "memory");
+	}
+	return !out_of_pages && !overlap;
+}
+
+u64 x86_mmu_kernel_root(void)
+{
+	return (u64)(uptr)root;
 }

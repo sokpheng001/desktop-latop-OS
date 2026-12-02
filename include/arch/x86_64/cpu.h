@@ -25,6 +25,10 @@
 #define X86_IST_MACHINE_CHECK 3
 #define X86_IST_COUNT	      3
 
+/* Interrupt vectors, and the distance between their entry stubs (vectors.S). */
+#define X86_VECTORS   256
+#define X86_STUB_SIZE 16
+
 /* CPU exception vectors (Intel SDM Vol. 3A, Table 6-1). */
 #define X86_EXC_COUNT	      32
 #define X86_VEC_NMI	      2
@@ -53,6 +57,9 @@ void x86_cpu_init(void);
 void x86_gdt_init(void);
 void x86_idt_init(void);
 void x86_exception_handler(struct x86_frame *frame);
+
+/* Called for every vector from 32 up (board/pc/hal.c), with interrupts off. */
+void x86_irq_entry(u64 vector);
 
 #endif /* !__ASSEMBLY__ */
 

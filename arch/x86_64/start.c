@@ -5,16 +5,21 @@
  *
  * First C code of the x86_64 kernel: installs its own CPU tables, checks what the UEFI
  * loader handed over, reports it on COM1 through kprintf, starts the page allocator
- * over the usable RAM, and stops. Interrupts follow in the next steps of the port.
+ * over the usable RAM, its own page tables and the local APIC timer, and idles.
  */
 
 #include "arch/x86_64/boot_info.h"
 #include "arch/x86_64/cpu.h"
+#include "arch/x86_64/lapic.h"
 #include "arch/x86_64/mem.h"
+#include "arch.h"
 #include "compiler.h"
+#include "hal.h"
+#include "irq.h"
 #include "drivers/uart16550.h"
 #include "lib/kprintf.h"
 #include "selftest.h"
+#include "time.h"
 #include "version.h"
 
 #define COM1 UART16550_COM1
@@ -46,6 +51,45 @@ static u8 selftest_code[1] = {0xc3};
 #if defined(KERNEL_TEST_GUARD)
 extern char boot_stack_bottom[];
 #endif
+#if defined(KERNEL_TEST_IRQ)
+/* A free vector for the test's own interrupt, and one no handler is registered for. */
+#define SELFTEST_VEC	       0x40u
+#define SELFTEST_VEC_NOHANDLER 0xd0u
+#define SELFTEST_QUIET_TICKS   5u
+#define SELFTEST_IRQ_TRIES     1000
+
+static volatile u32 irq_seen;
+
+static void selftest_irq_handler(u32 irq, void *ctx)
+{
+	(void)ctx;
+	irq_seen = irq + 1;
+}
+#endif
+#if defined(KERNEL_TEST_TIMER)
+#define SELFTEST_TICKS	       50u
+#define SELFTEST_TOLERANCE_PCT 10u
+#endif
+
+/* Local APIC and its timer; the 100 Hz tick through the portable kernel's time code. */
+static void interrupts_init(void)
+{
+	if (!lapic_init()) {
+		kprintf("APIC:   no local APIC, halting\n");
+		arch_halt();
+	}
+	kprintf("APIC:   local APIC %u, version 0x%x; legacy PIC masked\n", lapic_id(),
+		lapic_version() & 0xffu);
+	if (!lapic_timer_hz()) {
+		kprintf("Timer:  cannot measure the APIC timer (no 8254), halting\n");
+		arch_halt();
+	}
+	time_init();
+	arch_irq_enable();
+	kprintf("Timer:  %u Hz tick, APIC timer %lu kHz, counter (TSC) %lu kHz\n", TIME_TICK_HZ,
+		(unsigned long)(lapic_timer_hz() / 1000),
+		(unsigned long)(hal_counter_freq() / 1000));
+}
 
 void x86_start(const struct boot_info *bi) ATTR_NORETURN;
 
@@ -101,6 +145,7 @@ void x86_start(const struct boot_info *bi)
 		kprintf("Screen: none from UEFI\n");
 	x86_mem_init(bi);
 	x86_mmu_init(bi);
+	interrupts_init();
 	kprintf("Hello from OS-001 on x86_64!\n");
 #if defined(KERNEL_TEST_PMM)
 	selftest_pmm();
@@ -148,7 +193,52 @@ void x86_start(const struct boot_info *bi)
 		(void *)((uptr)boot_stack_bottom - 4096));
 	__asm__ volatile("movq %0, %%rsp\n\tpushq $0" : : "r"(boot_stack_bottom) : "memory");
 	kprintf("Self-test: guard FAILED (the push did not fault)\n");
+#elif defined(KERNEL_TEST_IRQ)
+	/* The IDT's interrupt entry, dispatch, end of interrupt and the return. */
+	irq_register(SELFTEST_VEC, selftest_irq_handler, NULL);
+	hal_irq_raise(SELFTEST_VEC);
+	for (int i = 0; i < SELFTEST_IRQ_TRIES && !irq_seen; i++)
+		arch_wait_for_interrupt();
+	if (irq_seen == SELFTEST_VEC + 1)
+		kprintf("Self-test: IRQ %u received and returned\n", SELFTEST_VEC);
+	else
+		kprintf("Self-test: IRQ FAILED (seen=%u)\n", irq_seen);
+
+	/* An interrupt with no handler is reported and disabled, so raising it again is silent. */
+	hal_irq_enable(SELFTEST_VEC_NOHANDLER);
+	for (int round = 0; round < 2; round++) {
+		hal_irq_raise(SELFTEST_VEC_NOHANDLER);
+		u64 t0 = time_ticks();
+
+		while (time_ticks() - t0 < SELFTEST_QUIET_TICKS)
+			arch_wait_for_interrupt();
+	}
+	if (irq_unhandled_count() == 1)
+		kprintf("Self-test: unhandled IRQ %u reported once and disabled\n",
+			SELFTEST_VEC_NOHANDLER);
+	else
+		kprintf("Self-test: unhandled IRQ FAILED (count=%lu)\n",
+			(unsigned long)irq_unhandled_count());
+#elif defined(KERNEL_TEST_TIMER)
+	/* Ticks must arrive, and at the right rate measured against the time-stamp counter. */
+	u64 start_ticks = time_ticks();
+	u64 start_ms = time_uptime_ms();
+
+	while (time_ticks() - start_ticks < SELFTEST_TICKS)
+		arch_wait_for_interrupt();
+
+	u64 elapsed_ms = time_uptime_ms() - start_ms;
+	u64 expect_ms = SELFTEST_TICKS * 1000u / TIME_TICK_HZ;
+	u64 slack_ms = expect_ms * SELFTEST_TOLERANCE_PCT / 100u;
+
+	if (elapsed_ms + slack_ms >= expect_ms && elapsed_ms <= expect_ms + slack_ms)
+		kprintf("Self-test: timer OK (%u ticks in %lu ms)\n", SELFTEST_TICKS,
+			(unsigned long)elapsed_ms);
+	else
+		kprintf("Self-test: timer FAILED (%u ticks in %lu ms, expected %lu ms)\n",
+			SELFTEST_TICKS, (unsigned long)elapsed_ms, (unsigned long)expect_ms);
 #endif
+	/* Idle with interrupts on: the tick keeps running. */
 	for (;;)
-		__asm__ volatile("cli; hlt");
+		arch_wait_for_interrupt();
 }

@@ -3,11 +3,13 @@
  * Date: 2026-12-02
  * Authors: kwan, oda, sokpheng001
  *
- * Entry code for the 32 CPU exception vectors. The CPU pushes SS, RSP, RFLAGS, CS and
- * RIP, and an error code for some vectors only (Intel SDM Vol. 3A, sections 6.12-6.15).
- * Each stub makes the frame uniform (a 0 error code where the CPU gives none) and adds
- * its vector; the common code saves the general registers as struct x86_frame
- * (include/arch/x86_64/cpu.h) and calls x86_exception_handler(frame).
+ * Entry code for all 256 interrupt vectors: the 32 CPU exceptions and the interrupts
+ * above them. The CPU pushes SS, RSP, RFLAGS, CS and RIP, and an error code for some
+ * exceptions only (Intel SDM Vol. 3A, sections 6.12-6.15). Each stub makes the frame
+ * uniform (a 0 error code where the CPU gives none) and adds its vector; the common code
+ * saves the general registers as struct x86_frame (include/arch/x86_64/cpu.h) and calls
+ * x86_exception_handler(frame). The stubs are X86_STUB_SIZE bytes apart, so the IDT
+ * finds stub v at x86_vector_stubs + v * X86_STUB_SIZE.
  */
 
 #include "arch/x86_64/cpu.h"
@@ -16,21 +18,22 @@
 #define HAS_ERROR(v) ((v) == 8 || ((v) >= 10 && (v) <= 14) || (v) == 17 || (v) == 21 || \
 		      (v) == 29 || (v) == 30)
 
-	.macro	exc_stub vec
-	.balign	16
-exc_stub_\vec:
-	.if	!HAS_ERROR(\vec)
-	pushq	$0
-	.endif
-	pushq	$\vec
-	jmp	exc_common
-	.endm
-
 	.text
 	.code64
 
-	.irp	v, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
-	exc_stub \v
+	.balign	X86_STUB_SIZE
+	.global	x86_vector_stubs
+x86_vector_stubs:
+	.set	vec, 0
+	.rept	X86_VECTORS
+	.if	!HAS_ERROR(vec)
+	pushq	$0
+	.endif
+	pushq	$vec			/* 5-byte form from 128 on: no sign extension */
+	jmp	exc_common
+	/* Pads to the next slot; the assembler fails if a stub is longer than one. */
+	.org	x86_vector_stubs + (vec + 1) * X86_STUB_SIZE, 0xcc
+	.set	vec, vec + 1
 	.endr
 
 exc_common:
@@ -75,14 +78,5 @@ exc_common:
 	popq	%rax
 	addq	$16, %rsp		/* vector and error code */
 	iretq
-
-	/* Stub addresses, in vector order, for the IDT (arch/x86_64/idt.c). */
-	.section .rodata
-	.balign	8
-	.global	x86_exc_stubs
-x86_exc_stubs:
-	.irp	v, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
-	.quad	exc_stub_\v
-	.endr
 
 	.section .note.GNU-stack, "", @progbits

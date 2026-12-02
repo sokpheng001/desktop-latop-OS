@@ -71,7 +71,8 @@ firmware (OVMF). No legacy BIOS.
 - [x] CPU setup: GDT, IDT, exceptions reported like on AArch64
 - [x] Memory: UEFI memory map into the page allocator (firmware page tables and read-only mapped pages kept until the kernel has its own)
 - [x] Page tables: the kernel's own, with the kernel mapped least-privilege (as on AArch64)
-- [ ] Interrupts and timer: local APIC timer and I/O APIC behind the HAL
+- [x] Interrupts and timer: local APIC and its timer behind the HAL, with the portable interrupt, tick and thread code built for x86_64
+- [ ] Device interrupts: I/O APIC, found through the ACPI tables (MADT)
 - [ ] Screen: UEFI GOP framebuffer with the on-screen text console from Phase 6
 - [ ] Keyboard: PS/2 (i8042) keyboard, as VMware and most laptop firmware provide
 - [ ] Disk: AHCI (SATA) or NVMe driver, so FAT32 files and programs load on x86_64

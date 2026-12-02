@@ -27,6 +27,13 @@ usize x86_mem_release_firmware(void);
  * (arch/x86_64/mmu.c). Halts if it cannot. */
 void x86_mmu_init(const struct boot_info *bi);
 
+/* Maps device registers [base, base + size) uncached, writable, not executable, after
+ * x86_mmu_init. Returns false if it cannot. */
+bool x86_mmu_map_device(u64 base, u64 size);
+
+/* Physical address of the kernel's top-level page table (for CR3). */
+u64 x86_mmu_kernel_root(void);
+
 #endif /* !__ASSEMBLY__ */
 
 #endif /* OS001_ARCH_X86_64_MEM_H */

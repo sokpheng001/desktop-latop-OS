@@ -45,6 +45,8 @@
 #          be reported unsupported (the other pc runs use -cpu max, where they are on)
 #   guard  self-test kernel (pc only): a push into the unmapped page below the boot
 #          stack must fault there and end in a double fault
+#   irq, timer on pc: the same checks through the local APIC (a self-IPI, and its timer
+#          against the time-stamp counter, both measured with the 8254)
 #   rodata, nx, null on pc: the same checks against the kernel's own page tables, with
 #          the address in CR2
 #   stack  self-test kernel (pc only): an exception with a broken stack pointer must end
@@ -67,7 +69,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -143,6 +145,7 @@ common_expect() {
             "Kernel: 0x0000000000200000 - " " MiB usable in " \
             "Screen: " " pixels at 0x" "(from UEFI)" "Pages:  " "kept for now: " \
             "MMU:    own 4-level page tables" " firmware pages released; " \
+            "APIC:   local APIC " "legacy PIC masked" "Timer:  100 Hz tick, APIC timer " \
             "Hello from OS-001 on x86_64!"
         return
     fi
@@ -263,7 +266,10 @@ for run in $RUNS; do
     irq)
         make_args="$make_args KERNEL_TEST=irq"
         build_dir="build/$board-test-irq"
-        expect=$(printf '%s\n' "$expect" "Self-test: IRQ 1 received and returned" \
+        # The test's interrupt: SGI 1 on the GIC, vector 64 (a self-IPI) on a PC.
+        vec=1
+        [ "$board" = pc ] && vec=64
+        expect=$(printf '%s\n' "$expect" "Self-test: IRQ $vec received and returned" \
             "has no handler; disabling it" \
             "reported once and disabled")
         ;;
