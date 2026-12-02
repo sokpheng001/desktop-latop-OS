@@ -19,7 +19,7 @@ OVMF ?= $(firstword $(wildcard /opt/homebrew/share/qemu/edk2-x86_64-code.fd \
 	/usr/share/ovmf/OVMF.fd /usr/share/OVMF/OVMF.fd))
 
 # Self-test kernels (arch/x86_64/start.c) build into their own directory.
-PC_KERNEL_TESTS := fault stack pmm rodata nx null guard irq timer ioapic
+PC_KERNEL_TESTS := fault stack pmm rodata nx null guard irq timer ioapic keyboard
 BUILD_DIR := build/pc
 ifneq ($(KERNEL_TEST),)
 ifeq ($(filter $(KERNEL_TEST),$(PC_KERNEL_TESTS)),)
@@ -41,7 +41,8 @@ LOADER_OBJS := $(patsubst %,$(BUILD_DIR)/loader/%.o,$(LOADER_SRCS))
 KERNEL_SRCS := $(sort $(wildcard arch/x86_64/*.S arch/x86_64/*.c)) lib/kprintf.c lib/string.c \
 	       $(sort $(wildcard board/pc/*.c)) drivers/uart16550/uart16550.c kernel/pmm.c \
 	       kernel/selftest_pmm.c kernel/irq.c kernel/time.c kernel/thread.c kernel/heap.c \
-	       kernel/console.c kernel/fb.c kernel/fbcon.c lib/font.c
+	       kernel/console.c kernel/fb.c kernel/fbcon.c lib/font.c \
+	       kernel/keyboard.c kernel/selftest_keyboard.c drivers/i8042/i8042.c
 KERNEL_OBJS := $(patsubst %,$(BUILD_DIR)/kernel/%.o,$(KERNEL_SRCS))
 DEPS	    := $(LOADER_OBJS:.o=.d) $(KERNEL_OBJS:.o=.d)
 

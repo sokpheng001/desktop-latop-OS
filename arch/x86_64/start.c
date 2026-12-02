@@ -6,7 +6,7 @@
  * First C code of the x86_64 kernel: installs its own CPU tables, checks what the UEFI
  * loader handed over, reports it on COM1 and the screen through the console, starts the
  * page allocator over the usable RAM, its own page tables, the heap, the screen console,
- * the interrupt controllers and the timer, and idles.
+ * the interrupt controllers, the timer and the keyboard, and idles.
  */
 
 #include "arch/x86_64/boot_info.h"
@@ -24,6 +24,7 @@
 #include "hal.h"
 #include "heap.h"
 #include "irq.h"
+#include "drivers/i8042.h"
 #include "drivers/uart16550.h"
 #include "lib/kprintf.h"
 #include "selftest.h"
@@ -88,6 +89,34 @@ static void selftest_isa0(u32 irq, void *ctx)
 #define SELFTEST_TICKS	       50u
 #define SELFTEST_TOLERANCE_PCT 10u
 #endif
+
+static void keyboard_irq(u32 irq, void *ctx)
+{
+	(void)irq;
+	(void)ctx;
+	i8042_irq();
+}
+
+/* The PS/2 keyboard on ISA IRQ 1, through the I/O APIC. */
+static void keyboard_init(void)
+{
+	u32 vec = pc_isa_irq(1);
+
+	if (!vec) {
+		kprintf("Keys:   no device interrupts; keyboard off\n");
+		return;
+	}
+	unsigned long flags = arch_irq_save();
+	bool ok = i8042_init();
+
+	if (ok)
+		irq_register(vec, keyboard_irq, NULL);
+	arch_irq_restore(flags);
+	if (ok)
+		kprintf("Keys:   PS/2 keyboard (i8042) on ISA IRQ 1, vector %u\n", vec);
+	else
+		kprintf("Keys:   no PS/2 keyboard controller\n");
+}
 
 /*
  * The framebuffer UEFI set up becomes the console's screen. The console draws 32-bit
@@ -219,6 +248,7 @@ void x86_start(const struct boot_info *bi)
 	heap_init();
 	screen_init(bi);
 	interrupts_init(bi);
+	keyboard_init();
 	kprintf("Hello from OS-001 on x86_64!\n");
 #if defined(KERNEL_TEST_PMM)
 	selftest_pmm();
@@ -320,6 +350,8 @@ void x86_start(const struct boot_info *bi)
 	else
 		kprintf("Self-test: I/O APIC FAILED (vector %u, %u then %u interrupts)\n", vec,
 			seen, isa0_seen);
+#elif defined(KERNEL_TEST_KEYBOARD)
+	selftest_keyboard();
 #elif defined(KERNEL_TEST_TIMER)
 	/* Ticks must arrive, and at the right rate measured against the time-stamp counter. */
 	u64 start_ticks = time_ticks();

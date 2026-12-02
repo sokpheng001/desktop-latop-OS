@@ -56,7 +56,8 @@
 #          in a double fault reported from the double fault's own stack (TSS IST)
 #   shell  the normal kernel (virt): commands typed at its shell through QMP must give
 #          the right answers (version, ls, cat, run with an argument, echo, unknown)
-#   keyboard self-test kernel (make KERNEL_TEST=keyboard, virt only): once it is
+#   keyboard self-test kernel (make KERNEL_TEST=keyboard; virt, and pc with the PS/2
+#          keyboard through the I/O APIC): once it is
 #          ready, a line typed through QMP (tests/send_keys.py) must come back exactly
 #   disk   self-test kernel (make KERNEL_TEST=disk): the test disk's
 #          signature must be read, sectors written at its end read back the same,
@@ -73,7 +74,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -154,6 +155,7 @@ common_expect() {
             "ACPI:   revision 2, OEM BOCHS" "IOAPIC: 0 at 0x00000000fec00000, GSI 0" \
             "IOAPIC: 24 device interrupts, all masked" "ISA IRQ 0 -> GSI 2" \
             "Console: 106x40 characters on the screen" "Timer:  100 Hz tick, APIC timer " \
+            "Keys:   PS/2 keyboard (i8042) on ISA IRQ 1, vector 49" \
             "Hello from OS-001 on x86_64!"
         return
     fi

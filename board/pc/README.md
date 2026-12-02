@@ -14,11 +14,18 @@ convention and linked into `build/pc/esp/EFI/BOOT/BOOTX64.EFI` with lld-link; th
 physical 2 MiB with ld.lld and installed as `build/pc/esp/OS001/KERNEL.ELF`. `make BOARD=pc run`
 boots that folder as a FAT disk in QEMU with OVMF; output appears on the serial port (COM1).
 
-The loader loads the kernel, leaves the firmware and starts it with the memory map and screen;
-the kernel loads its own GDT, TSS and IDT, reports what it was handed, starts the page
-allocator over the usable RAM, switches to its own least-privilege page tables with the CPU's
-protections on (NX, SMEP, SMAP, UMIP where available), shows its console on the UEFI framebuffer,
-reads the ACPI tables, sets up the I/O APICs with every input masked, starts a 100 Hz tick from the local APIC timer and idles. `hal.c` implements the HAL's interrupts and timer for PCs. CPU exceptions are reported
-on COM1. `make run` uses QEMU's `-cpu max`, which has all of these protections. Self-test
-kernels: `make BOARD=pc KERNEL_TEST=<name>` with `fault`, `stack`, `pmm`, `rodata`, `nx`,
-`null`, `guard`, `irq`, `timer` or `ioapic`. The keyboard and disk follow.
+The loader loads the kernel, leaves the firmware and starts it with the memory map, the
+screen and the ACPI root pointer. The kernel:
+
+- loads its own GDT, TSS and IDT and reports what it was handed;
+- starts the page allocator over the usable RAM and switches to its own least-privilege page
+  tables, with the CPU's protections on (NX, SMEP, SMAP, UMIP where available);
+- shows its console on the UEFI framebuffer (and COM1);
+- reads the ACPI tables and sets up the I/O APICs with every input masked;
+- starts a 100 Hz tick from the local APIC timer and turns on the PS/2 keyboard, then idles.
+
+`hal.c` implements the HAL's console, interrupts and timer for PCs. CPU exceptions are
+reported on the console. `make run` uses QEMU's `-cpu max`, which has all of these
+protections. Self-test kernels: `make BOARD=pc KERNEL_TEST=<name>` with `fault`, `stack`,
+`pmm`, `rodata`, `nx`, `null`, `guard`, `irq`, `timer`, `ioapic` or `keyboard`. The disk
+follows.

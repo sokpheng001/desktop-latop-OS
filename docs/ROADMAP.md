@@ -74,7 +74,7 @@ firmware (OVMF). No legacy BIOS.
 - [x] Interrupts and timer: local APIC and its timer behind the HAL, with the portable interrupt, tick and thread code built for x86_64
 - [x] Device interrupts: I/O APIC, found through the ACPI tables (MADT)
 - [x] Screen: UEFI GOP framebuffer with the on-screen text console from Phase 6
-- [ ] Keyboard: PS/2 (i8042) keyboard, as VMware and most laptop firmware provide
+- [x] Keyboard: PS/2 (i8042) keyboard, as VMware and most laptop firmware provide
 - [ ] Disk: AHCI (SATA) or NVMe driver, so FAT32 files and programs load on x86_64
 - [ ] Bootable image (`make BOARD=pc image`) that boots in VMware Workstation and from a USB stick (Secure Boot off)
 - [ ] Checked on VMware Workstation and on the ASUS ROG Zephyrus laptop

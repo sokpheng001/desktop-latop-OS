@@ -17,6 +17,9 @@ void selftest_run(void);
 /* Takes every free page, writes it and gives it back (kernel/selftest_pmm.c). */
 void selftest_pmm(void);
 
+/* Reads a line typed by the test harness and prints it back (kernel/selftest_keyboard.c). */
+void selftest_keyboard(void);
+
 #endif /* !__ASSEMBLY__ */
 
 #endif /* OS001_SELFTEST_H */
