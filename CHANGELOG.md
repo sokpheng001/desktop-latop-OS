@@ -24,6 +24,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - 16550 UART driver (`drivers/uart16550/`, from the PC16550D datasheet), shared by the loader and the kernel; x86 port I/O helpers (`include/arch/x86_64/io.h`)
 - `pc` boot run: OVMF must start the loader, the loader must load and start the kernel, and the kernel must report 900-1024 MiB of usable RAM out of QEMU's 1 GiB and a screen from UEFI
 - CI installs clang, lld, QEMU for x86 and OVMF, and builds `BOARD=pc`
+- x86_64 CPU setup (`arch/x86_64/gdt.c`, `idt.c`, `vectors.S`, from the Intel SDM Vol. 3A): the kernel loads its own GDT (kernel and user segments) and TSS, with separate interrupt stacks for double faults, NMIs and machine checks, and its own IDT. Every CPU exception is reported like on AArch64: name and vector, error code (decoded for page faults and selector errors), RIP, RSP, segments, control registers and all general registers, then the system halts
+- `pc` self-test kernels (`make BOARD=pc KERNEL_TEST=fault|stack`) and boot runs: `pc-fault` must report an invalid opcode with the kernel's own selectors, `pc-stack` must turn an exception on a broken stack pointer into a double fault reported from its own stack
 
 ### Planned
 - Phase 7 (v0.7.0): x86_64 PCs with UEFI boot, in VMware Workstation and on a real laptop

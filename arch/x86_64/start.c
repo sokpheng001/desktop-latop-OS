@@ -3,12 +3,13 @@
  * Date: 2026-12-01
  * Authors: kwan, oda, sokpheng001
  *
- * First C code of the x86_64 kernel: checks what the UEFI loader handed over, reports
- * it on COM1 through kprintf, and stops. The CPU setup, memory and interrupts of the
- * portable kernel follow in the next steps of the port.
+ * First C code of the x86_64 kernel: installs its own CPU tables, checks what the UEFI
+ * loader handed over, reports it on COM1 through kprintf, and stops. Memory and
+ * interrupts of the portable kernel follow in the next steps of the port.
  */
 
 #include "arch/x86_64/boot_info.h"
+#include "arch/x86_64/cpu.h"
 #include "compiler.h"
 #include "drivers/uart16550.h"
 #include "lib/kprintf.h"
@@ -40,6 +41,8 @@ void x86_start(const struct boot_info *bi)
 	kprintf_set_output(serial_sink, NULL);
 	kprintf("\n%s %s\n", OS001_NAME, OS001_VERSION);
 	kprintf("Board:  pc (x86_64, UEFI)\n");
+	x86_cpu_init();
+	kprintf("CPU:    own GDT, TSS and IDT loaded; CPU exceptions are reported\n");
 
 	if (!bi || bi->magic != BOOT_INFO_MAGIC || bi->nregions > BOOT_INFO_MAX_REGIONS) {
 		kprintf("Boot:   no valid boot information from the loader, halting\n");
@@ -83,6 +86,18 @@ void x86_start(const struct boot_info *bi)
 	else
 		kprintf("Screen: none from UEFI\n");
 	kprintf("Hello from OS-001 on x86_64!\n");
+#if defined(KERNEL_TEST_FAULT)
+	/* Must end in the exception report, never return here. */
+	kprintf("Self-test: triggering an invalid opcode exception\n");
+	__asm__ volatile("ud2");
+#elif defined(KERNEL_TEST_STACK)
+	/*
+	 * With a non-canonical stack pointer, the CPU cannot push the #UD frame (a #SS), nor
+	 * the #SS frame: a double fault, which must be reported from its own IST stack.
+	 */
+	kprintf("Self-test: invalid opcode with a broken stack pointer\n");
+	__asm__ volatile("movabsq $0x8000000000000000, %%rsp\n\tud2" : : : "memory");
+#endif
 	for (;;)
 		__asm__ volatile("cli; hlt");
 }

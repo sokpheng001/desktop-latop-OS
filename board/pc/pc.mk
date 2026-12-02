@@ -18,11 +18,16 @@ OVMF ?= $(firstword $(wildcard /opt/homebrew/share/qemu/edk2-x86_64-code.fd \
 	/usr/local/share/qemu/edk2-x86_64-code.fd /usr/share/qemu/edk2-x86_64-code.fd \
 	/usr/share/ovmf/OVMF.fd /usr/share/OVMF/OVMF.fd))
 
-ifneq ($(KERNEL_TEST),)
-$(error KERNEL_TEST is not supported on BOARD=pc yet)
-endif
-
+# Self-test kernels (arch/x86_64/start.c) build into their own directory.
+PC_KERNEL_TESTS := fault stack
 BUILD_DIR := build/pc
+ifneq ($(KERNEL_TEST),)
+ifeq ($(filter $(KERNEL_TEST),$(PC_KERNEL_TESTS)),)
+$(error KERNEL_TEST=$(KERNEL_TEST) is not supported on BOARD=pc (only: $(PC_KERNEL_TESTS)))
+endif
+BUILD_DIR := build/pc-test-$(KERNEL_TEST)
+TEST_CFLAGS := -DKERNEL_SELFTEST -DKERNEL_TEST_$(shell echo '$(KERNEL_TEST)' | tr 'a-z-' 'A-Z_')
+endif
 ESP	  := $(BUILD_DIR)/esp
 LOADER	  := $(ESP)/EFI/BOOT/BOOTX64.EFI
 
@@ -52,7 +57,7 @@ UEFI_CFLAGS := -target x86_64-unknown-windows -std=c17 -ffreestanding -fno-built
 KERNEL_CFLAGS := -target x86_64-unknown-elf -std=c17 -ffreestanding -fno-builtin \
 		 -fno-stack-protector -fno-pic -fno-pie -mno-red-zone -mgeneral-regs-only \
 		 -mcmodel=small -O2 -g -Wall -Wextra -Werror -ffile-prefix-map=$(CURDIR)=. \
-		 -Iinclude -MMD -MP $(CFLAGS_EXTRA)
+		 -Iinclude -MMD -MP $(TEST_CFLAGS) $(CFLAGS_EXTRA)
 KERNEL_LDFLAGS := -nostdlib -static -z max-page-size=4096 --build-id=none \
 		  -T arch/x86_64/kernel.ld
 

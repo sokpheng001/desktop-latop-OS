@@ -37,7 +37,10 @@
 #          ends without receiving fails
 #   pc     (board) x86_64 PC: OVMF firmware must start the OS-001 UEFI loader, which must
 #          load the kernel, leave the firmware and start it; the kernel must report the
-#          memory map and screen it was handed, on COM1
+#          memory map and screen it was handed, on COM1, after loading its own GDT and
+#          IDT (pc-fault: an invalid opcode is reported with our GDT's selectors)
+#   stack  self-test kernel (pc only): an exception with a broken stack pointer must end
+#          in a double fault reported from the double fault's own stack (TSS IST)
 #   shell  the normal kernel (virt): commands typed at its shell through QMP must give
 #          the right answers (version, ls, cat, run with an argument, echo, unknown)
 #   keyboard self-test kernel (make KERNEL_TEST=keyboard, virt only): once it is
@@ -56,7 +59,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-fault pc-stack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -128,7 +131,8 @@ common_expect() {
         printf '%s\n' "$(sed -n 's/^#define OS001_NAME *"\(.*\)"/\1/p' include/version.h) UEFI loader" \
             "UEFI:   2." ", firmware " "EDK II" 'Loader: kernel \OS001\KERNEL.ELF, ' \
             ", entry 0x0000000000200000" "Loader: left UEFI, starting the kernel" "$BANNER" \
-            "Board:  pc (x86_64, UEFI)" "Kernel: 0x0000000000200000 - " " MiB usable in " \
+            "Board:  pc (x86_64, UEFI)" "CPU:    own GDT, TSS and IDT loaded" \
+            "Kernel: 0x0000000000200000 - " " MiB usable in " \
             "Screen: " " pixels at 0x" "(from UEFI)" "Hello from OS-001 on x86_64!"
         return
     fi
@@ -197,10 +201,25 @@ for run in $RUNS; do
     fault)
         make_args="$make_args KERNEL_TEST=fault"
         build_dir="build/$board-test-fault"
+        if [ "$board" = pc ]; then
+            # CS 0x8 and SS 0x10 are our GDT's selectors, not the firmware's.
+            expect=$(printf '%s\n' "$expect" \
+                "*** Unexpected exception: #UD Invalid opcode (vector 6)" \
+                "CS: 0x8 " "SS: 0x10" "*** System halted.")
+        else
+            expect=$(printf '%s\n' "$expect" \
+                "*** Unexpected exception: Synchronous (current EL, SP_ELx)" \
+                "EC=0x3c Breakpoint (BRK)" \
+                "*** System halted.")
+        fi
+        ;;
+    stack)
+        # pc only: the report must come from the double fault's own stack.
+        make_args="$make_args KERNEL_TEST=stack"
+        build_dir="build/$board-test-stack"
         expect=$(printf '%s\n' "$expect" \
-            "*** Unexpected exception: Synchronous (current EL, SP_ELx)" \
-            "EC=0x3c Breakpoint (BRK)" \
-            "*** System halted.")
+            "*** Unexpected exception: #DF Double fault (vector 8)" \
+            "RSP:      0x8000000000000000" "*** System halted.")
         ;;
     abort)
         make_args="$make_args KERNEL_TEST=abort"

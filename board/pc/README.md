@@ -15,4 +15,6 @@ physical 2 MiB with ld.lld and installed as `build/pc/esp/OS001/KERNEL.ELF`. `ma
 boots that folder as a FAT disk in QEMU with OVMF; output appears on the serial port (COM1).
 
 The loader loads the kernel, leaves the firmware and starts it with the memory map and screen;
-the kernel reports them and stops. CPU setup, memory, interrupts and the screen console follow.
+the kernel loads its own GDT, TSS and IDT, reports what it was handed and stops. CPU
+exceptions are reported on COM1. Self-test kernels: `make BOARD=pc KERNEL_TEST=fault` or
+`stack`. Memory, interrupts and the screen console follow.
