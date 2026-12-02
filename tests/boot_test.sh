@@ -64,8 +64,9 @@
 #   pmm    self-test kernel (make KERNEL_TEST=pmm): every free page must be handed out
 #          once, written, and returned; double and misaligned frees are refused
 #
-# The normal kernels (virt, virt-el2, rpi4) show their boot messages on the screen
-# (QEMU's ramfb on virt, the firmware framebuffer on the Pi); a screen dump taken through
+# The normal kernels (virt, virt-el2, rpi4, pc) show their boot messages on the screen
+# (QEMU's ramfb on virt, the firmware framebuffer on the Pi, the UEFI GOP framebuffer on
+# the PC); a screen dump taken through
 # QMP (tests/screen_check.py) must match the host's rendering of the first lines.
 
 set -u
@@ -114,6 +115,7 @@ board_name() {
     case "$1" in
     virt) echo "qemu-virt" ;;
     rpi4) echo "raspberry-pi-4" ;;
+    pc) echo "pc (x86_64, UEFI)" ;;
     esac
 }
 
@@ -151,7 +153,7 @@ common_expect() {
             "APIC:   local APIC " "legacy PIC masked" "Loader: ACPI root pointer at 0x" \
             "ACPI:   revision 2, OEM BOCHS" "IOAPIC: 0 at 0x00000000fec00000, GSI 0" \
             "IOAPIC: 24 device interrupts, all masked" "ISA IRQ 0 -> GSI 2" \
-            "Timer:  100 Hz tick, APIC timer " \
+            "Console: 106x40 characters on the screen" "Timer:  100 Hz tick, APIC timer " \
             "Hello from OS-001 on x86_64!"
         return
     fi
@@ -462,13 +464,16 @@ for run in $RUNS; do
     # banner, the board) must match the host's rendering pixel for pixel, and the strip
     # below the last whole line must have the background color.
     screen_bad=
-    if [ "$board" != pc ] && { [ -z "$variant" ] || [ "$variant" = el2 ]; }; then
+    if [ -z "$variant" ] || [ "$variant" = el2 ]; then
         ref="$LOG_DIR/screen-ref-$board.ppm"
-        if build/host/fbcon_test render "$ref" $SCREEN_W $SCREEN_H "" "$BANNER" \
+        # pc: the screen mode OVMF picks in QEMU (1280x800); the others: board.h.
+        sw=$SCREEN_W sh_=$SCREEN_H
+        [ "$board" = pc ] && sw=1280 sh_=800
+        if build/host/fbcon_test render "$ref" $sw $sh_ "" "$BANNER" \
             "Board:  $(board_name "$board")"; then
             screen_bad=$($PYTHON tests/screen_check.py "$qmp" "$LOG_DIR/screen-$run.ppm" \
-                $SCREEN_W $SCREEN_H --ref "$ref" 0 $((3 * CELL_H)) \
-                "$((SCREEN_W - 1)),$((SCREEN_H - 1))=$CONSOLE_BG" 2>&1) ||
+                $sw $sh_ --ref "$ref" 0 $((3 * CELL_H)) \
+                "$((sw - 1)),$((sh_ - 1))=$CONSOLE_BG" 2>&1) ||
                 screen_bad=${screen_bad:-"screen check failed"}
         else
             screen_bad="cannot render the reference screen"

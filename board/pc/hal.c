@@ -16,6 +16,7 @@
 #include "arch/x86_64/ioapic.h"
 #include "arch/x86_64/lapic.h"
 #include "arch/x86_64/pc_irq.h"
+#include "drivers/uart16550.h"
 #include "hal.h"
 #include "irq.h"
 
@@ -162,4 +163,14 @@ u64 hal_counter(void)
 u64 hal_counter_freq(void)
 {
 	return lapic_tsc_hz();
+}
+
+void hal_console_putc(char c)
+{
+	uart16550_putc(UART16550_COM1, c);
+}
+
+int hal_console_getc(void)
+{
+	return uart16550_getc(UART16550_COM1);
 }

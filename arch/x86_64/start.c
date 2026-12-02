@@ -4,8 +4,9 @@
  * Authors: kwan, oda, sokpheng001
  *
  * First C code of the x86_64 kernel: installs its own CPU tables, checks what the UEFI
- * loader handed over, reports it on COM1 through kprintf, starts the page allocator
- * over the usable RAM, its own page tables and the local APIC timer, and idles.
+ * loader handed over, reports it on COM1 and the screen through the console, starts the
+ * page allocator over the usable RAM, its own page tables, the heap, the screen console,
+ * the interrupt controllers and the timer, and idles.
  */
 
 #include "arch/x86_64/boot_info.h"
@@ -17,7 +18,11 @@
 #include "arch/x86_64/pc_irq.h"
 #include "arch.h"
 #include "compiler.h"
+#include "console.h"
+#include "fb.h"
+#include "fbcon.h"
 #include "hal.h"
+#include "heap.h"
 #include "irq.h"
 #include "drivers/uart16550.h"
 #include "lib/kprintf.h"
@@ -26,14 +31,6 @@
 #include "version.h"
 
 #define COM1 UART16550_COM1
-
-static void serial_sink(char c, void *ctx)
-{
-	(void)ctx;
-	if (c == '\n')
-		uart16550_putc(COM1, '\r');
-	uart16550_putc(COM1, c);
-}
 
 static const char *const region_names[] = {
     [BOOT_MEM_USABLE] = "usable",
@@ -92,6 +89,30 @@ static void selftest_isa0(u32 irq, void *ctx)
 #define SELFTEST_TOLERANCE_PCT 10u
 #endif
 
+/*
+ * The framebuffer UEFI set up becomes the console's screen. The console draws 32-bit
+ * 0x00RRGGBB pixels, which is the XRGB layout; the rarer XBGR one is not supported yet.
+ */
+static void screen_init(const struct boot_info *bi)
+{
+	static struct fb screen;
+
+	if (bi->fb.format != BOOT_FB_XRGB8888) {
+		kprintf("Console: no screen in a supported pixel format; serial only\n");
+		return;
+	}
+	screen = (struct fb){.base = (uptr)bi->fb.base,
+			     .width = bi->fb.width,
+			     .height = bi->fb.height,
+			     .stride = bi->fb.stride};
+	fb_register(&screen);
+	if (console_attach_screen(&screen))
+		kprintf("Console: %ux%u characters on the screen\n", screen.width / FBCON_CELL_W,
+			screen.height / FBCON_CELL_H);
+	else
+		kprintf("Console: cannot use the screen\n");
+}
+
 /* Local APIC and its timer, the I/O APICs from the ACPI tables, and the 100 Hz tick
  * through the portable kernel's time code. */
 static void interrupts_init(const struct boot_info *bi)
@@ -143,8 +164,10 @@ void x86_start(const struct boot_info *bi) ATTR_NORETURN;
 
 void x86_start(const struct boot_info *bi)
 {
+	/* The console (kernel/console.c) writes to COM1 through the HAL and keeps what it
+	 * printed for the screen, which is attached once memory is up. */
 	uart16550_init(COM1);
-	kprintf_set_output(serial_sink, NULL);
+	console_init();
 	kprintf("\n%s %s\n", OS001_NAME, OS001_VERSION);
 	kprintf("Board:  pc (x86_64, UEFI)\n");
 	x86_cpu_init();
@@ -193,6 +216,8 @@ void x86_start(const struct boot_info *bi)
 		kprintf("Screen: none from UEFI\n");
 	x86_mem_init(bi);
 	x86_mmu_init(bi);
+	heap_init();
+	screen_init(bi);
 	interrupts_init(bi);
 	kprintf("Hello from OS-001 on x86_64!\n");
 #if defined(KERNEL_TEST_PMM)
