@@ -9,9 +9,12 @@
  */
 
 #include "arch/x86_64/boot_info.h"
+#include "arch/x86_64/acpi.h"
 #include "arch/x86_64/cpu.h"
+#include "arch/x86_64/io.h"
 #include "arch/x86_64/lapic.h"
 #include "arch/x86_64/mem.h"
+#include "arch/x86_64/pc_irq.h"
 #include "arch.h"
 #include "compiler.h"
 #include "hal.h"
@@ -66,13 +69,32 @@ static void selftest_irq_handler(u32 irq, void *ctx)
 	irq_seen = irq + 1;
 }
 #endif
+#if defined(KERNEL_TEST_IOAPIC)
+/* 8254 channel 0 in mode 2 (rate generator) at about 1 kHz: ISA IRQ 0. */
+#define SELFTEST_PIT_CH0      0x40
+#define SELFTEST_PIT_CMD      0x43
+#define SELFTEST_PIT_RATE     0x34 /* channel 0, low then high byte, mode 2, binary */
+#define SELFTEST_PIT_COUNT    1193u
+#define SELFTEST_IOAPIC_IRQS  20u
+#define SELFTEST_IOAPIC_TICKS 50u
+
+static volatile u32 isa0_seen;
+
+static void selftest_isa0(u32 irq, void *ctx)
+{
+	(void)irq;
+	(void)ctx;
+	isa0_seen++;
+}
+#endif
 #if defined(KERNEL_TEST_TIMER)
 #define SELFTEST_TICKS	       50u
 #define SELFTEST_TOLERANCE_PCT 10u
 #endif
 
-/* Local APIC and its timer; the 100 Hz tick through the portable kernel's time code. */
-static void interrupts_init(void)
+/* Local APIC and its timer, the I/O APICs from the ACPI tables, and the 100 Hz tick
+ * through the portable kernel's time code. */
+static void interrupts_init(const struct boot_info *bi)
 {
 	if (!lapic_init()) {
 		kprintf("APIC:   no local APIC, halting\n");
@@ -83,6 +105,32 @@ static void interrupts_init(void)
 	if (!lapic_timer_hz()) {
 		kprintf("Timer:  cannot measure the APIC timer (no 8254), halting\n");
 		arch_halt();
+	}
+	static struct acpi_info acpi;
+	const char *why = "";
+
+	if (acpi_init(bi->acpi_rsdp, &acpi, &why)) {
+		kprintf("ACPI:   revision %u, OEM %s, %u CPU%s%s\n", acpi.revision, acpi.oem_id,
+			acpi.cpus, acpi.cpus == 1 ? "" : "s",
+			acpi.legacy_pic ? ", legacy PIC present" : "");
+		u32 gsis = pc_irq_init(&acpi);
+
+		for (int i = 0; i < acpi.nioapics; i++)
+			kprintf("IOAPIC: %u at %p, GSI %u and up\n", acpi.ioapics[i].id,
+				(void *)acpi.ioapics[i].address, acpi.ioapics[i].gsi_base);
+		if (gsis)
+			kprintf("IOAPIC: %u device interrupts, all masked until a driver asks\n",
+				gsis);
+		else
+			kprintf("IOAPIC: none usable; device interrupts off\n");
+		for (u32 n = 0; n < ACPI_ISA_IRQS; n++)
+			if (acpi.isa_gsi[n] != n || acpi.isa_flags[n])
+				kprintf("        ISA IRQ %u -> GSI %u%s%s\n", n, acpi.isa_gsi[n],
+					acpi.isa_flags[n] & ACPI_IRQ_LEVEL ? ", level" : "",
+					acpi.isa_flags[n] & ACPI_IRQ_ACTIVE_LOW ? ", active low"
+										: "");
+	} else {
+		kprintf("ACPI:   %s; device interrupts off\n", why);
 	}
 	time_init();
 	arch_irq_enable();
@@ -145,7 +193,7 @@ void x86_start(const struct boot_info *bi)
 		kprintf("Screen: none from UEFI\n");
 	x86_mem_init(bi);
 	x86_mmu_init(bi);
-	interrupts_init();
+	interrupts_init(bi);
 	kprintf("Hello from OS-001 on x86_64!\n");
 #if defined(KERNEL_TEST_PMM)
 	selftest_pmm();
@@ -219,6 +267,34 @@ void x86_start(const struct boot_info *bi)
 	else
 		kprintf("Self-test: unhandled IRQ FAILED (count=%lu)\n",
 			(unsigned long)irq_unhandled_count());
+#elif defined(KERNEL_TEST_IOAPIC)
+	/* A device interrupt end to end: the 8254 -> ISA IRQ 0 -> I/O APIC (after the MADT's
+	 * override) -> vector -> dispatch; then masked again, it must stop. */
+	u32 vec = pc_isa_irq(0);
+
+	irq_register(vec, selftest_isa0, NULL);
+	outb(SELFTEST_PIT_CMD, SELFTEST_PIT_RATE);
+	outb(SELFTEST_PIT_CH0, (u8)SELFTEST_PIT_COUNT);
+	outb(SELFTEST_PIT_CH0, (u8)(SELFTEST_PIT_COUNT >> 8));
+	u64 t0 = time_ticks();
+
+	while (isa0_seen < SELFTEST_IOAPIC_IRQS && time_ticks() - t0 < SELFTEST_IOAPIC_TICKS)
+		arch_wait_for_interrupt();
+	hal_irq_disable(vec);
+	u32 seen = isa0_seen;
+	u64 dropped0 = pc_irq_dropped();
+
+	/* Masked at the I/O APIC, nothing may arrive at all (one already in flight at most). */
+	t0 = time_ticks();
+	while (time_ticks() - t0 < 5)
+		arch_wait_for_interrupt();
+	if (vec && seen >= SELFTEST_IOAPIC_IRQS && isa0_seen == seen &&
+	    pc_irq_dropped() - dropped0 <= 1)
+		kprintf("Self-test: I/O APIC delivered ISA IRQ 0 on vector %u and masked it\n",
+			vec);
+	else
+		kprintf("Self-test: I/O APIC FAILED (vector %u, %u then %u interrupts)\n", vec,
+			seen, isa0_seen);
 #elif defined(KERNEL_TEST_TIMER)
 	/* Ticks must arrive, and at the right rate measured against the time-stamp counter. */
 	u64 start_ticks = time_ticks();

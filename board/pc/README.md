@@ -17,9 +17,8 @@ boots that folder as a FAT disk in QEMU with OVMF; output appears on the serial 
 The loader loads the kernel, leaves the firmware and starts it with the memory map and screen;
 the kernel loads its own GDT, TSS and IDT, reports what it was handed, starts the page
 allocator over the usable RAM, switches to its own least-privilege page tables with the CPU's
-protections on (NX, SMEP, SMAP, UMIP where available), starts a 100 Hz tick from the local
-APIC timer and idles. `hal.c` implements the HAL's interrupts and timer for PCs. CPU exceptions are reported
+protections on (NX, SMEP, SMAP, UMIP where available), reads the ACPI tables, sets up the I/O APICs
+with every input masked, starts a 100 Hz tick from the local APIC timer and idles. `hal.c` implements the HAL's interrupts and timer for PCs. CPU exceptions are reported
 on COM1. `make run` uses QEMU's `-cpu max`, which has all of these protections. Self-test
 kernels: `make BOARD=pc KERNEL_TEST=<name>` with `fault`, `stack`, `pmm`, `rodata`, `nx`,
-`null`, `guard`, `irq` or `timer`. Device interrupts (I/O APIC) and the screen console
-follow.
+`null`, `guard`, `irq`, `timer` or `ioapic`. The screen console, keyboard and disk follow.

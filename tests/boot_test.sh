@@ -45,6 +45,9 @@
 #          be reported unsupported (the other pc runs use -cpu max, where they are on)
 #   guard  self-test kernel (pc only): a push into the unmapped page below the boot
 #          stack must fault there and end in a double fault
+#   ioapic self-test kernel (pc only): a device interrupt (the 8254 on ISA IRQ 0) must
+#          reach its handler through the I/O APIC set up from the ACPI MADT, and stop
+#          when masked; every pc run also checks the ACPI and I/O APIC report
 #   irq, timer on pc: the same checks through the local APIC (a self-IPI, and its timer
 #          against the time-stamp counter, both measured with the 8254)
 #   rodata, nx, null on pc: the same checks against the kernel's own page tables, with
@@ -69,7 +72,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -145,7 +148,10 @@ common_expect() {
             "Kernel: 0x0000000000200000 - " " MiB usable in " \
             "Screen: " " pixels at 0x" "(from UEFI)" "Pages:  " "kept for now: " \
             "MMU:    own 4-level page tables" " firmware pages released; " \
-            "APIC:   local APIC " "legacy PIC masked" "Timer:  100 Hz tick, APIC timer " \
+            "APIC:   local APIC " "legacy PIC masked" "Loader: ACPI root pointer at 0x" \
+            "ACPI:   revision 2, OEM BOCHS" "IOAPIC: 0 at 0x00000000fec00000, GSI 0" \
+            "IOAPIC: 24 device interrupts, all masked" "ISA IRQ 0 -> GSI 2" \
+            "Timer:  100 Hz tick, APIC timer " \
             "Hello from OS-001 on x86_64!"
         return
     fi
@@ -245,6 +251,14 @@ for run in $RUNS; do
         expect=$(printf '%s\n' "$expect" \
             "*** Unexpected exception: #DF Double fault (vector 8)" \
             "RSP:      0x8000000000000000" "*** System halted.")
+        ;;
+    ioapic)
+        # pc only: the 8254's ISA IRQ 0 must arrive through the I/O APIC on the GSI the
+        # MADT names (2 in QEMU), and stop once masked.
+        make_args="$make_args KERNEL_TEST=ioapic"
+        build_dir="build/$board-test-ioapic"
+        expect=$(printf '%s\n' "$expect" \
+            "Self-test: I/O APIC delivered ISA IRQ 0 on vector 50 and masked it")
         ;;
     guard)
         # pc only: a push into the page below the boot stack must fault (CR2 in that page)

@@ -56,6 +56,7 @@ struct boot_info {
 		u32 stride; /* bytes per row */
 		u32 format; /* enum boot_fb_format */
 	} fb;
+	u64 acpi_rsdp; /* physical address of the ACPI root pointer, 0 if none */
 };
 
 #endif /* !__ASSEMBLY__ */

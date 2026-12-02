@@ -310,6 +310,34 @@ typedef void __attribute__((sysv_abi)) (*kernel_entry_fn)(struct boot_info *bi);
 /* Handed to the kernel; it lies in the loader's own memory (BOOT_MEM_LOADER). */
 static struct boot_info boot_info;
 
+static bool guid_equal(const struct efi_guid *a, const struct efi_guid *b)
+{
+	const u8 *x = (const u8 *)a, *y = (const u8 *)b;
+
+	for (usize i = 0; i < sizeof(*a); i++)
+		if (x[i] != y[i])
+			return false;
+	return true;
+}
+
+/* The ACPI root pointer (RSDP) from the configuration table, ACPI 2.0 or newer first. */
+static u64 find_acpi(const struct efi_system_table *st)
+{
+	static const struct efi_guid acpi20 = EFI_ACPI_20_TABLE_GUID;
+	static const struct efi_guid acpi10 = EFI_ACPI_10_TABLE_GUID;
+	u64 old = 0;
+
+	for (u64 i = 0; i < st->number_of_table_entries; i++) {
+		const struct efi_configuration_table *t = &st->configuration_table[i];
+
+		if (guid_equal(&t->vendor_guid, &acpi20))
+			return (u64)(uptr)t->vendor_table;
+		if (guid_equal(&t->vendor_guid, &acpi10))
+			old = (u64)(uptr)t->vendor_table;
+	}
+	return old;
+}
+
 efi_status efi_main(efi_handle image, struct efi_system_table *st)
 {
 	struct boot_info *bi = &boot_info;
@@ -343,6 +371,10 @@ efi_status efi_main(efi_handle image, struct efi_system_table *st)
 	put_hex(entry);
 	puts_serial("\n");
 	find_screen(st, bi);
+	bi->acpi_rsdp = find_acpi(st);
+	puts_serial("Loader: ACPI root pointer at ");
+	put_hex(bi->acpi_rsdp);
+	puts_serial("\n");
 
 	/*
 	 * Leave the firmware (7.4, ExitBootServices). It needs the key of the current memory

@@ -297,3 +297,35 @@ u64 x86_mmu_kernel_root(void)
 {
 	return (u64)(uptr)root;
 }
+
+/* Whether va is mapped (by a page of any size) in the kernel's tables. */
+static bool is_mapped(u64 va)
+{
+	const u64 *t = root;
+
+	for (int level = levels; level >= 1; level--) {
+		u64 e = t[pt_index(va, level)];
+
+		if (!(e & PTE_PRESENT))
+			return false;
+		if (level == 1 || ((level == 2 || level == 3) && (e & PTE_LARGE)))
+			return true;
+		t = (const u64 *)(uptr)(e & PTE_ADDR_MASK);
+	}
+	return false;
+}
+
+bool x86_mmu_map_firmware(u64 base, u64 size)
+{
+	u64 end = (base + size + PAGE_4K - 1) & ~(PAGE_4K - 1);
+
+	if (!root || end < base)
+		return false;
+	for (u64 a = base & ~(PAGE_4K - 1); a < end && !out_of_pages && !overlap; a += PAGE_4K) {
+		if (is_mapped(a))
+			continue;
+		map_page(a, a, 1, MAP_R);
+		__asm__ volatile("invlpg (%0)" : : "r"(a) : "memory");
+	}
+	return !out_of_pages && !overlap;
+}

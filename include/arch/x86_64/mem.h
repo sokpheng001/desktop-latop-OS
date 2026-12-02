@@ -31,6 +31,10 @@ void x86_mmu_init(const struct boot_info *bi);
  * x86_mmu_init. Returns false if it cannot. */
 bool x86_mmu_map_device(u64 base, u64 size);
 
+/* Makes the firmware data in [base, base + size) readable (read-only, not executable)
+ * where it is not mapped yet; pages already mapped keep their mapping. */
+bool x86_mmu_map_firmware(u64 base, u64 size);
+
 /* Physical address of the kernel's top-level page table (for CR3). */
 u64 x86_mmu_kernel_root(void);
 

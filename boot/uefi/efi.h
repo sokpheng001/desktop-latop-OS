@@ -133,6 +133,18 @@ struct efi_boot_services {
 };
 
 /* System Table (4.3): what the firmware hands the loader. */
+/* EFI_CONFIGURATION_TABLE (4.6): tables the firmware publishes, such as ACPI's. */
+struct efi_configuration_table {
+	struct efi_guid vendor_guid;
+	void *vendor_table;
+};
+
+/* ACPI root pointers (4.6.1): ACPI 2.0 and later, and the ACPI 1.0 one. */
+#define EFI_ACPI_20_TABLE_GUID                                                                     \
+	{0x8868e871, 0xe4f1, 0x11d3, {0xbc, 0x22, 0x00, 0x80, 0xc7, 0x3c, 0x88, 0x81}}
+#define EFI_ACPI_10_TABLE_GUID                                                                     \
+	{0xeb9d2d30, 0x2d88, 0x11d3, {0x9a, 0x16, 0x00, 0x90, 0x27, 0x3f, 0xc1, 0x4d}}
+
 struct efi_system_table {
 	struct efi_table_header hdr;
 	const efi_char16 *firmware_vendor;
@@ -146,7 +158,7 @@ struct efi_system_table {
 	void *runtime_services;
 	struct efi_boot_services *boot_services;
 	u64 number_of_table_entries;
-	void *configuration_table;
+	struct efi_configuration_table *configuration_table;
 };
 
 /* Loaded Image Protocol (9.1): which device the loader itself was read from. */
