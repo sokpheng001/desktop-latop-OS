@@ -14,6 +14,9 @@
 /* Runs the self-test this kernel was built with, if any. Normal builds do nothing. */
 void selftest_run(void);
 
+/* Takes every free page, writes it and gives it back (kernel/selftest_pmm.c). */
+void selftest_pmm(void);
+
 #endif /* !__ASSEMBLY__ */
 
 #endif /* OS001_SELFTEST_H */

@@ -69,7 +69,8 @@ firmware (OVMF). No legacy BIOS.
 - [x] `pc` board and x86_64 toolchain (clang + lld): our own UEFI loader (`BOOTX64.EFI`) started by OVMF in QEMU `q35` reports itself, the firmware and the memory map on COM1
 - [x] The loader loads the x86_64 kernel, leaves the firmware (memory map and screen handed over) and the kernel prints on the serial port
 - [x] CPU setup: GDT, IDT, exceptions reported like on AArch64
-- [ ] Memory: UEFI memory map into the page allocator; page tables with the kernel mapped least-privilege
+- [x] Memory: UEFI memory map into the page allocator (firmware page tables and read-only mapped pages kept until the kernel has its own)
+- [ ] Page tables: the kernel's own, with the kernel mapped least-privilege (as on AArch64)
 - [ ] Interrupts and timer: local APIC timer and I/O APIC behind the HAL
 - [ ] Screen: UEFI GOP framebuffer with the on-screen text console from Phase 6
 - [ ] Keyboard: PS/2 (i8042) keyboard, as VMware and most laptop firmware provide

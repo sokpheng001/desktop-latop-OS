@@ -19,7 +19,7 @@ OVMF ?= $(firstword $(wildcard /opt/homebrew/share/qemu/edk2-x86_64-code.fd \
 	/usr/share/ovmf/OVMF.fd /usr/share/OVMF/OVMF.fd))
 
 # Self-test kernels (arch/x86_64/start.c) build into their own directory.
-PC_KERNEL_TESTS := fault stack
+PC_KERNEL_TESTS := fault stack pmm
 BUILD_DIR := build/pc
 ifneq ($(KERNEL_TEST),)
 ifeq ($(filter $(KERNEL_TEST),$(PC_KERNEL_TESTS)),)
@@ -39,7 +39,7 @@ LOADER_SRCS := $(sort $(wildcard boot/uefi/*.c)) drivers/uart16550/uart16550.c
 LOADER_OBJS := $(patsubst %,$(BUILD_DIR)/loader/%.o,$(LOADER_SRCS))
 
 KERNEL_SRCS := $(sort $(wildcard arch/x86_64/*.S arch/x86_64/*.c)) lib/kprintf.c lib/string.c \
-	       drivers/uart16550/uart16550.c
+	       drivers/uart16550/uart16550.c kernel/pmm.c kernel/selftest_pmm.c
 KERNEL_OBJS := $(patsubst %,$(BUILD_DIR)/kernel/%.o,$(KERNEL_SRCS))
 DEPS	    := $(LOADER_OBJS:.o=.d) $(KERNEL_OBJS:.o=.d)
 

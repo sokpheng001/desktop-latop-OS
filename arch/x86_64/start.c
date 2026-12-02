@@ -4,15 +4,17 @@
  * Authors: kwan, oda, sokpheng001
  *
  * First C code of the x86_64 kernel: installs its own CPU tables, checks what the UEFI
- * loader handed over, reports it on COM1 through kprintf, and stops. Memory and
- * interrupts of the portable kernel follow in the next steps of the port.
+ * loader handed over, reports it on COM1 through kprintf, starts the page allocator
+ * over the usable RAM, and stops. Interrupts follow in the next steps of the port.
  */
 
 #include "arch/x86_64/boot_info.h"
 #include "arch/x86_64/cpu.h"
+#include "arch/x86_64/mem.h"
 #include "compiler.h"
 #include "drivers/uart16550.h"
 #include "lib/kprintf.h"
+#include "selftest.h"
 #include "version.h"
 
 #define COM1 UART16550_COM1
@@ -85,8 +87,11 @@ void x86_start(const struct boot_info *bi)
 			(void *)bi->fb.base);
 	else
 		kprintf("Screen: none from UEFI\n");
+	x86_mem_init(bi);
 	kprintf("Hello from OS-001 on x86_64!\n");
-#if defined(KERNEL_TEST_FAULT)
+#if defined(KERNEL_TEST_PMM)
+	selftest_pmm();
+#elif defined(KERNEL_TEST_FAULT)
 	/* Must end in the exception report, never return here. */
 	kprintf("Self-test: triggering an invalid opcode exception\n");
 	__asm__ volatile("ud2");

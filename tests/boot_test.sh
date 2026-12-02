@@ -39,6 +39,8 @@
 #          load the kernel, leave the firmware and start it; the kernel must report the
 #          memory map and screen it was handed, on COM1, after loading its own GDT and
 #          IDT (pc-fault: an invalid opcode is reported with our GDT's selectors)
+#          pc-pmm runs the pmm self-test below over the memory from UEFI; the allocator
+#          must hold 900 MiB or more, and only pages the kernel can write
 #   stack  self-test kernel (pc only): an exception with a broken stack pointer must end
 #          in a double fault reported from the double fault's own stack (TSS IST)
 #   shell  the normal kernel (virt): commands typed at its shell through QMP must give
@@ -59,7 +61,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-fault pc-stack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-fault pc-stack pc-pmm"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -133,7 +135,8 @@ common_expect() {
             ", entry 0x0000000000200000" "Loader: left UEFI, starting the kernel" "$BANNER" \
             "Board:  pc (x86_64, UEFI)" "CPU:    own GDT, TSS and IDT loaded" \
             "Kernel: 0x0000000000200000 - " " MiB usable in " \
-            "Screen: " " pixels at 0x" "(from UEFI)" "Hello from OS-001 on x86_64!"
+            "Screen: " " pixels at 0x" "(from UEFI)" "Pages:  " "kept for now: " \
+            "Hello from OS-001 on x86_64!"
         return
     fi
     printf '%s\n' "Board:  $(board_name "$1")" "EL:     1" "$(board_ram "$1")" \
@@ -441,6 +444,12 @@ for run in $RUNS; do
         mib=$(tr -d '\r' < "$log" | sed -n 's/^RAM: *\([0-9]*\) MiB usable in .*/\1/p' | head -n 1)
         if [ -z "$mib" ] || [ "$mib" -lt 900 ] || [ "$mib" -gt 1024 ]; then
             missing=$(printf '%s\n' "$missing" "900-1024 MiB usable RAM (got ${mib:-none})")
+            missing=${missing#"${missing%%[![:space:]]*}"}
+        fi
+        # ...and the page allocator must get nearly all of it (900 MiB = 230400 pages).
+        pages=$(tr -d '\r' < "$log" | sed -n 's/^Pages: *\([0-9]*\) free of .*/\1/p' | head -n 1)
+        if [ -z "$pages" ] || [ "$pages" -lt 230400 ] || [ "$pages" -gt 262144 ]; then
+            missing=$(printf '%s\n' "$missing" "230400-262144 free pages (got ${pages:-none})")
             missing=${missing#"${missing%%[![:space:]]*}"}
         fi
     fi
