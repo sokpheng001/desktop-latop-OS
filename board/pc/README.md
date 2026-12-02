@@ -16,6 +16,8 @@ boots that folder as a FAT disk in QEMU with OVMF; output appears on the serial 
 
 The loader loads the kernel, leaves the firmware and starts it with the memory map and screen;
 the kernel loads its own GDT, TSS and IDT, reports what it was handed, starts the page
-allocator over the usable RAM and stops. CPU exceptions are reported on COM1. Self-test
-kernels: `make BOARD=pc KERNEL_TEST=fault`, `stack` or `pmm`. Page tables, interrupts and the
-screen console follow.
+allocator over the usable RAM, switches to its own least-privilege page tables with the CPU's
+protections on (NX, SMEP, SMAP, UMIP where available) and stops. CPU exceptions are reported
+on COM1. `make run` uses QEMU's `-cpu max`, which has all of these protections. Self-test
+kernels: `make BOARD=pc KERNEL_TEST=<name>` with `fault`, `stack`, `pmm`, `rodata`, `nx`,
+`null` or `guard`. Interrupts and the screen console follow.

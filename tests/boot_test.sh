@@ -41,6 +41,12 @@
 #          IDT (pc-fault: an invalid opcode is reported with our GDT's selectors)
 #          pc-pmm runs the pmm self-test below over the memory from UEFI; the allocator
 #          must hold 900 MiB or more, and only pages the kernel can write
+#   basecpu (pc only) the normal kernel on QEMU's basic CPU: the newer protections must
+#          be reported unsupported (the other pc runs use -cpu max, where they are on)
+#   guard  self-test kernel (pc only): a push into the unmapped page below the boot
+#          stack must fault there and end in a double fault
+#   rodata, nx, null on pc: the same checks against the kernel's own page tables, with
+#          the address in CR2
 #   stack  self-test kernel (pc only): an exception with a broken stack pointer must end
 #          in a double fault reported from the double fault's own stack (TSS IST)
 #   shell  the normal kernel (virt): commands typed at its shell through QMP must give
@@ -61,7 +67,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-fault pc-stack pc-pmm"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -136,6 +142,7 @@ common_expect() {
             "Board:  pc (x86_64, UEFI)" "CPU:    own GDT, TSS and IDT loaded" \
             "Kernel: 0x0000000000200000 - " " MiB usable in " \
             "Screen: " " pixels at 0x" "(from UEFI)" "Pages:  " "kept for now: " \
+            "MMU:    own 4-level page tables" " firmware pages released; " \
             "Hello from OS-001 on x86_64!"
         return
     fi
@@ -192,11 +199,23 @@ for run in $RUNS; do
     [ "$board" = pc ] && timeout=$PC_BOOT_TIMEOUT
     type_when=
     type_text=
+    pc_cpu=max
     build_dir="build/$board"
     machine_opts=
     expect=$(common_expect "$board")
     case "$variant" in
-    "") [ "$board" = pc ] || expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")") ;;
+    "")
+        if [ "$board" = pc ]; then
+            expect=$(printf '%s\n' "$expect" "NX on, SMEP on, SMAP on, UMIP on")
+        else
+            expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")")
+        fi
+        ;;
+    basecpu)
+        # pc only: QEMU's basic x86_64 CPU has NX but none of the newer protections.
+        pc_cpu=qemu64
+        expect=$(printf '%s\n' "$expect" "NX on, SMEP unsupported, SMAP unsupported, UMIP unsupported")
+        ;;
     el2)
         machine_opts=",virtualization=on"
         expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")")
@@ -224,6 +243,14 @@ for run in $RUNS; do
             "*** Unexpected exception: #DF Double fault (vector 8)" \
             "RSP:      0x8000000000000000" "*** System halted.")
         ;;
+    guard)
+        # pc only: a push into the page below the boot stack must fault (CR2 in that page)
+        # and end in a double fault, since the page fault's frame cannot be pushed either.
+        make_args="$make_args KERNEL_TEST=guard"
+        build_dir="build/$board-test-guard"
+        expect=$(printf '%s\n' "$expect" \
+            "*** Unexpected exception: #DF Double fault (vector 8)" "*** System halted.")
+        ;;
     abort)
         make_args="$make_args KERNEL_TEST=abort"
         build_dir="build/$board-test-abort"
@@ -248,26 +275,41 @@ for run in $RUNS; do
     rodata)
         make_args="$make_args KERNEL_TEST=rodata"
         build_dir="build/$board-test-rodata"
-        expect=$(printf '%s\n' "$expect" \
-            "EC=0x25 Data abort from current EL" \
-            "FSC:      0x0f Permission fault, level 3" \
-            "*** System halted.")
+        if [ "$board" = pc ]; then
+            expect=$(printf '%s\n' "$expect" "#PF Page fault (vector 14)" \
+                "protection violation, write, kernel mode" "*** System halted.")
+        else
+            expect=$(printf '%s\n' "$expect" \
+                "EC=0x25 Data abort from current EL" \
+                "FSC:      0x0f Permission fault, level 3" \
+                "*** System halted.")
+        fi
         ;;
     nx)
         make_args="$make_args KERNEL_TEST=nx"
         build_dir="build/$board-test-nx"
-        expect=$(printf '%s\n' "$expect" \
-            "EC=0x21 Instruction abort from current EL" \
-            "FSC:      0x0f Permission fault, level 3" \
-            "*** System halted.")
+        if [ "$board" = pc ]; then
+            expect=$(printf '%s\n' "$expect" "#PF Page fault (vector 14)" \
+                "protection violation, instruction fetch, kernel mode" "*** System halted.")
+        else
+            expect=$(printf '%s\n' "$expect" \
+                "EC=0x21 Instruction abort from current EL" \
+                "FSC:      0x0f Permission fault, level 3" \
+                "*** System halted.")
+        fi
         ;;
     null)
         make_args="$make_args KERNEL_TEST=null"
         build_dir="build/$board-test-null"
-        expect=$(printf '%s\n' "$expect" \
-            "EC=0x25 Data abort from current EL" \
-            "Translation fault" \
-            "*** System halted.")
+        if [ "$board" = pc ]; then
+            expect=$(printf '%s\n' "$expect" "#PF Page fault (vector 14)" \
+                "page not present, read, kernel mode" "*** System halted.")
+        else
+            expect=$(printf '%s\n' "$expect" \
+                "EC=0x25 Data abort from current EL" \
+                "Translation fault" \
+                "*** System halted.")
+        fi
         ;;
     thread)
         make_args="$make_args KERNEL_TEST=thread"
@@ -350,7 +392,7 @@ for run in $RUNS; do
     pc)
         # OVMF boots the loader from the EFI system partition folder (board/pc/pc.mk).
         qemu_cmd=$QEMU_X86
-        qemu_args="-M q35 -m 1G -nic none -drive if=pflash,format=raw,readonly=on,file=$OVMF
+        qemu_args="-M q35 -cpu $pc_cpu -m 1G -nic none -drive if=pflash,format=raw,readonly=on,file=$OVMF
               -drive format=raw,file=fat:rw:$build_dir/esp" ;;
     *)
         echo "  FAIL    boot $run: unknown board '$board'"
@@ -420,10 +462,15 @@ for run in $RUNS; do
     done)
     # A fault report must name the exact address the self-test touched.
     case "$variant" in abort | rodata | nx | null) check_far=1 ;; *) check_far= ;; esac
+    [ "$variant" = guard ] && check_far=1
     if [ -n "$check_far" ]; then
         addr=$(tr -d '\r' < "$log" | sed -n 's/^Self-test: .* at \(0x[0-9a-f]*\)$/\1/p' | head -n 1)
-        if [ -z "$addr" ] || ! grep -qF "FAR_EL1:  $addr" "$log"; then
-            missing=$(printf '%s\n' "$missing" "FAR_EL1 equal to the address the self-test touched")
+        far="FAR_EL1:  $addr"
+        # pc: CR2 holds the address; for guard, any address in the guard page.
+        [ "$board" = pc ] && far="CR2:      $addr"
+        [ "$variant" = guard ] && far="CR2:      $(printf '%s' "$addr" | cut -c1-15)"
+        if [ -z "$addr" ] || ! grep -qF -- "$far" "$log"; then
+            missing=$(printf '%s\n' "$missing" "the fault address equal to the address the self-test touched")
             missing=${missing#"${missing%%[![:space:]]*}"}
         fi
     fi

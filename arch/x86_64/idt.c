@@ -169,6 +169,9 @@ void x86_exception_handler(struct x86_frame *frame)
 			e & PF_FETCH ? "instruction fetch" : (e & PF_WRITE ? "write" : "read"),
 			e & PF_USER ? "user" : "kernel", e & PF_RSVD ? ", reserved bit set" : "");
 		kprintf("CR2:      %p  (the address that faulted)\n", (void *)read_cr(2));
+	} else if (v == X86_VEC_DOUBLE_FAULT) {
+		/* Often a page fault that could not be delivered: CR2 still names its address. */
+		kprintf("\nCR2:      %p  (the last page fault's address)\n", (void *)read_cr(2));
 	} else if (has_selector_error(v) && frame->error) {
 		kprintf("  %s index %lu%s\n", frame->error & ERR_IDT ? "IDT" : "GDT/LDT",
 			(unsigned long)(frame->error >> ERR_INDEX_SHIFT),

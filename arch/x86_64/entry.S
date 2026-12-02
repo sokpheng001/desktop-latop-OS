@@ -20,8 +20,7 @@ _start:
 1:	hlt
 	jmp	1b
 
-	.section .bss
+	/* 16 KiB, above an unmapped guard page (arch/x86_64/kernel.ld). */
+	.section .stack, "aw", @nobits
 	.balign 16
-boot_stack:
 	.skip	16384
-boot_stack_top:

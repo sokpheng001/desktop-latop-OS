@@ -35,6 +35,18 @@ static const char *const region_names[] = {
     [BOOT_MEM_RESERVED] = "reserved",
 };
 
+#if defined(KERNEL_TEST_RODATA)
+/* A kernel constant: mapped read-only, so writing it must fault. */
+static const u32 selftest_const = 1;
+#endif
+#if defined(KERNEL_TEST_NX)
+/* A RET instruction (0xc3) in writable data, which must never run. */
+static u8 selftest_code[1] = {0xc3};
+#endif
+#if defined(KERNEL_TEST_GUARD)
+extern char boot_stack_bottom[];
+#endif
+
 void x86_start(const struct boot_info *bi) ATTR_NORETURN;
 
 void x86_start(const struct boot_info *bi)
@@ -88,6 +100,7 @@ void x86_start(const struct boot_info *bi)
 	else
 		kprintf("Screen: none from UEFI\n");
 	x86_mem_init(bi);
+	x86_mmu_init(bi);
 	kprintf("Hello from OS-001 on x86_64!\n");
 #if defined(KERNEL_TEST_PMM)
 	selftest_pmm();
@@ -102,6 +115,39 @@ void x86_start(const struct boot_info *bi)
 	 */
 	kprintf("Self-test: invalid opcode with a broken stack pointer\n");
 	__asm__ volatile("movabsq $0x8000000000000000, %%rsp\n\tud2" : : : "memory");
+#elif defined(KERNEL_TEST_RODATA)
+	/* Must end in a page fault (protection violation, write) whose CR2 is this address. */
+	uptr ro = (uptr)&selftest_const;
+
+	HIDE_VALUE(ro);
+	kprintf("Self-test: write to read-only data at %p\n", (void *)ro);
+	*(volatile u32 *)ro = 2;
+	kprintf("Self-test: rodata FAILED (the write did not fault)\n");
+#elif defined(KERNEL_TEST_NX)
+	/* Must end in a page fault (instruction fetch) whose CR2 is this address. */
+	uptr code = (uptr)selftest_code;
+
+	HIDE_VALUE(code);
+	kprintf("Self-test: jump to data at %p\n", (void *)code);
+	((void (*)(void))code)();
+	kprintf("Self-test: nx FAILED (data ran as code)\n");
+#elif defined(KERNEL_TEST_NULL)
+	/* Page 0 is unmapped: must end in a page fault (not present) whose CR2 is 0. */
+	uptr null = 0;
+
+	HIDE_VALUE(null);
+	kprintf("Self-test: load from NULL at %p\n", (void *)null);
+	(void)*(volatile u32 *)null;
+	kprintf("Self-test: null FAILED (the load did not fault)\n");
+#elif defined(KERNEL_TEST_GUARD)
+	/*
+	 * A push just below the boot stack hits the unmapped guard page: a page fault, whose
+	 * own frame cannot be pushed either, so a double fault reported from its IST stack.
+	 */
+	kprintf("Self-test: push below the boot stack, guard page at %p\n",
+		(void *)((uptr)boot_stack_bottom - 4096));
+	__asm__ volatile("movq %0, %%rsp\n\tpushq $0" : : "r"(boot_stack_bottom) : "memory");
+	kprintf("Self-test: guard FAILED (the push did not fault)\n");
 #endif
 	for (;;)
 		__asm__ volatile("cli; hlt");

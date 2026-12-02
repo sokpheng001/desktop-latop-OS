@@ -116,6 +116,12 @@ static u64 read_cr4(void)
  * become allocator ranges; beyond that, neighbours separated by the smallest gap are
  * joined and the gap is reserved instead (its bitmap bits are cheap).
  */
+/* Kept by the walk of the firmware's page tables, and the usable RAM before joining. */
+static struct reserved_list firmware_kept;
+static struct pmm_range usable[BOOT_INFO_MAX_REGIONS];
+static int usable_count;
+static bool pages_ready;
+
 static int build_ram(const struct boot_info *bi, struct pmm_range *ram, struct reserved_list *res)
 {
 	struct pmm_range all[BOOT_INFO_MAX_REGIONS];
@@ -128,8 +134,10 @@ static int build_ram(const struct boot_info *bi, struct pmm_range *ram, struct r
 			continue;
 		all[n].base = r->base < LOW_MEMORY_END ? LOW_MEMORY_END : r->base;
 		all[n].size = r->base + r->size - all[n].base;
+		usable[n] = all[n];
 		n++;
 	}
+	usable_count = n;
 	while (n > PMM_MAX_REGIONS) {
 		int best = 0;
 		u64 best_gap = ~0ull;
@@ -155,26 +163,65 @@ static int build_ram(const struct boot_info *bi, struct pmm_range *ram, struct r
 
 void x86_mem_init(const struct boot_info *bi)
 {
-	static struct reserved_list res;
+	static struct reserved_list gaps;
+	static struct pmm_range all_reserved[2 * MEM_MAX_RESERVED];
 	struct pmm_range ram[PMM_MAX_REGIONS];
-	int nram = build_ram(bi, ram, &res);
+	int nram = build_ram(bi, ram, &gaps);
 	struct walk_counts walk = {0, 0};
+	int nres = 0;
 
-	walk_tables(&res, &walk, read_cr3() & PTE_ADDR_MASK, read_cr4() & CR4_LA57 ? 5 : 4, true);
-
-	if (res.overflow) {
+	walk_tables(&firmware_kept, &walk, read_cr3() & PTE_ADDR_MASK,
+		    read_cr4() & CR4_LA57 ? 5 : 4, true);
+	if (gaps.overflow || firmware_kept.overflow) {
 		kprintf("Pages:  allocator not started (more than %d reserved ranges)\n",
 			MEM_MAX_RESERVED);
 		return;
 	}
-	if (!pmm_init(ram, nram, res.r, res.n)) {
+	for (int i = 0; i < gaps.n; i++)
+		all_reserved[nres++] = gaps.r[i];
+	for (int i = 0; i < firmware_kept.n; i++)
+		all_reserved[nres++] = firmware_kept.r[i];
+	if (!pmm_init(ram, nram, all_reserved, nres)) {
 		kprintf(
 		    "Pages:  allocator not started (no usable RAM or no room for its bitmap)\n");
 		return;
 	}
+	pages_ready = true;
 	kprintf("Pages:  %lu free of %lu (%lu KB each) in %d ranges\n",
 		(unsigned long)pmm_free_count(), (unsigned long)pmm_total_count(),
 		(unsigned long)(PMM_PAGE_SIZE / 1024), nram);
 	kprintf("        kept for now: %u firmware page tables, %lu read-only mapped pages\n",
 		walk.tables, (unsigned long)walk.readonly_pages);
+}
+
+bool x86_mem_ready(void)
+{
+	return pages_ready;
+}
+
+/*
+ * Once the kernel runs on its own page tables, the firmware's tables and the pages they
+ * mapped read-only (firmware code, no longer used after ExitBootServices) are ordinary
+ * free RAM. Only pages inside the usable regions are given back: the same walk also
+ * covered memory the firmware or the loader still owns.
+ */
+usize x86_mem_release_firmware(void)
+{
+	usize released = 0;
+
+	for (int i = 0; i < firmware_kept.n; i++) {
+		u64 end = firmware_kept.r[i].base + firmware_kept.r[i].size;
+
+		for (u64 p = firmware_kept.r[i].base; p < end; p += PMM_PAGE_SIZE) {
+			for (int k = 0; k < usable_count; k++) {
+				if (p >= usable[k].base &&
+				    p + PMM_PAGE_SIZE <= usable[k].base + usable[k].size) {
+					released += pmm_free_page(p);
+					break;
+				}
+			}
+		}
+	}
+	firmware_kept.n = 0;
+	return released;
 }

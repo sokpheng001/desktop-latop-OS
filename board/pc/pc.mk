@@ -19,7 +19,7 @@ OVMF ?= $(firstword $(wildcard /opt/homebrew/share/qemu/edk2-x86_64-code.fd \
 	/usr/share/ovmf/OVMF.fd /usr/share/OVMF/OVMF.fd))
 
 # Self-test kernels (arch/x86_64/start.c) build into their own directory.
-PC_KERNEL_TESTS := fault stack pmm
+PC_KERNEL_TESTS := fault stack pmm rodata nx null guard
 BUILD_DIR := build/pc
 ifneq ($(KERNEL_TEST),)
 ifeq ($(filter $(KERNEL_TEST),$(PC_KERNEL_TESTS)),)
@@ -96,7 +96,7 @@ $(LOADER): $(LOADER_OBJS)
 # q35: a PCI Express PC. The ESP folder is served as a FAT disk (QEMU's vvfat); OVMF
 # boots \EFI\BOOT\BOOTX64.EFI from it, the path for removable media; the loader then
 # reads \OS001\KERNEL.ELF from the same disk.
-QEMU_ARGS := -M q35 -m 1G -nic none \
+QEMU_ARGS := -M q35 -cpu max -m 1G -nic none \
 	     -drive if=pflash,format=raw,readonly=on,file=$(OVMF) \
 	     -drive format=raw,file=fat:rw:$(ESP)
 
