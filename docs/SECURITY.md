@@ -102,14 +102,47 @@ Status: **Protected**: in place and tested. **Partial**: in place with a known l
 | Replaced loader or kernel (bootkit) | The loader checks the kernel's ELF headers | Gap: Secure Boot signing, and later measured boot (TPM) |
 | Guessable secrets (stack canary) | The CPU's random instruction where it exists (RDRAND on x86_64, RNDR on Armv8.5) | Partial: the Cortex-A72 and older x86 CPUs fall back to the cycle counter, reported at boot as `counter (weak)`. Next: the device tree's `rng-seed`/`kaslr-seed` and the Pi 4's hardware RNG |
 
+## 7. Cryptography: post-quantum from the start
+
+OS-001 has no encryption yet. When it gets some, it is post-quantum from the first
+line. Data an attacker records today could be decrypted once large quantum computers exist
+("harvest now, decrypt later"), and the RSA and elliptic-curve algorithms in use today would
+fall to them. So OS-001 uses NIST's post-quantum standards (published August 2024) wherever
+public-key cryptography is needed:
+
+| Use | Algorithm | Notes |
+|---|---|---|
+| Key establishment (network connections, wrapping disk and file keys, sharing keys between devices) | ML-KEM-1024 (FIPS 203) | Hybrid with X25519 while the new schemes are young: the shared secret combines both, so it holds as long as either does |
+| Signatures (program and update signing, signed packages) | ML-DSA-87 (FIPS 204) | |
+| Boot chain (our loader checking the kernel) | SLH-DSA (FIPS 205), SHAKE-256 parameter sets | Hash-based: its security rests only on the hash function, the most conservative choice for the root of trust. Larger signatures do not matter at boot |
+| Encryption of data (disks, files, network traffic) | AES-256-GCM or ChaCha20-Poly1305; AES-256-XTS for whole disks | Symmetric ciphers stay safe with 256-bit keys (Grover's algorithm halves the effective key length, leaving 128 bits). No 128-bit keys |
+| Hashing and key derivation | SHA-384, SHA-512, SHA3-256 or SHAKE-256; HKDF with them | No SHA-1 or MD5 |
+
+Rules for the implementation:
+- **Written from the standards.** Code follows the FIPS documents directly, under the from-scratch
+  rule (CONTRIBUTING.md §1), and every algorithm must pass NIST's published test vectors before
+  anything uses it.
+- **Constant time.** No branch or memory index may depend on a secret, so timing and cache
+  side channels cannot reveal keys.
+- **Keys stay in the kernel.** Programs ask the kernel's crypto service to use a key; they never
+  see the key. Keys are wiped from memory when they are no longer needed.
+- **Strong randomness first.** Keys need a strong random source on every board (gap 1 below).
+  Nothing generates keys from the cycle counter.
+- **UEFI Secure Boot is not enough.** It checks the loader with RSA or ECDSA, which are not
+  post-quantum. Secure Boot remains the first link, and our loader then checks the kernel
+  with SLH-DSA.
+
 ## Gaps, in suggested order
 
-1. Strong boot entropy on ARM (device tree seed, Pi 4 RNG), before anything else depends on
-   secrets.
+1. Strong boot entropy on ARM (device tree seed, Pi 4 RNG), and a kernel random number
+   generator for everything that needs secrets, keys included.
 2. Guard pages below thread stacks.
 3. A "who may message whom" IPC permission.
 4. Copy-in of system call data, before SMP.
 5. Kernel page table isolation and Spectre mitigations, before x86_64 user programs.
-6. Secure Boot signing for the PC image.
+6. Secure Boot signing for the PC image, and the loader checking the kernel's SLH-DSA
+   signature (§7).
 7. IOMMU, before drivers that use DMA on real hardware.
 8. KASLR, memory quotas per program.
+9. The post-quantum crypto service (§7), before disk encryption, signed programs or
+   networking.
