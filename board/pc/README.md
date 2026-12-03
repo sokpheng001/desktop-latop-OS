@@ -22,6 +22,8 @@ screen and the ACPI root pointer. The kernel:
   tables, with the CPU's protections on (NX, SMEP, SMAP, UMIP where available);
 - shows its console on the UEFI framebuffer (and COM1);
 - reads the ACPI tables and sets up the I/O APICs with every input masked;
+- finds the PCI devices through the PCI Express configuration space (MCFG), behind
+  bridges too;
 - starts a 100 Hz tick from the local APIC timer and turns on the PS/2 keyboard, then idles.
 
 `hal.c` implements the HAL's console, interrupts and timer for PCs. CPU exceptions are

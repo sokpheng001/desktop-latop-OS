@@ -43,7 +43,7 @@ KERNEL_SRCS := $(sort $(wildcard arch/x86_64/*.S arch/x86_64/*.c)) lib/kprintf.c
 	       $(sort $(wildcard board/pc/*.c)) drivers/uart16550/uart16550.c kernel/pmm.c \
 	       kernel/selftest_pmm.c kernel/irq.c kernel/time.c kernel/thread.c kernel/heap.c \
 	       kernel/console.c kernel/fb.c kernel/fbcon.c lib/font.c \
-	       kernel/keyboard.c kernel/selftest_keyboard.c drivers/i8042/i8042.c \
+	       kernel/keyboard.c kernel/selftest_keyboard.c drivers/i8042/i8042.c drivers/pci/pci.c \
 	       kernel/hardening.c kernel/selftest_hardening.c
 KERNEL_OBJS := $(patsubst %,$(BUILD_DIR)/kernel/%.o,$(KERNEL_SRCS))
 DEPS	    := $(LOADER_OBJS:.o=.d) $(KERNEL_OBJS:.o=.d)

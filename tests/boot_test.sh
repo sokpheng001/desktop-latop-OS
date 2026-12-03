@@ -42,6 +42,8 @@
 #          pc-pmm runs the pmm self-test below over the memory from UEFI; the allocator
 #          must hold 900 MiB or more, and only pages the kernel can write
 #   basecpu (pc only) the normal kernel on QEMU's basic CPU: the newer protections must
+#   pci    (pc only) the normal kernel with a device behind a PCI Express root port:
+#          the scan must follow the bridge and find the device on its secondary bus
 #          be reported unsupported (the other pc runs use -cpu max, where they are on)
 #   guard  self-test kernel (pc only): a push into the unmapped page below the boot
 #          stack must fault there and end in a double fault
@@ -81,7 +83,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -163,6 +165,8 @@ common_expect() {
             "IOAPIC: 24 device interrupts, all masked" "ISA IRQ 0 -> GSI 2" \
             "Console: 106x40 characters on the screen" "Timer:  100 Hz tick, APIC timer " \
             "Keys:   PS/2 keyboard (i8042) on ISA IRQ 1, vector 49" \
+            "PCI:    configuration space at 0x00000000e0000000, buses 0-255" \
+            "PCI:    00:1f.2 8086:2922 SATA (AHCI)" \
             "Hello from OS-001 on x86_64!"
         return
     fi
@@ -222,6 +226,7 @@ for run in $RUNS; do
     pc_cpu=max
     build_dir="build/$board"
     machine_opts=
+    pc_extra=
     expect=$(common_expect "$board")
     case "$variant" in
     "")
@@ -230,6 +235,14 @@ for run in $RUNS; do
         else
             expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")")
         fi
+        ;;
+    pci)
+        # pc only: a device behind a PCI Express root port (a bridge) must be found on the
+        # bridge's secondary bus.
+        pc_extra="-device pcie-root-port,id=rp1,chassis=1,bus=pcie.0,addr=0x2
+              -device virtio-rng-pci,bus=rp1"
+        expect=$(printf '%s\n' "$expect" "PCI:    00:02.0 1b36:000c PCI bridge" \
+            "PCI:    01:00.0 1af4:1044 other" "PCI:    7 devices")
         ;;
     basecpu)
         # pc only: QEMU's basic x86_64 CPU has NX but none of the newer protections.
@@ -448,7 +461,7 @@ for run in $RUNS; do
         # OVMF boots the loader from the EFI system partition folder (board/pc/pc.mk).
         qemu_cmd=$QEMU_X86
         qemu_args="-M q35 -cpu $pc_cpu -m 1G -nic none -drive if=pflash,format=raw,readonly=on,file=$OVMF
-              -drive format=raw,file=fat:rw:$build_dir/esp" ;;
+              -drive format=raw,file=fat:rw:$build_dir/esp $pc_extra" ;;
     *)
         echo "  FAIL    boot $run: unknown board '$board'"
         status=1

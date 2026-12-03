@@ -4,10 +4,11 @@
  * Authors: kwan, oda, sokpheng001
  *
  * ACPI table reading (ACPI Specification 6.5, chapter 5): the root pointer (RSDP), the
- * root table (XSDT, or the RSDT on ACPI 1.0) and the Multiple APIC Description Table
- * (MADT). The tables come from the firmware, so nothing in them is trusted: each is
- * mapped read-only, and its signature, length and checksum are checked before any field
- * is used; every MADT entry must lie inside the table.
+ * root table (XSDT, or the RSDT on ACPI 1.0), the Multiple APIC Description Table
+ * (MADT) and the PCI Express memory mapped configuration table (MCFG, from the PCI
+ * Firmware Specification 3.2, 4.1.2). The tables come from the firmware, so nothing in them is
+ * trusted: each is mapped read-only, and its signature, length and checksum are checked before any
+ * field is used; every MADT entry must lie inside the table.
  */
 
 #include "arch/x86_64/acpi.h"
@@ -58,6 +59,12 @@ struct sdt_header {
 #define INTI_ACTIVE_LOW	   0x3u
 #define INTI_TRIGGER_MASK  0xcu
 #define INTI_LEVEL	   0xcu
+
+/* MCFG: header, 8 reserved bytes, then one 16-byte entry per PCI segment's range of
+ * buses: base address (u64), segment (u16), start and end bus (u8 each), reserved. */
+#define MCFG_FIXED_LENGTH 44u
+#define MCFG_ENTRY_LENGTH 16u
+#define ECAM_BUS_SHIFT	  20 /* each bus has 1 MiB of configuration space */
 
 /* Tables larger than this are refused (a MADT is a few hundred bytes). */
 #define TABLE_MAX_LENGTH 0x100000u
@@ -143,6 +150,29 @@ static void read_madt(const struct sdt_header *madt, struct acpi_info *info)
 	}
 }
 
+/* Takes the MCFG entry for segment 0. Entries that are not 1 MiB aligned or have their
+ * end bus below their start bus are ignored. */
+static void read_mcfg(const struct sdt_header *mcfg, struct acpi_info *info)
+{
+	const u8 *t = (const u8 *)mcfg;
+
+	for (u32 off = MCFG_FIXED_LENGTH; off + MCFG_ENTRY_LENGTH <= mcfg->length;
+	     off += MCFG_ENTRY_LENGTH) {
+		const u8 *e = t + off;
+		u64 base = rd32(e) | (u64)rd32(e + 4) << 32;
+		u8 start = e[10], end = e[11];
+
+		if (rd16(e + 8) != 0 || end < start || (base & ((1ul << ECAM_BUS_SHIFT) - 1)) ||
+		    base == 0)
+			continue;
+		info->has_pci_ecam = true;
+		info->pci_ecam = base;
+		info->pci_bus_start = start;
+		info->pci_bus_end = end;
+		return;
+	}
+}
+
 bool acpi_init(u64 rsdp_addr, struct acpi_info *info, const char **why)
 {
 	*info = (struct acpi_info){0};
@@ -189,18 +219,29 @@ bool acpi_init(u64 rsdp_addr, struct acpi_info *info, const char **why)
 	const u8 *entries = (const u8 *)root + sizeof(*root);
 	u32 n = (root->length - (u32)sizeof(*root)) / entry_size;
 
-	for (u32 i = 0; i < n; i++) {
+	bool madt = false, mcfg = false;
+
+	for (u32 i = 0; i < n && !(madt && mcfg); i++) {
 		u64 addr = rd32(entries + i * entry_size);
 
 		if (entry_size == 8)
 			addr |= (u64)rd32(entries + i * entry_size + 4) << 32;
 		const struct sdt_header *t = table_at(addr);
 
-		if (t && same(t->signature, "APIC", 4) && t->length >= MADT_FIXED_LENGTH) {
+		if (!t)
+			continue;
+		if (!madt && same(t->signature, "APIC", 4) && t->length >= MADT_FIXED_LENGTH) {
 			read_madt(t, info);
-			return true;
+			madt = true;
+		} else if (!mcfg && same(t->signature, "MCFG", 4) &&
+			   t->length >= MCFG_FIXED_LENGTH) {
+			read_mcfg(t, info);
+			mcfg = true;
 		}
 	}
-	*why = "no MADT";
-	return false;
+	if (!madt) {
+		*why = "no MADT";
+		return false;
+	}
+	return true;
 }

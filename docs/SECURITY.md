@@ -79,6 +79,7 @@ Status: **Protected**: in place and tested. **Partial**: in place with a known l
 | Attack | What OS-001 does | Status | Test |
 |---|---|---|---|
 | Malformed firmware tables | Device tree, ACPI and UEFI memory map are checked: signatures, checksums, lengths (ACPI at most 1 MiB) and every entry inside its table; ACPI tables are mapped read-only | Protected | `lib_test` (device tree), every `pc` run |
+| Malformed PCI configuration data | Buses are scanned at most once, a bridge may only lead to a later bus inside the MCFG range, and every loop has a fixed limit; configuration space is mapped one bus at a time, uncached and not executable | Protected | `pc-pci` |
 | Hostile disk or file system | FAT32 checks every value against the volume; it detects cluster chains that loop or leave the volume, and program files are limited in size | Protected | `fat32_test`, `disk` |
 | Device that never answers, or keeps the kernel busy | Waits on devices and loops driven by device data are bounded (keyboard, SD card, virtio, firmware mailbox, PC serial port) | Partial: the ARM serial port's transmit wait is not bounded | `keyboard`, `disk` |
 | Device writing anywhere in memory with DMA | None yet | Gap: IOMMU (VT-d, AMD-Vi, Arm SMMU) | — |

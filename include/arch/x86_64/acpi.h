@@ -3,8 +3,8 @@
  * Date: 2026-12-02
  * Authors: kwan, oda, sokpheng001
  *
- * What the kernel reads from the ACPI tables (arch/x86_64/acpi.c): for now the interrupt
- * controllers in the MADT.
+ * What the kernel reads from the ACPI tables (arch/x86_64/acpi.c): the interrupt
+ * controllers in the MADT and the PCI Express configuration space in the MCFG.
  */
 
 #ifndef OS001_ARCH_X86_64_ACPI_H
@@ -38,6 +38,12 @@ struct acpi_info {
 	 * unless the MADT overrides it). */
 	u32 isa_gsi[ACPI_ISA_IRQS];
 	u32 isa_flags[ACPI_ISA_IRQS];
+	/* PCI Express configuration space (MCFG) of PCI segment 0, if the firmware has one:
+	 * bus b's configuration space is the 1 MiB at pci_ecam + (b << 20). */
+	bool has_pci_ecam;
+	u64 pci_ecam;
+	u8 pci_bus_start;
+	u8 pci_bus_end;
 };
 
 /*

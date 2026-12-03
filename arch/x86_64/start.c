@@ -26,6 +26,7 @@
 #include "heap.h"
 #include "irq.h"
 #include "drivers/i8042.h"
+#include "drivers/pci.h"
 #include "drivers/uart16550.h"
 #include "lib/kprintf.h"
 #include "selftest.h"
@@ -146,6 +147,8 @@ static void screen_init(const struct boot_info *bi)
 
 /* Local APIC and its timer, the I/O APICs from the ACPI tables, and the 100 Hz tick
  * through the portable kernel's time code. */
+static void pci_init(const struct acpi_info *acpi);
+
 static void interrupts_init(const struct boot_info *bi)
 {
 	if (!lapic_init()) {
@@ -181,6 +184,7 @@ static void interrupts_init(const struct boot_info *bi)
 					acpi.isa_flags[n] & ACPI_IRQ_LEVEL ? ", level" : "",
 					acpi.isa_flags[n] & ACPI_IRQ_ACTIVE_LOW ? ", active low"
 										: "");
+		pci_init(&acpi);
 	} else {
 		kprintf("ACPI:   %s; device interrupts off\n", why);
 	}
@@ -189,6 +193,36 @@ static void interrupts_init(const struct boot_info *bi)
 	kprintf("Timer:  %u Hz tick, APIC timer %lu kHz, counter (TSC) %lu kHz\n", TIME_TICK_HZ,
 		(unsigned long)(lapic_timer_hz() / 1000),
 		(unsigned long)(hal_counter_freq() / 1000));
+}
+
+/* Find the PCI devices through the configuration space the MCFG names, mapping each
+ * bus's configuration space only when it is scanned. */
+static void pci_init(const struct acpi_info *acpi)
+{
+	static struct pci_dev devs[PCI_MAX_DEVICES];
+
+	if (!acpi->has_pci_ecam) {
+		kprintf("PCI:    no configuration space in the ACPI tables; no PCI devices\n");
+		return;
+	}
+	struct pci_ecam ecam = {
+	    .base = acpi->pci_ecam,
+	    .bus_start = acpi->pci_bus_start,
+	    .bus_end = acpi->pci_bus_end,
+	    .map = x86_mmu_map_device,
+	};
+	int n = pci_scan(&ecam, devs, PCI_MAX_DEVICES);
+
+	kprintf("PCI:    configuration space at %p, buses %u-%u\n", (void *)ecam.base,
+		ecam.bus_start, ecam.bus_end);
+	if (n < 0) {
+		kprintf("PCI:    cannot map the configuration space; no PCI devices\n");
+		return;
+	}
+	for (int i = 0; i < n; i++)
+		kprintf("PCI:    %02x:%02x.%u %04x:%04x %s\n", devs[i].bus, devs[i].dev,
+			devs[i].func, devs[i].vendor, devs[i].device, pci_class_name(&devs[i]));
+	kprintf("PCI:    %d device%s\n", n, n == 1 ? "" : "s");
 }
 
 void x86_start(const struct boot_info *bi) ATTR_NORETURN;
