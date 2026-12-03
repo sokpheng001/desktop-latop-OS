@@ -81,6 +81,16 @@ firmware (OVMF). No legacy BIOS.
 - [ ] Bootable image (`make BOARD=pc image`) that boots in VMware Workstation and from a USB stick (Secure Boot off)
 - [ ] Checked on VMware Workstation and on the ASUS ROG Zephyrus laptop
 
+## Post-quantum cryptography (alongside the phases)
+Policy in [SECURITY.md](SECURITY.md) §7: no RSA; NIST's post-quantum standards; every
+algorithm written from its standard and checked against independent test vectors.
+- [x] SHA-3 and SHAKE (FIPS 202): Keccak-f[1600], the base of ML-KEM, ML-DSA and SLH-DSA
+- [ ] Kernel random number generator, seeded only from strong sources (RDSEED/RDRAND, RNDR, device tree seed, Pi 4 hardware RNG)
+- [ ] ML-KEM-1024 key establishment (FIPS 203)
+- [ ] ML-DSA-87 signatures (FIPS 204)
+- [ ] SLH-DSA signatures (FIPS 205); the loader checks the kernel's signature
+- [ ] AES-256-GCM or ChaCha20-Poly1305, and the kernel's crypto service (keys never leave the kernel)
+
 ## Phase 8 and beyond
 - [ ] SMP: use all CPU cores
 - [ ] Semantic file index and local AI service (see VISION.md)

@@ -6,4 +6,4 @@
 
 # `lib/`
 
-Freestanding support library: `memset`, `memcpy`, `strlen`, `kprintf`, the Device Tree reader, and the OS-001 bitmap font (`font.c`, our own 5x8 glyphs).
+Freestanding support library: `memset`, `memcpy`, `strlen`, `kprintf`, the Device Tree reader, the OS-001 bitmap font (`font.c`, our own 5x8 glyphs), and SHA-3/SHAKE (`sha3.c`, FIPS 202), the base of the post-quantum cryptography in docs/SECURITY.md §7.
