@@ -181,6 +181,12 @@ static int short_name(const char *name, u8 out[DIR_NAME_LEN])
 	return out[0] != ' ' && !(i == 8 && len == 0) ? 0 : -1;
 }
 
+/* c if it is printable ASCII, else '?'. */
+static char printable(u8 c)
+{
+	return c >= 0x20 && c < 0x7f ? (char)c : '?';
+}
+
 static bool name_equal(const u8 *a, const u8 *b)
 {
 	for (usize i = 0; i < DIR_NAME_LEN; i++)
@@ -256,15 +262,17 @@ int fat32_readdir(struct fat32 *fs, u32 index, char name[FAT32_NAME_SIZE], struc
 		return r;
 	entry_file(e, out);
 
-	/* "HELLO   TXT" -> "HELLO.TXT": base and extension without their padding. */
+	/* "HELLO   TXT" -> "HELLO.TXT": base and extension without their padding. Bytes that
+	 * are not printable ASCII become '?': a name on a hostile disk must not carry
+	 * terminal control sequences to the console that lists it. */
 	usize n = 0;
 
 	for (usize i = 0; i < 8 && e[i] != ' '; i++)
-		name[n++] = (char)e[i];
+		name[n++] = printable(e[i]);
 	if (e[8] != ' ')
 		name[n++] = '.';
 	for (usize i = 8; i < DIR_NAME_LEN && e[i] != ' '; i++)
-		name[n++] = (char)e[i];
+		name[n++] = printable(e[i]);
 	name[n] = '\0';
 	return 0;
 }

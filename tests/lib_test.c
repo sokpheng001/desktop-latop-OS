@@ -18,6 +18,7 @@
 
 /* The few host libc/POSIX functions used, declared by hand so no host headers clash with ours. */
 int puts(const char *s);
+void exit(int status) ATTR_NORETURN;
 int open(const char *path, int flags, ...);
 long read(int fd, void *buf, unsigned long n);
 int close(int fd);
@@ -33,6 +34,15 @@ struct buf {
 };
 
 static int failures;
+
+/* The heap halts the kernel when it finds its free lists damaged; no test expects that. */
+void arch_halt(void) ATTR_NORETURN;
+
+void arch_halt(void)
+{
+	puts("FAIL the heap reported corruption and halted");
+	exit(1);
+}
 
 static void buf_sink(char c, void *ctx)
 {
@@ -290,8 +300,11 @@ static void test_heap(void)
 	check((uptr)a % HEAP_ALIGN == 0 && (uptr)b % HEAP_ALIGN == 0, "FAIL kmalloc alignment");
 	check((uptr)a >= pg(1) && (uptr)a < pg(80), "FAIL kmalloc block outside RAM");
 	check(heap_page_count() == 1 && heap_live_count() == 2, "FAIL heap counts after 2 small");
+	memset(a, 0x5a, 16);
 	kfree(a);
 	check(kmalloc(10) == a, "FAIL kmalloc does not reuse a freed block of its class");
+	for (usize i = 0; i < 16; i++)
+		check(((u8 *)a)[i] == 0, "FAIL a freed block still holds its old data");
 	kfree(a);
 	kfree(b);
 

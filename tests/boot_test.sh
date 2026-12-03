@@ -64,6 +64,13 @@
 #          and out-of-range requests refused
 #   pmm    self-test kernel (make KERNEL_TEST=pmm): every free page must be handed out
 #          once, written, and returned; double and misaligned frees are refused
+#   smash  self-test kernel (make KERNEL_TEST=smash): a buffer overflow on the stack
+#          must be caught by the stack canary, and the system halted
+#   heapsmash self-test kernel (make KERNEL_TEST=heapsmash): a heap buffer overflow
+#          into a freed neighbour must be caught when that block is handed out next
+#   kstack self-test kernel (make KERNEL_TEST=kstack): a thread that runs past the end
+#          of its stack must be caught when it is switched away from, and the system
+#          halted
 #
 # The normal kernels (virt, virt-el2, rpi4, pc) show their boot messages on the screen
 # (QEMU's ramfb on virt, the firmware framebuffer on the Pi, the UEFI GOP framebuffer on
@@ -74,7 +81,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -272,6 +279,29 @@ for run in $RUNS; do
         expect=$(printf '%s\n' "$expect" \
             "*** Unexpected exception: #DF Double fault (vector 8)" "*** System halted.")
         ;;
+    smash)
+        make_args="$make_args KERNEL_TEST=smash"
+        build_dir="build/$board-test-smash"
+        expect=$(printf '%s\n' "$expect" \
+            "Self-test: overflowing a 16-byte stack buffer by 48 bytes" \
+            "*** Stack smashing detected: a buffer overflow overwrote the stack canary" \
+            "*** System halted.")
+        ;;
+    heapsmash)
+        make_args="$make_args KERNEL_TEST=heapsmash"
+        build_dir="build/$board-test-heapsmash"
+        expect=$(printf '%s\n' "$expect" \
+            "Self-test: overflowing a 48-byte heap block into its freed neighbour" \
+            "*** Heap corrupted: free block 0x" "was overwritten" "*** System halted.")
+        ;;
+    kstack)
+        make_args="$make_args KERNEL_TEST=kstack"
+        build_dir="build/$board-test-kstack"
+        expect=$(printf '%s\n' "$expect" \
+            "Self-test: a thread recursing past the end of its stack" \
+            "*** Kernel stack overflow: thread " "(deep) ran past the end of its stack" \
+            "*** System halted.")
+        ;;
     abort)
         make_args="$make_args KERNEL_TEST=abort"
         build_dir="build/$board-test-abort"
@@ -351,6 +381,7 @@ for run in $RUNS; do
         expect=$(printf '%s\n' "$expect" \
             "[user] hello from EL0" "[user] bad pointer refused" \
             "[user] unknown call refused" "[user] stack works" \
+            "[user] control bytes ?[2J? filtered" \
             "(bad) killed: Permission fault, level 3" \
             "(peek) killed: Permission fault, level 3" \
             "[user] twin kept its own memory" \
@@ -390,7 +421,7 @@ for run in $RUNS; do
     heap)
         make_args="$make_args KERNEL_TEST=heap"
         build_dir="build/$board-test-heap"
-        expect=$(printf '%s\n' "$expect" "Self-test: heap OK")
+        expect=$(printf '%s\n' "$expect" "Self-test: heap OK" "freed memory wiped)")
         ;;
     pmm)
         make_args="$make_args KERNEL_TEST=pmm"

@@ -13,16 +13,18 @@
 #ifndef __ASSEMBLY__
 
 /* Attributes */
-#define ATTR_PACKED	   __attribute__((packed))
-#define ATTR_ALIGNED(n)	   __attribute__((aligned(n)))
-#define ATTR_NORETURN	   __attribute__((noreturn))
-#define ATTR_UNUSED	   __attribute__((unused))
-#define ATTR_USED	   __attribute__((used))
-#define ATTR_WEAK	   __attribute__((weak))
-#define ATTR_SECTION(s)	   __attribute__((section(s)))
-#define ATTR_NOINLINE	   __attribute__((noinline))
-#define ATTR_ALWAYS_INLINE inline __attribute__((always_inline))
-#define ATTR_PRINTF(f, a)  __attribute__((format(printf, f, a)))
+#define ATTR_PACKED		__attribute__((packed))
+#define ATTR_ALIGNED(n)		__attribute__((aligned(n)))
+#define ATTR_NORETURN		__attribute__((noreturn))
+#define ATTR_UNUSED		__attribute__((unused))
+#define ATTR_USED		__attribute__((used))
+#define ATTR_WEAK		__attribute__((weak))
+#define ATTR_SECTION(s)		__attribute__((section(s)))
+#define ATTR_NOINLINE		__attribute__((noinline))
+#define ATTR_ALWAYS_INLINE	inline __attribute__((always_inline))
+#define ATTR_PRINTF(f, a)	__attribute__((format(printf, f, a)))
+/* For code that runs before the stack canary is set (kernel/hardening.c). */
+#define ATTR_NO_STACK_PROTECTOR __attribute__((no_stack_protector))
 
 /* Branch prediction hints for hot paths. */
 #define LIKELY(x)   __builtin_expect(!!(x), 1)

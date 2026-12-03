@@ -27,5 +27,5 @@ screen and the ACPI root pointer. The kernel:
 `hal.c` implements the HAL's console, interrupts and timer for PCs. CPU exceptions are
 reported on the console. `make run` uses QEMU's `-cpu max`, which has all of these
 protections. Self-test kernels: `make BOARD=pc KERNEL_TEST=<name>` with `fault`, `stack`,
-`pmm`, `rodata`, `nx`, `null`, `guard`, `irq`, `timer`, `ioapic` or `keyboard`. The disk
-follows.
+`pmm`, `rodata`, `nx`, `null`, `guard`, `irq`, `timer`, `ioapic`, `keyboard`, `smash`,
+`heapsmash` or `kstack`. The disk follows.

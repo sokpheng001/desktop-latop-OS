@@ -18,6 +18,34 @@
 
 extern char x86_thread_trampoline[];
 
+/* CPUID leaf 1, ECX bit 30: RDRAND (Intel SDM Vol. 1, 7.3.17). */
+#define CPUID1_ECX_RDRAND (1u << 30)
+#define RDRAND_TRIES	  10
+
+u64 arch_random_seed(const char **source)
+{
+	u32 eax = 1, ebx, ecx = 0, edx;
+	u64 v;
+	u8 ok;
+
+	__asm__ volatile("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
+	if (ecx & CPUID1_ECX_RDRAND) {
+		/* CF = 0 means no value was ready: Intel recommends up to 10 tries. */
+		for (int i = 0; i < RDRAND_TRIES; i++) {
+			__asm__ volatile("rdrand %0; setc %1" : "=r"(v), "=qm"(ok) : : "cc");
+			if (ok) {
+				*source = "RDRAND";
+				return v;
+			}
+		}
+	}
+	u32 lo, hi;
+
+	__asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
+	*source = "counter (weak)";
+	return (u64)hi << 32 | lo;
+}
+
 void arch_irq_enable(void)
 {
 	__asm__ volatile("sti" : : : "memory");

@@ -19,7 +19,8 @@ OVMF ?= $(firstword $(wildcard /opt/homebrew/share/qemu/edk2-x86_64-code.fd \
 	/usr/share/ovmf/OVMF.fd /usr/share/OVMF/OVMF.fd))
 
 # Self-test kernels (arch/x86_64/start.c) build into their own directory.
-PC_KERNEL_TESTS := fault stack pmm rodata nx null guard irq timer ioapic keyboard
+PC_KERNEL_TESTS := fault stack pmm rodata nx null guard irq timer ioapic keyboard smash \
+		   heapsmash kstack
 BUILD_DIR := build/pc
 ifneq ($(KERNEL_TEST),)
 ifeq ($(filter $(KERNEL_TEST),$(PC_KERNEL_TESTS)),)
@@ -42,7 +43,8 @@ KERNEL_SRCS := $(sort $(wildcard arch/x86_64/*.S arch/x86_64/*.c)) lib/kprintf.c
 	       $(sort $(wildcard board/pc/*.c)) drivers/uart16550/uart16550.c kernel/pmm.c \
 	       kernel/selftest_pmm.c kernel/irq.c kernel/time.c kernel/thread.c kernel/heap.c \
 	       kernel/console.c kernel/fb.c kernel/fbcon.c lib/font.c \
-	       kernel/keyboard.c kernel/selftest_keyboard.c drivers/i8042/i8042.c
+	       kernel/keyboard.c kernel/selftest_keyboard.c drivers/i8042/i8042.c \
+	       kernel/hardening.c kernel/selftest_hardening.c
 KERNEL_OBJS := $(patsubst %,$(BUILD_DIR)/kernel/%.o,$(KERNEL_SRCS))
 DEPS	    := $(LOADER_OBJS:.o=.d) $(KERNEL_OBJS:.o=.d)
 
@@ -58,7 +60,7 @@ UEFI_CFLAGS := -target x86_64-unknown-windows -std=c17 -ffreestanding -fno-built
 # there by the loader. No red zone and no SSE in the kernel (interrupts will use the
 # stack; FPU state is not saved).
 KERNEL_CFLAGS := -target x86_64-unknown-elf -std=c17 -ffreestanding -fno-builtin \
-		 -fno-stack-protector -fno-pic -fno-pie -mno-red-zone -mgeneral-regs-only \
+		 $(HARDEN_CFLAGS) -fno-pic -fno-pie -mno-red-zone -mgeneral-regs-only \
 		 -mcmodel=small -O2 -g -Wall -Wextra -Werror -ffile-prefix-map=$(CURDIR)=. \
 		 -Iinclude -MMD -MP $(TEST_CFLAGS) $(CFLAGS_EXTRA)
 KERNEL_LDFLAGS := -nostdlib -static -z max-page-size=4096 --build-id=none \

@@ -56,6 +56,8 @@ user_hello_start:
 	b.ne	3f
 	print	stack_msg, stack_len
 3:
+	/* Terminal control bytes (ESC, BEL) must reach the console as '?'. */
+	print	escape_msg, escape_len
 	mov	x0, #7
 	sys	SYS_EXIT
 	brk	#0
@@ -68,6 +70,8 @@ enosys_msg:	.ascii "[user] unknown call refused\n"
 	.equ	enosys_len, . - enosys_msg
 stack_msg:	.ascii "[user] stack works\n"
 	.equ	stack_len, . - stack_msg
+escape_msg:	.ascii "[user] control bytes \033[2J\007 filtered\n"
+	.equ	escape_len, . - escape_msg
 	.balign 4
 user_hello_end:
 

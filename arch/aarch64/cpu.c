@@ -18,6 +18,34 @@ unsigned int arch_current_el(void)
 	return (unsigned int)((el >> CURRENTEL_EL_SHIFT) & CURRENTEL_EL_MASK);
 }
 
+/* ID_AA64ISAR0_EL1.RNDR, bits [63:60]: 1 if RNDR and RNDRRS exist (FEAT_RNG, Armv8.5). */
+#define ISAR0_RNDR_SHIFT 60
+#define ISAR0_RNDR_MASK	 0xful
+#define RNDR_TRIES	 10
+
+u64 arch_random_seed(const char **source)
+{
+	u64 isar0, v, ok;
+
+	__asm__ volatile("mrs %0, id_aa64isar0_el1" : "=r"(isar0));
+	if ((isar0 >> ISAR0_RNDR_SHIFT) & ISAR0_RNDR_MASK) {
+		/* RNDR (s3_3_c2_c4_0) sets PSTATE.Z when it has no value ready: try again. */
+		for (int i = 0; i < RNDR_TRIES; i++) {
+			__asm__ volatile("mrs %0, s3_3_c2_c4_0\n\tcset %1, ne"
+					 : "=r"(v), "=r"(ok)
+					 :
+					 : "cc");
+			if (ok) {
+				*source = "RNDR";
+				return v;
+			}
+		}
+	}
+	__asm__ volatile("isb\n\tmrs %0, cntpct_el0" : "=r"(v));
+	*source = "counter (weak)";
+	return v;
+}
+
 void arch_halt(void)
 {
 	/* Mask all interrupts so nothing wakes this core into code that expects a live system. */

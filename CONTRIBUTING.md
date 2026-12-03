@@ -73,3 +73,19 @@ Every file we write starts with this header, in that file's comment syntax:
 - Commit authorship: author `kwan`, with `Co-authored-by: oda` and `Co-authored-by: sokpheng001` trailers.
 - Every change updates [CHANGELOG.md](CHANGELOG.md) under `## [Unreleased]`.
 - Never force-push or rewrite published history.
+
+## 7. Security
+
+OS-001 is private by design, so every change must keep the system safe. The threat model,
+the protections in place and the known gaps are in [docs/SECURITY.md](docs/SECURITY.md).
+
+- Treat everything from outside the kernel as untrusted: system call arguments, user
+  memory, firmware tables, boot information, disk contents and device data. Check it
+  before use, with arithmetic that cannot overflow (`a + len < a` means it wrapped).
+- Bound every wait on a device and every loop driven by outside data.
+- Give each mapping, program and driver the least access it needs.
+- Never pass outside text as a `kprintf` format, and never send it to the console unfiltered.
+- When the kernel finds its own memory damaged, it halts; it never runs on.
+- Every protection gets a self-test that makes the mistake it guards against. Check it
+  once with the protection switched off: the test must then fail.
+- Update docs/SECURITY.md when a protection is added or a gap is found.

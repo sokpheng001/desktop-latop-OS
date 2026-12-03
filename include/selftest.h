@@ -17,6 +17,12 @@ void selftest_run(void);
 /* Takes every free page, writes it and gives it back (kernel/selftest_pmm.c). */
 void selftest_pmm(void);
 
+/* Stack buffer overflow, heap overflow and thread stack overflow
+ * (kernel/selftest_hardening.c); each must end in a halt. */
+void selftest_smash(void);
+void selftest_heapsmash(void);
+void selftest_kstack(void);
+
 /* Reads a line typed by the test harness and prints it back (kernel/selftest_keyboard.c). */
 void selftest_keyboard(void);
 

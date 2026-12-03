@@ -130,7 +130,12 @@ struct user_proc *user_spawn(const char *name, const void *code, usize size, u64
 	 * before that thread can run (and end). */
 	unsigned long flags = arch_irq_save();
 
-	p->pid = next_pid++;
+	/* Ids are never reused, so a message can never reach a later program by mistake:
+	 * once they run out, no more programs start. */
+	ok = ok && next_pid != 0;
+	p->pid = next_pid;
+	if (ok)
+		next_pid++;
 	ok = ok && thread_create_user(name, user_thread, p, p, p->space);
 	if (ok)
 		procs[p->asid - 1] = p;
@@ -184,6 +189,31 @@ static bool user_range_ok(const struct user_proc *p, u64 va, u64 len)
 }
 
 /*
+ * Print len bytes of a program's output. Only printable ASCII, newline and tab pass;
+ * every other byte becomes '?'. Terminal control sequences (ESC and the other C0 and C1
+ * controls) could otherwise move the cursor, clear the screen or rewrite earlier lines,
+ * letting a program pass its output off as the kernel's, such as a permission prompt.
+ */
+static void user_console_write(const u8 *s, usize len)
+{
+	char buf[64];
+
+	while (len > 0) {
+		usize n = len < sizeof(buf) ? len : sizeof(buf);
+
+		for (usize i = 0; i < n; i++) {
+			u8 c = s[i];
+
+			buf[i] =
+			    (c == '\n' || c == '\t' || (c >= 0x20 && c < 0x7f)) ? (char)c : '?';
+		}
+		console_write(buf, n);
+		s += n;
+		len -= n;
+	}
+}
+
+/*
  * True if the running program p holds perm. A refusal is reported on the console, so
  * the user can see what a program tried to reach.
  */
@@ -208,7 +238,7 @@ long user_syscall(u64 nr, u64 *regs)
 			return -SYS_EPERM;
 		if (!user_range_ok(p, a0, a1))
 			return -SYS_EFAULT;
-		console_write((const char *)(uptr)a0, (usize)a1);
+		user_console_write((const u8 *)(uptr)a0, (usize)a1);
 		return (long)a1;
 	case SYS_EXIT:
 		user_end((int)a0);

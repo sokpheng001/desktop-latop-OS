@@ -225,10 +225,12 @@ uptr pmm_alloc_pages(usize count)
 	return 0;
 }
 
-bool pmm_free_pages(uptr addr, usize count)
+/* The region holding all of [addr, addr + count pages), every page of it in use, and
+ * the first page's index in it; NULL otherwise. */
+static struct pmm_region *used_run(uptr addr, usize count, usize *first_out)
 {
 	if (count == 0 || (addr & (PMM_PAGE_SIZE - 1)))
-		return false;
+		return NULL;
 
 	for (int k = 0; k < region_count; k++) {
 		struct pmm_region *r = &regions[k];
@@ -240,17 +242,35 @@ bool pmm_free_pages(uptr addr, usize count)
 		if (first >= r->npages)
 			continue;
 		if (count > r->npages - first)
-			return false;
-		/* Check everything first, so a bad call changes nothing. */
+			return NULL;
 		for (usize i = first; i < first + count; i++)
 			if (!bit_get(r, i))
-				return false;
-		for (usize i = first; i < first + count; i++)
-			bit_clear(r, i);
-		free_pages += count;
-		return true;
+				return NULL;
+		*first_out = first;
+		return r;
 	}
-	return false;
+	return NULL;
+}
+
+bool pmm_pages_used(uptr addr, usize count)
+{
+	usize first;
+
+	return used_run(addr, count, &first) != NULL;
+}
+
+bool pmm_free_pages(uptr addr, usize count)
+{
+	usize first;
+	/* Check everything first, so a bad call changes nothing. */
+	struct pmm_region *r = used_run(addr, count, &first);
+
+	if (!r)
+		return false;
+	for (usize i = first; i < first + count; i++)
+		bit_clear(r, i);
+	free_pages += count;
+	return true;
 }
 
 usize pmm_free_count(void)

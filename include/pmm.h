@@ -44,6 +44,9 @@ uptr pmm_alloc_pages(usize count);
  */
 bool pmm_free_pages(uptr addr, usize count);
 
+/* True if addr is page-aligned tracked RAM and all count pages from it are in use. */
+bool pmm_pages_used(uptr addr, usize count);
+
 static inline uptr pmm_alloc_page(void)
 {
 	return pmm_alloc_pages(1);

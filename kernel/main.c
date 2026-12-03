@@ -14,6 +14,7 @@
 #include "fbcon.h"
 #include "fs/fat32.h"
 #include "hal.h"
+#include "hardening.h"
 #include "heap.h"
 #include "kernel.h"
 #include "lib/kprintf.h"
@@ -74,6 +75,10 @@ static void run_first_program(void)
 
 void kernel_main(uptr dtb)
 {
+	/* Before anything else, so every function that checks the stack canary sees one
+	 * value from start to end. */
+	const char *canary = hardening_init();
+
 	/* First, so any fault from here on is reported instead of hanging silently. */
 	arch_exception_init();
 	hal_init();
@@ -82,6 +87,7 @@ void kernel_main(uptr dtb)
 	kprintf("\n%s %s\n", OS001_NAME, OS001_VERSION);
 	kprintf("Board:  %s\n", hal_board_name());
 	kprintf("EL:     %u\n", arch_current_el());
+	kprintf("Harden: stack canary from %s\n", canary);
 	kprintf("Kernel: %p - %p\n", (void *)kernel_start, (void *)kernel_end);
 	if (dtb)
 		kprintf("DTB:    %p\n", (void *)dtb);

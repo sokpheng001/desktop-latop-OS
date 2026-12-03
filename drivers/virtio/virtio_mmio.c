@@ -15,6 +15,8 @@
 #include "mmio.h"
 #include "pmm.h"
 
+#define CONFIG_READ_TRIES 100
+
 /* Block device feature bits (5.2.3). */
 #define VIRTIO_BLK_F_RO 5u /* the block device is read-only (5.2.3) */
 
@@ -74,15 +76,17 @@ static void write_features(uptr base, u64 features)
  */
 static u64 read_config64(uptr base, u32 offset)
 {
-	u32 gen;
-	u64 v;
+	/* A device whose configuration never holds still is not waited for forever: after
+	 * this many tries its value reads as 0 (no capacity, no features). */
+	for (int tries = 0; tries < CONFIG_READ_TRIES; tries++) {
+		u32 gen = mmio_read32(base + VIRTIO_MMIO_CONFIG_GENERATION);
+		u64 v = mmio_read32(base + VIRTIO_MMIO_CONFIG + offset);
 
-	do {
-		gen = mmio_read32(base + VIRTIO_MMIO_CONFIG_GENERATION);
-		v = mmio_read32(base + VIRTIO_MMIO_CONFIG + offset);
 		v |= (u64)mmio_read32(base + VIRTIO_MMIO_CONFIG + offset + 4) << 32;
-	} while (gen != mmio_read32(base + VIRTIO_MMIO_CONFIG_GENERATION));
-	return v;
+		if (gen == mmio_read32(base + VIRTIO_MMIO_CONFIG_GENERATION))
+			return v;
+	}
+	return 0;
 }
 
 bool virtio_mmio_negotiate(uptr base, u64 wanted, u64 *offered)

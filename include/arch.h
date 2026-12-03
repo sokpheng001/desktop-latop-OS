@@ -126,6 +126,13 @@ void arch_halt(void) ATTR_NORETURN;
 /* Exception (privilege) level the kernel runs at: 1 for a normal kernel on AArch64. */
 unsigned int arch_current_el(void);
 
+/*
+ * A random value for secrets chosen at boot, such as the stack canary. Sets *source to
+ * what it came from: the CPU's random number instruction if it has one, else the cycle
+ * counter ("counter (weak)"), which an attacker may be able to guess.
+ */
+u64 arch_random_seed(const char **source);
+
 #endif /* !__ASSEMBLY__ */
 
 #endif /* OS001_ARCH_H */

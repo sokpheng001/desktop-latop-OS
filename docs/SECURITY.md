@@ -1,0 +1,112 @@
+<!--
+  Project: OS-001
+  Date: 2026-12-03
+  Authors: kwan, oda, sokpheng001
+-->
+
+# OS-001: Security
+
+OS-001 is meant to be private by design (see [VISION.md](VISION.md)), so the kernel has to
+protect itself and every program from every other program. This document lists the
+attacks that most often break operating systems and, for each one, what OS-001 does against
+it today, how that is tested, and what is still missing. Update it whenever a protection is
+added or a new gap is found ([CONTRIBUTING.md](../CONTRIBUTING.md) §7).
+
+## Threat model
+
+- **User programs are hostile.** Any program may pass bad pointers, sizes and system call
+  numbers, try to read or write other programs' memory or the kernel's, or try to use up
+  memory or the CPU.
+- **Everything from outside the kernel is untrusted.** This covers firmware tables (ACPI,
+  device tree, the UEFI memory map), the loader's boot information, disks and the file
+  systems on them, and device registers and the data devices send.
+- **Not covered yet:** someone with physical access to the running machine, a malicious
+  device with DMA access (no IOMMU yet), and firmware that is itself compromised.
+
+Principles:
+- **Least privilege:** every page gets only the access it needs. Every program holds only
+  the permissions it was given, and it can give them up but never gain them back.
+- **Check before use:** check outside data before using it, with arithmetic that cannot
+  overflow.
+- **Fail closed:** refuse a request when in doubt. When the kernel finds its own memory
+  damaged, it halts instead of running on.
+- **Prove it:** each protection has a self-test that makes the mistake it guards against.
+  Each test is checked once with the protection switched off, and it must then fail.
+
+Status: **Protected**: in place and tested. **Partial**: in place with a known limit.
+**Gap**: not done yet.
+
+## 1. Kernel memory safety
+
+| Attack | What OS-001 does | Status | Test |
+|---|---|---|---|
+| Stack buffer overflow that overwrites a return address | Stack canary: every function with a local array or address-taken local is checked on return (`-fstack-protector-strong`, `kernel/hardening.c`). The value is chosen at boot and its low byte is 0, so a string copy cannot write it back | Protected (but see weak entropy, §6) | `smash` on all boards |
+| Injected code (writing code, then running it) | Write XOR execute: kernel code is read-only, everything writable is never executable (ARM also with `SCTLR_EL1.WXN`) | Protected | `rodata`, `nx` on all boards |
+| Heap overflow, use after free, double free | Every block has a header; double and foreign frees are refused; a block taken from a free list must still be a free block of its class, or the system halts; freed blocks are wiped | Protected | `heap`, `heapsmash`, `lib_test` |
+| Kernel stack overflow | x86_64: guard page below the boot stack. All threads: an end-of-stack marker checked at every thread switch | Partial: the marker detects the overflow after it happened. Guard pages below thread stacks are a gap | `pc-guard`, `pc-stack`, `kstack` on all boards |
+| Uninitialised memory leaking old data | Local variables start at zero (`-ftrivial-auto-var-init=zero`). Program pages and stacks are zeroed, freed heap memory is wiped, and registers are cleared before a program starts | Protected | `heap`, `user` |
+| NULL pointer dereference | Page 0 is never mapped. The compiler may not drop NULL checks (`-fno-delete-null-pointer-checks`) | Protected | `null` on all boards |
+| Integer overflow in size checks | Range checks are written so they cannot wrap (`user_range_ok`, FAT32, `kmalloc`). `-fno-strict-overflow` stops the compiler from deleting overflow checks | Protected where reviewed | `fat32_test`, `lib_test`, `user` |
+| Format string attacks | `kprintf` takes literal formats only (`-Wformat=2`, format attribute); outside text is printed as an argument | Protected (at build time) | build |
+| Variable-length arrays sized by an attacker | Not allowed (`-Wvla`) | Protected (at build time) | build |
+
+## 2. The system call boundary
+
+| Attack | What OS-001 does | Status | Test |
+|---|---|---|---|
+| Kernel tricked into reading or writing through a program's pointer (confused deputy) | Every pointer and length is checked against the calling program's own pages before use, including wrap-around | Protected | `user` (bad pointer refused) |
+| Kernel running or reading user memory (ret2usr) | User pages are never executable by the kernel (ARM `PXN`, x86 `SMEP`). x86: `SMAP` blocks kernel access to user pages | Partial: ARM `PAN` needs Armv8.1, and the Cortex-A72 is Armv8.0. The kernel only reads user memory after the range check | `user`, `pc` (SMEP/SMAP on) |
+| Memory changed between check and use (TOCTOU) | One core: a program cannot run while the kernel handles its call | Protected for now. Becomes a gap with SMP: copy user data in once, then check it | — |
+| Unknown or malformed system calls | Unknown numbers return `ENOSYS`; arguments are checked per call | Protected | `user` |
+| Kernel data left in registers | Registers are cleared on entry to a program; system calls return only their results | Protected | `user` |
+| Gaining permissions | Permissions can only be dropped; there is no call that adds one | Protected | `user` (perm) |
+| Faking messages from another program | The kernel stamps every message with the sender's id; ids are never reused, and when they run out, no more programs start | Protected | `user` (server/client) |
+| Messaging any program | Any program can message any other by id | Gap: a "who may message whom" permission is proposed | — |
+| Terminal control sequences in program output (faking kernel messages or prompts, clearing the screen) | Program output and listed file names pass printable ASCII, newline and tab only; other bytes become `?` | Protected | `user`, `fat32_test` |
+
+## 3. Isolation and resources
+
+| Attack | What OS-001 does | Status | Test |
+|---|---|---|---|
+| Reading or writing another program's memory | One address space per program (ARM ASIDs); other programs' pages are not mapped at all | Protected (ARM; no x86_64 user programs yet) | `user` (twin, peek) |
+| A crashing program taking the system down | Faults in a program end that program only | Protected | `user` (bad) |
+| Exhausting memory or programs | At most 64 programs, 4 code pages and 1 stack page each | Partial: no memory quota per program yet | — |
+| Hogging the CPU | Timer preemption every 20 ms | Partial: no priorities or quotas | `sched` |
+| Kernel at a known address (helps every exploit) | The kernel is at a fixed address | Gap: kernel address randomisation (KASLR) | — |
+
+## 4. Untrusted input from firmware, disks and devices
+
+| Attack | What OS-001 does | Status | Test |
+|---|---|---|---|
+| Malformed firmware tables | Device tree, ACPI and UEFI memory map are checked: signatures, checksums, lengths (ACPI at most 1 MiB) and every entry inside its table; ACPI tables are mapped read-only | Protected | `lib_test` (device tree), every `pc` run |
+| Hostile disk or file system | FAT32 checks every value against the volume; it detects cluster chains that loop or leave the volume, and program files are limited in size | Protected | `fat32_test`, `disk` |
+| Device that never answers, or keeps the kernel busy | Waits on devices and loops driven by device data are bounded (keyboard, SD card, virtio, firmware mailbox, PC serial port) | Partial: the ARM serial port's transmit wait is not bounded | `keyboard`, `disk` |
+| Device writing anywhere in memory with DMA | None yet | Gap: IOMMU (VT-d, AMD-Vi, Arm SMMU) | — |
+
+## 5. CPU side channels and hardware
+
+| Attack | What OS-001 does | Status |
+|---|---|---|
+| Spectre variant 1 (bounds check bypass) | Nothing yet | Gap: speculation barriers after checks on user-chosen indexes |
+| Spectre variant 2 (branch target injection) | Nothing yet | Gap: IBRS/retpolines on x86, branch predictor invalidation on ARM |
+| Meltdown (rogue data cache load) | Not needed on the Cortex-A72, which Arm lists as not affected | Gap for older Intel PCs: kernel page table isolation is needed before x86_64 user programs |
+| Rowhammer | Nothing | Gap |
+
+## 6. Boot chain and secrets
+
+| Attack | What OS-001 does | Status |
+|---|---|---|
+| Replaced loader or kernel (bootkit) | The loader checks the kernel's ELF headers | Gap: Secure Boot signing, and later measured boot (TPM) |
+| Guessable secrets (stack canary) | The CPU's random instruction where it exists (RDRAND on x86_64, RNDR on Armv8.5) | Partial: the Cortex-A72 and older x86 CPUs fall back to the cycle counter, reported at boot as `counter (weak)`. Next: the device tree's `rng-seed`/`kaslr-seed` and the Pi 4's hardware RNG |
+
+## Gaps, in suggested order
+
+1. Strong boot entropy on ARM (device tree seed, Pi 4 RNG), before anything else depends on
+   secrets.
+2. Guard pages below thread stacks.
+3. A "who may message whom" IPC permission.
+4. Copy-in of system call data, before SMP.
+5. Kernel page table isolation and Spectre mitigations, before x86_64 user programs.
+6. Secure Boot signing for the PC image.
+7. IOMMU, before drivers that use DMA on real hardware.
+8. KASLR, memory quotas per program.

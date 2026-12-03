@@ -64,10 +64,41 @@ static void reap(void)
 	}
 }
 
+/* Fill the end-of-stack marker of a new thread's stack. */
+static void stack_end_mark(void *stack)
+{
+	u64 *w = stack;
+
+	for (usize i = 0; i < THREAD_STACK_END_BYTES / sizeof(u64); i++)
+		w[i] = THREAD_STACK_END_MAGIC;
+}
+
+/*
+ * Halt if t ran past the end of its stack. There is no guard page below thread stacks
+ * yet, so memory below may already be damaged: nothing may run on after this.
+ */
+static void stack_end_check(const struct thread *t)
+{
+	const u64 *w = t->stack;
+
+	if (!w)
+		return;
+	for (usize i = 0; i < THREAD_STACK_END_BYTES / sizeof(u64); i++) {
+		if (w[i] != THREAD_STACK_END_MAGIC) {
+			kprintf("\n*** Kernel stack overflow: thread %u (%s) ran past the end of "
+				"its stack\n*** System halted.\n",
+				t->id, t->name);
+			arch_halt();
+		}
+	}
+}
+
 /* Switch from the running thread to next. Called with IRQs masked. */
 static void switch_to(struct thread *next)
 {
 	struct thread *prev = current;
+
+	stack_end_check(prev);
 
 	current = next;
 	next->state = THREAD_RUNNING;
@@ -123,6 +154,7 @@ struct thread *thread_create_user(const char *name, void (*entry)(void *), void 
 	t->entry = entry;
 	t->arg = arg;
 	t->stack = stack;
+	stack_end_mark(stack);
 	t->user = user;
 	t->space = space;
 	t->sp = arch_context_init((uptr)stack + THREAD_STACK_SIZE, thread_start, t);

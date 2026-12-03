@@ -205,6 +205,20 @@ static void test_readdir(void)
 	}
 	check(n == 2, "readdir: wrong number of entries");
 	check(fat32_readdir(&fs, n, name, &f) == 1, "readdir: no clean end after the last entry");
+
+	/* A name holding terminal control bytes (ESC, BEL) must come out with '?' instead. */
+	u8 *e = cluster_data(get32(image + BPB_ROOT_CLUS));
+
+	while (!bytes_equal(e, (const u8 *)"HELLO   TXT", 11))
+		e += 32;
+	e[1] = 0x1b;
+	e[2] = 0x07;
+	fs.cached = FAT32_NO_SECTOR;
+	check(fat32_readdir(&fs, 0, name, &f) == 0 && str_equal(name, "H??LO.TXT"),
+	      "readdir: control bytes in a name were passed on");
+	e[1] = 'E';
+	e[2] = 'L';
+	fs.cached = FAT32_NO_SECTOR;
 	fail_reads = true;
 	fs.cached = FAT32_NO_SECTOR;
 	check(fat32_readdir(&fs, 0, name, &f) < 0, "readdir: succeeded although the disk failed");

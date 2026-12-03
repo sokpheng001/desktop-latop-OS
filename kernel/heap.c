@@ -12,11 +12,17 @@
  *
  * Every block starts with a 16-byte header recording its class (or page count) and
  * whether it is in use, so kfree needs no size and refuses double or foreign frees.
+ * Freed blocks are wiped, so a later owner never sees an earlier owner's data, and a
+ * block taken from a free list must still carry its free header: a list damaged by
+ * an overflow or a use after free halts the system instead of handing out memory the
+ * attacker chose.
  * Pages of a size class are kept by the heap once taken, ready for reuse.
  * Not safe to call from interrupt handlers yet (single core, no locking).
  */
 
+#include "arch.h"
 #include "heap.h"
+#include "lib/kprintf.h"
 #include "pmm.h"
 
 #define HEAP_MAGIC_USED 0x4b4d414cu /* "KMAL" */
@@ -54,6 +60,25 @@ void heap_init(void)
 	bad_frees = 0;
 }
 
+/* A free list entry whose header is not a free block of its class: memory was written
+ * after it was freed, or past the end of a neighbour. */
+static void heap_corrupt(const void *block) ATTR_NORETURN;
+
+static void heap_corrupt(const void *block)
+{
+	kprintf("\n*** Heap corrupted: free block %p was overwritten\n*** System halted.\n", block);
+	arch_halt();
+}
+
+/* Overwrite len bytes at p with zeros. */
+static void wipe(void *p, usize len)
+{
+	u64 *w = p;
+
+	for (usize i = 0; i < len / sizeof(u64); i++)
+		w[i] = 0;
+}
+
 /* Carve a fresh page into free blocks of class c. */
 static bool refill(int c)
 {
@@ -89,7 +114,10 @@ void *kmalloc(usize size)
 		struct heap_free *f = free_list[c];
 		struct heap_header *h = (struct heap_header *)f - 1;
 
+		if (h->magic != HEAP_MAGIC_FREE || h->class != (u32)c)
+			heap_corrupt(f);
 		free_list[c] = f->next;
+		f->next = NULL; /* the block goes out wiped, without a kernel pointer in it */
 		h->magic = HEAP_MAGIC_USED;
 		live++;
 		return f;
@@ -138,6 +166,11 @@ void kfree(void *ptr)
 	if (h->class == HEAP_LARGE) {
 		usize n = (usize)h->pages;
 
+		if (n == 0 || !pmm_pages_used((uptr)h, n)) {
+			bad_frees++;
+			return;
+		}
+		wipe(ptr, n * PMM_PAGE_SIZE - sizeof(*h));
 		h->magic = HEAP_MAGIC_FREE;
 		if (!pmm_free_pages((uptr)h, n)) {
 			bad_frees++;
@@ -153,6 +186,7 @@ void kfree(void *ptr)
 	}
 	struct heap_free *f = ptr;
 
+	wipe(ptr, class_size[h->class] - sizeof(*h));
 	h->magic = HEAP_MAGIC_FREE;
 	f->next = free_list[h->class];
 	free_list[h->class] = f;

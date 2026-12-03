@@ -586,8 +586,24 @@ static void selftest_heap(void)
 	kfree((u8 *)p + 1);
 	ok = ok && heap_bad_frees() == 2 && kmalloc(0) == NULL;
 
+	/* Freed memory is wiped before the next owner gets it: the same block comes back
+	 * (free lists are last in, first out) holding none of the old data. */
+	volatile u8 *old = kmalloc(100);
+
+	for (usize i = 0; ok && i < 100; i++)
+		old[i] = 0x5a;
+	kfree((void *)old);
+
+	volatile u8 *again = kmalloc(100);
+
+	ok = ok && again == old;
+	for (usize i = 0; ok && i < 100; i++)
+		ok = again[i] == 0;
+	kfree((void *)again);
+
 	if (ok)
-		kprintf("Self-test: heap OK (%u objects twice, %lu pages reused)\n",
+		kprintf("Self-test: heap OK (%u objects twice, %lu pages reused, freed memory "
+			"wiped)\n",
 			SELFTEST_HEAP_OBJS, (unsigned long)pages_after_first);
 	else
 		kprintf("Self-test: heap FAILED (live=%lu pages=%lu bad_frees=%lu)\n",
@@ -615,6 +631,15 @@ void selftest_run(void)
 #endif
 #if defined(KERNEL_TEST_KEYBOARD)
 	selftest_keyboard();
+#endif
+#if defined(KERNEL_TEST_SMASH)
+	selftest_smash();
+#endif
+#if defined(KERNEL_TEST_HEAPSMASH)
+	selftest_heapsmash();
+#endif
+#if defined(KERNEL_TEST_KSTACK)
+	selftest_kstack();
 #endif
 #if defined(KERNEL_TEST_DISK)
 	selftest_disk();

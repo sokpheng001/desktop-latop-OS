@@ -22,12 +22,14 @@
 #include "fb.h"
 #include "fbcon.h"
 #include "hal.h"
+#include "hardening.h"
 #include "heap.h"
 #include "irq.h"
 #include "drivers/i8042.h"
 #include "drivers/uart16550.h"
 #include "lib/kprintf.h"
 #include "selftest.h"
+#include "thread.h"
 #include "time.h"
 #include "version.h"
 
@@ -193,12 +195,17 @@ void x86_start(const struct boot_info *bi) ATTR_NORETURN;
 
 void x86_start(const struct boot_info *bi)
 {
+	/* Before anything else, so every function that checks the stack canary sees one
+	 * value from start to end. */
+	const char *canary = hardening_init();
+
 	/* The console (kernel/console.c) writes to COM1 through the HAL and keeps what it
 	 * printed for the screen, which is attached once memory is up. */
 	uart16550_init(COM1);
 	console_init();
 	kprintf("\n%s %s\n", OS001_NAME, OS001_VERSION);
 	kprintf("Board:  pc (x86_64, UEFI)\n");
+	kprintf("Harden: stack canary from %s\n", canary);
 	x86_cpu_init();
 	kprintf("CPU:    own GDT, TSS and IDT loaded; CPU exceptions are reported\n");
 
@@ -246,6 +253,7 @@ void x86_start(const struct boot_info *bi)
 	x86_mem_init(bi);
 	x86_mmu_init(bi);
 	heap_init();
+	thread_init();
 	screen_init(bi);
 	interrupts_init(bi);
 	keyboard_init();
@@ -352,6 +360,12 @@ void x86_start(const struct boot_info *bi)
 			seen, isa0_seen);
 #elif defined(KERNEL_TEST_KEYBOARD)
 	selftest_keyboard();
+#elif defined(KERNEL_TEST_SMASH)
+	selftest_smash();
+#elif defined(KERNEL_TEST_HEAPSMASH)
+	selftest_heapsmash();
+#elif defined(KERNEL_TEST_KSTACK)
+	selftest_kstack();
 #elif defined(KERNEL_TEST_TIMER)
 	/* Ticks must arrive, and at the right rate measured against the time-stamp counter. */
 	u64 start_ticks = time_ticks();

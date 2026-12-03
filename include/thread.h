@@ -22,6 +22,14 @@
 /* Stack per thread: four pages. */
 #define THREAD_STACK_SIZE (16u * 1024u)
 
+/*
+ * The lowest bytes of every thread stack hold a known pattern, checked each time the
+ * thread is switched away from: a thread that ran past the end of its stack is caught
+ * there, and the system halts before the damage spreads further.
+ */
+#define THREAD_STACK_END_BYTES 128u
+#define THREAD_STACK_END_MAGIC 0x454e44535441434bul /* "KCATSDNE": "END STACK" reversed */
+
 enum thread_state {
 	THREAD_RUNNING,
 	THREAD_READY,

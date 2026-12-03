@@ -43,6 +43,20 @@ endif
 FMT_FILES := $(shell find arch board boot kernel drivers fs lib include tests \
 		-type f \( -name '*.c' -o -name '*.h' \) 2>/dev/null | sort)
 
+# Compiler hardening for the kernels of every board (docs/SECURITY.md):
+# -fstack-protector-strong: a canary (kernel/hardening.c) guards every function with a
+#   local array or a local whose address is taken; -mstack-protector-guard=global: the
+#   canary is one global variable, as there is no thread-local storage in the kernel.
+# -ftrivial-auto-var-init=zero: local variables start at zero, so a missed
+#   initialisation cannot leak old stack contents or act on leftover values.
+# -fno-strict-overflow, -fno-delete-null-pointer-checks: the compiler must not remove
+#   overflow or NULL checks on the grounds that the C standard calls the case undefined.
+# -Wformat=2 -Wvla: format strings must be literals; no variable-length arrays, whose
+#   size an attacker could drive past the end of the stack.
+HARDEN_CFLAGS := -fstack-protector-strong -mstack-protector-guard=global \
+		 -ftrivial-auto-var-init=zero -fno-strict-overflow \
+		 -fno-delete-null-pointer-checks -Wformat=2 -Wvla
+
 .PHONY: all run debug test format check-format clean distclean help
 .DEFAULT_GOAL := all
 
@@ -62,7 +76,7 @@ OBJCOPY := $(CROSS_COMPILE)objcopy
 # to memset (infinite recursion).
 # -ffile-prefix-map: keep absolute build paths out of debug info (reproducible builds).
 CPUFLAGS := -mcpu=cortex-a72 -mgeneral-regs-only -mstrict-align
-CFLAGS   := -std=c17 -ffreestanding -fno-builtin -fno-stack-protector -fno-pie \
+CFLAGS   := -std=c17 -ffreestanding -fno-builtin $(HARDEN_CFLAGS) -fno-pie \
 	    -fno-tree-loop-distribute-patterns \
 	    -O2 -g -Wall -Wextra -Werror $(CPUFLAGS) \
 	    -ffile-prefix-map=$(CURDIR)=. \

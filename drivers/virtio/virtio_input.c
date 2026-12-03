@@ -81,7 +81,9 @@ static void input_irq(u32 irq, void *ctx)
 	/* Acknowledge first: an event arriving while we work raises a new interrupt. */
 	mmio_write32(in->base + VIRTIO_MMIO_INTERRUPT_ACK,
 		     mmio_read32(in->base + VIRTIO_MMIO_INTERRUPT_STATUS));
-	while (in->used_idx != used->idx) {
+	/* At most one pass over the ring: only VIRTQ_SIZE buffers are ever posted, so a
+	 * device that keeps moving its index cannot hold the CPU in this handler. */
+	for (u32 n = 0; in->used_idx != used->idx && n < VIRTQ_SIZE; n++) {
 		/* Read the entry only after seeing the index that published it. */
 		mmio_order();
 
