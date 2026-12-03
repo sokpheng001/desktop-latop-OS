@@ -57,6 +57,23 @@ HARDEN_CFLAGS := -fstack-protector-strong -mstack-protector-guard=global \
 		 -ftrivial-auto-var-init=zero -fno-strict-overflow \
 		 -fno-delete-null-pointer-checks -Wformat=2 -Wvla
 
+# Every board boots with a test disk (a virtio block device on virt, an SD card on
+# rpi4, a second SATA disk on pc): 131072 sectors of 512 bytes (64 MiB, a power of
+# two as QEMU's SD card needs), holding a FAT32 file system with the files in tests/disk/, made by our own host tool
+# tests/mkfat32.c. The last DISK_TAIL sectors stay outside the file system for the
+# disk self-test to write.
+HOSTCC       ?= cc
+MKFAT32      := build/host/mkfat32
+DISK          = $(BUILD_DIR)/disk.img
+DISK_SECTORS := 131072
+DISK_TAIL    := 3
+DISK_FILES   := $(sort $(wildcard tests/disk/*.TXT))
+
+$(MKFAT32): tests/mkfat32.c
+	$(call echo_cmd,HOSTCC,$@)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(HOSTCC) -std=c17 -O2 -Wall -Wextra -Werror $< -o $@
+
 .PHONY: all run debug test format check-format clean distclean help
 .DEFAULT_GOAL := all
 
@@ -117,17 +134,6 @@ IMG  := $(BUILD_DIR)/kernel8.img
 DTC       ?= dtc
 QEMU_DTS  := $(wildcard board/$(BOARD)/qemu.dts)
 
-# Both boards boot with a test disk (a virtio block device on virt, an SD card on
-# rpi4): 131072 sectors of 512 bytes (64 MiB, a power of two as QEMU's SD card needs),
-# holding a FAT32 file system with the files in tests/disk/, made by our own host tool
-# tests/mkfat32.c. The last DISK_TAIL sectors stay outside the file system for the
-# disk self-test to write.
-HOSTCC       ?= cc
-MKFAT32      := build/host/mkfat32
-DISK         := $(BUILD_DIR)/disk.img
-DISK_SECTORS := 131072
-DISK_TAIL    := 3
-DISK_FILES   := $(sort $(wildcard tests/disk/*.TXT))
 
 # User programs stored on the disk (user/README.md): user/<name>.S is assembled and
 # turned into the flat binary $(BUILD_DIR)/user/<NAME>.BIN, an upper-case 8.3 name.
@@ -163,11 +169,6 @@ all:
 else
 all: $(IMG) $(QEMU_DTB) $(DISK)
 endif
-
-$(MKFAT32): tests/mkfat32.c
-	$(call echo_cmd,HOSTCC,$@)
-	$(Q)mkdir -p $(dir $@)
-	$(Q)$(HOSTCC) -std=c17 -O2 -Wall -Wextra -Werror $< -o $@
 
 $(BUILD_DIR)/disk.img: $(MKFAT32) $(DISK_FILES)
 	$(call echo_cmd,MKFAT32,$@)

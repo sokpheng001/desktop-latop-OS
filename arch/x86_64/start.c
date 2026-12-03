@@ -21,10 +21,13 @@
 #include "console.h"
 #include "fb.h"
 #include "fbcon.h"
+#include "fs/fat32.h"
 #include "hal.h"
 #include "hardening.h"
 #include "heap.h"
 #include "irq.h"
+#include "block.h"
+#include "drivers/ahci.h"
 #include "drivers/i8042.h"
 #include "drivers/pci.h"
 #include "drivers/uart16550.h"
@@ -178,12 +181,23 @@ static void interrupts_init(const struct boot_info *bi)
 				gsis);
 		else
 			kprintf("IOAPIC: none usable; device interrupts off\n");
-		for (u32 n = 0; n < ACPI_ISA_IRQS; n++)
-			if (acpi.isa_gsi[n] != n || acpi.isa_flags[n])
-				kprintf("        ISA IRQ %u -> GSI %u%s%s\n", n, acpi.isa_gsi[n],
-					acpi.isa_flags[n] & ACPI_IRQ_LEVEL ? ", level" : "",
-					acpi.isa_flags[n] & ACPI_IRQ_ACTIVE_LOW ? ", active low"
-										: "");
+		/* The MADT's ISA overrides on one line: "ISA IRQ 0 -> GSI 2, IRQ 9 level". */
+		const char *sep = "        ISA ";
+		bool any = false;
+
+		for (u32 n = 0; n < ACPI_ISA_IRQS; n++) {
+			if (acpi.isa_gsi[n] == n && !acpi.isa_flags[n])
+				continue;
+			kprintf("%sIRQ %u", sep, n);
+			if (acpi.isa_gsi[n] != n)
+				kprintf(" -> GSI %u", acpi.isa_gsi[n]);
+			kprintf("%s%s", acpi.isa_flags[n] & ACPI_IRQ_LEVEL ? " level" : "",
+				acpi.isa_flags[n] & ACPI_IRQ_ACTIVE_LOW ? " active-low" : "");
+			sep = ", ";
+			any = true;
+		}
+		if (any)
+			kprintf("\n");
 		pci_init(&acpi);
 	} else {
 		kprintf("ACPI:   %s; device interrupts off\n", why);
@@ -197,9 +211,12 @@ static void interrupts_init(const struct boot_info *bi)
 
 /* Find the PCI devices through the configuration space the MCFG names, mapping each
  * bus's configuration space only when it is scanned. */
+static struct pci_dev pci_devs[PCI_MAX_DEVICES];
+static int pci_count;
+
 static void pci_init(const struct acpi_info *acpi)
 {
-	static struct pci_dev devs[PCI_MAX_DEVICES];
+	struct pci_dev *devs = pci_devs;
 
 	if (!acpi->has_pci_ecam) {
 		kprintf("PCI:    no configuration space in the ACPI tables; no PCI devices\n");
@@ -213,17 +230,134 @@ static void pci_init(const struct acpi_info *acpi)
 	};
 	int n = pci_scan(&ecam, devs, PCI_MAX_DEVICES);
 
-	kprintf("PCI:    configuration space at %p, buses %u-%u\n", (void *)ecam.base,
-		ecam.bus_start, ecam.bus_end);
 	if (n < 0) {
-		kprintf("PCI:    cannot map the configuration space; no PCI devices\n");
+		kprintf("PCI:    cannot map the configuration space at %p; no PCI devices\n",
+			(void *)ecam.base);
 		return;
 	}
+	kprintf("PCI:    %d device%s, configuration space at %p, buses %u-%u\n", n,
+		n == 1 ? "" : "s", (void *)ecam.base, ecam.bus_start, ecam.bus_end);
 	for (int i = 0; i < n; i++)
 		kprintf("PCI:    %02x:%02x.%u %04x:%04x %s\n", devs[i].bus, devs[i].dev,
 			devs[i].func, devs[i].vendor, devs[i].device, pci_class_name(&devs[i]));
-	kprintf("PCI:    %d device%s\n", n, n == 1 ? "" : "s");
+	pci_count = n;
 }
+
+/* Disks on every AHCI controller, registered as read-only block devices; then the
+ * FAT32 volume on each disk that holds one. */
+static struct ahci_disk disks[BLOCK_MAX_DEVICES];
+static struct fat32 volumes[BLOCK_MAX_DEVICES];
+static bool mounted[BLOCK_MAX_DEVICES];
+static int disk_count;
+
+static void disks_init(void)
+{
+	int n = 0;
+
+	for (int i = 0; i < pci_count && n < BLOCK_MAX_DEVICES; i++) {
+		const struct pci_dev *p = &pci_devs[i];
+
+		if (p->class_code != PCI_CLASS_STORAGE || p->subclass != PCI_SUBCLASS_SATA ||
+		    p->prog_if != PCI_PROGIF_AHCI)
+			continue;
+		int found = ahci_probe(p, x86_mmu_map_device, &disks[n], BLOCK_MAX_DEVICES - n);
+
+		if (found < 0)
+			kprintf("Disk:   AHCI controller %02x:%02x.%u cannot be used\n", p->bus,
+				p->dev, p->func);
+		for (int k = 0; k < found; k++, n++) {
+			/* Names follow the order across controllers: ahci0, ahci1, ... */
+			disks[n].name[4] = (char)('0' + n);
+			block_register(&disks[n].blk);
+			kprintf("Disk:   %s: \"%s\", %lu MiB, read-only\n", disks[n].name,
+				disks[n].model,
+				(unsigned long)(disks[n].blk.sectors / (1024 * 1024 / 512)));
+		}
+	}
+	if (n == 0)
+		kprintf("Disk:   no AHCI disks\n");
+	disk_count = n;
+	for (int i = 0; i < n; i++) {
+		mounted[i] = fat32_mount(&volumes[i], &disks[i].blk) == 0;
+		if (mounted[i])
+			kprintf("FS:     FAT32 volume \"%s\" on %s\n", volumes[i].label,
+				disks[i].name);
+		else
+			kprintf("FS:     no FAT32 volume on %s\n", disks[i].name);
+	}
+}
+
+#if defined(KERNEL_TEST_DISK)
+/* Adler-32 (RFC 1950, 8.2), as the ARM boards' FAT32 self-test reports files. */
+static u32 adler32(const u8 *p, usize n)
+{
+	u32 a = 1, b = 0;
+
+	for (usize i = 0; i < n; i++) {
+		a = (a + p[i]) % 65521u;
+		b = (b + a) % 65521u;
+	}
+	return b << 16 | a;
+}
+
+/*
+ * The AHCI driver against the test disk: sector 0's signature; a read across the
+ * bounce page's edge must equal the same sectors read one by one; requests outside the
+ * disk or overflowing it, and every write, must be refused by the block layer and by the
+ * driver itself; files must come back whole through FAT32.
+ */
+static void selftest_disk(void)
+{
+	static u8 one[512], many[20 * 512], file[4096];
+	int t = -1;
+
+	for (int i = 0; i < disk_count; i++)
+		if (mounted[i])
+			t = i;
+	if (t < 0) {
+		kprintf("Self-test: AHCI disk FAILED (no FAT32 test disk)\n");
+		return;
+	}
+	struct block_dev *d = &disks[t].blk;
+	bool ok = block_read(d, 0, one, 1) == 0 && one[510] == 0x55 && one[511] == 0xaa;
+
+	/* 20 sectors from 5: crosses the 8-sector bounce page twice. */
+	ok = ok && block_read(d, 5, many, 20) == 0;
+	for (u32 s = 0; ok && s < 20; s++) {
+		ok = block_read(d, 5 + s, one, 1) == 0;
+		for (u32 b = 0; ok && b < 512; b++)
+			ok = one[b] == many[s * 512 + b];
+	}
+	ok = ok && block_read(d, d->sectors - 1, one, 1) == 0;
+
+	/* Refused: past the end, overflowing it, wrapping around, and any write. */
+	bool refused = block_read(d, d->sectors, one, 1) < 0 &&
+		       block_read(d, d->sectors - 1, many, 2) < 0 &&
+		       block_read(d, ~(u64)0, one, 2) < 0 && block_write(d, 0, one, 1) < 0 &&
+		       d->read(d->ctx, d->sectors, one, 1) < 0 &&
+		       d->read(d->ctx, d->sectors - 1, many, 2) < 0 &&
+		       d->read(d->ctx, ~(u64)0, one, 2) < 0 && d->write(d->ctx, 0, one, 1) < 0;
+
+	kprintf("Self-test: AHCI reads %s, bad requests and writes %s\n", ok ? "OK" : "FAILED",
+		refused ? "refused" : "NOT refused");
+
+	static const char *const names[] = {"HELLO.TXT", "NOTES.TXT"};
+
+	for (u32 i = 0; i < ARRAY_SIZE(names); i++) {
+		struct fat32_file f;
+
+		if (fat32_find(&volumes[t], names[i], &f) != 0 || f.size > sizeof(file) ||
+		    fat32_read(&volumes[t], &f, 0, file, f.size) != (long)f.size) {
+			kprintf("Self-test: AHCI disk FAILED (cannot read %s)\n", names[i]);
+			return;
+		}
+		kprintf("Self-test: read %s %u bytes adler32 %x from %s\n", names[i], f.size,
+			adler32(file, f.size), disks[t].name);
+	}
+	if (ok && refused && !disks[t].failed)
+		kprintf("Self-test: AHCI disk OK\n");
+}
+#endif
 
 void x86_start(const struct boot_info *bi) ATTR_NORETURN;
 
@@ -290,6 +424,7 @@ void x86_start(const struct boot_info *bi)
 	thread_init();
 	screen_init(bi);
 	interrupts_init(bi);
+	disks_init();
 	keyboard_init();
 	kprintf("Hello from OS-001 on x86_64!\n");
 #if defined(KERNEL_TEST_PMM)
@@ -394,6 +529,8 @@ void x86_start(const struct boot_info *bi)
 			seen, isa0_seen);
 #elif defined(KERNEL_TEST_KEYBOARD)
 	selftest_keyboard();
+#elif defined(KERNEL_TEST_DISK)
+	selftest_disk();
 #elif defined(KERNEL_TEST_SMASH)
 	selftest_smash();
 #elif defined(KERNEL_TEST_HEAPSMASH)

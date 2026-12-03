@@ -20,7 +20,7 @@ OVMF ?= $(firstword $(wildcard /opt/homebrew/share/qemu/edk2-x86_64-code.fd \
 
 # Self-test kernels (arch/x86_64/start.c) build into their own directory.
 PC_KERNEL_TESTS := fault stack pmm rodata nx null guard irq timer ioapic keyboard smash \
-		   heapsmash kstack
+		   heapsmash kstack disk
 BUILD_DIR := build/pc
 ifneq ($(KERNEL_TEST),)
 ifeq ($(filter $(KERNEL_TEST),$(PC_KERNEL_TESTS)),)
@@ -44,6 +44,7 @@ KERNEL_SRCS := $(sort $(wildcard arch/x86_64/*.S arch/x86_64/*.c)) lib/kprintf.c
 	       kernel/selftest_pmm.c kernel/irq.c kernel/time.c kernel/thread.c kernel/heap.c \
 	       kernel/console.c kernel/fb.c kernel/fbcon.c lib/font.c \
 	       kernel/keyboard.c kernel/selftest_keyboard.c drivers/i8042/i8042.c drivers/pci/pci.c \
+	       drivers/ahci/ahci.c kernel/block.c fs/fat32.c \
 	       kernel/hardening.c kernel/selftest_hardening.c
 KERNEL_OBJS := $(patsubst %,$(BUILD_DIR)/kernel/%.o,$(KERNEL_SRCS))
 DEPS	    := $(LOADER_OBJS:.o=.d) $(KERNEL_OBJS:.o=.d)
@@ -66,7 +67,7 @@ KERNEL_CFLAGS := -target x86_64-unknown-elf -std=c17 -ffreestanding -fno-builtin
 KERNEL_LDFLAGS := -nostdlib -static -z max-page-size=4096 --build-id=none \
 		  -T arch/x86_64/kernel.ld
 
-all: $(LOADER) $(KERNEL)
+all: $(LOADER) $(KERNEL) $(DISK)
 
 $(BUILD_DIR)/loader/%.c.o: %.c
 	$(call echo_cmd,CC,$<)
@@ -100,10 +101,12 @@ $(LOADER): $(LOADER_OBJS)
 
 # q35: a PCI Express PC. The ESP folder is served as a FAT disk (QEMU's vvfat); OVMF
 # boots \EFI\BOOT\BOOTX64.EFI from it, the path for removable media; the loader then
-# reads \OS001\KERNEL.ELF from the same disk.
+# reads \OS001\KERNEL.ELF from the same disk. The test disk (FAT32, tests/disk/) is the
+# second SATA disk, on the AHCI controller's port 1.
 QEMU_ARGS := -M q35 -cpu max -m 1G -nic none \
 	     -drive if=pflash,format=raw,readonly=on,file=$(OVMF) \
-	     -drive format=raw,file=fat:rw:$(ESP)
+	     -drive format=raw,file=fat:rw:$(ESP) \
+	     -drive if=none,format=raw,file=$(DISK),id=disk1 -device ide-hd,drive=disk1,bus=ide.1
 
 run: all
 	$(QEMU_X86) $(QEMU_ARGS) -serial stdio
@@ -111,3 +114,8 @@ run: all
 debug: all
 	@echo "Waiting for GDB: target remote :1234"
 	$(QEMU_X86) $(QEMU_ARGS) -serial stdio -s -S
+
+$(DISK): $(MKFAT32) $(DISK_FILES)
+	$(call echo_cmd,MKFAT32,$@)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(MKFAT32) $@ $(DISK_SECTORS) $(DISK_TAIL) $(DISK_FILES)

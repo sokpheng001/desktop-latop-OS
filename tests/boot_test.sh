@@ -83,7 +83,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -165,8 +165,10 @@ common_expect() {
             "IOAPIC: 24 device interrupts, all masked" "ISA IRQ 0 -> GSI 2" \
             "Console: 106x40 characters on the screen" "Timer:  100 Hz tick, APIC timer " \
             "Keys:   PS/2 keyboard (i8042) on ISA IRQ 1, vector 49" \
-            "PCI:    configuration space at 0x00000000e0000000, buses 0-255" \
+            " devices, configuration space at 0x00000000e0000000, buses 0-255" \
             "PCI:    00:1f.2 8086:2922 SATA (AHCI)" \
+            "Disk:   ahci1: \"QEMU HARDDISK\", 64 MiB, read-only" \
+            "FS:     FAT32 volume \"OS-001 TEST\" on ahci1" \
             "Hello from OS-001 on x86_64!"
         return
     fi
@@ -242,7 +244,7 @@ for run in $RUNS; do
         pc_extra="-device pcie-root-port,id=rp1,chassis=1,bus=pcie.0,addr=0x2
               -device virtio-rng-pci,bus=rp1"
         expect=$(printf '%s\n' "$expect" "PCI:    00:02.0 1b36:000c PCI bridge" \
-            "PCI:    01:00.0 1af4:1044 other" "PCI:    7 devices")
+            "PCI:    01:00.0 1af4:1044 other" "PCI:    7 devices,")
         ;;
     basecpu)
         # pc only: QEMU's basic x86_64 CPU has NX but none of the newer protections.
@@ -426,10 +428,18 @@ for run in $RUNS; do
     disk)
         make_args="$make_args KERNEL_TEST=disk"
         build_dir="build/$board-test-disk"
+        if [ "$board" = pc ]; then
+            # Read-only AHCI: reads checked, bad requests and writes refused, files whole.
+            expect=$(printf '%s\n' "$expect" \
+                "Self-test: AHCI reads OK, bad requests and writes refused" \
+                "Self-test: read $(disk_file HELLO.TXT) from ahci1" \
+                "Self-test: read $(disk_file NOTES.TXT) from ahci1" "Self-test: AHCI disk OK")
+        else
         expect=$(printf '%s\n' "$expect" "Self-test: disk OK" \
             "Self-test: FAT32 OK (volume \"OS-001 TEST\", $(disk_file HELLO.TXT), $(disk_file NOTES.TXT))" \
             "$HELLO_BIN_LINE" "(hello.bin) denied console" \
             "Self-test: exec OK (HELLO.BIN loaded from $(board_disk "$board") ran twice, exit code 42)")
+        fi
         ;;
     heap)
         make_args="$make_args KERNEL_TEST=heap"
@@ -461,7 +471,9 @@ for run in $RUNS; do
         # OVMF boots the loader from the EFI system partition folder (board/pc/pc.mk).
         qemu_cmd=$QEMU_X86
         qemu_args="-M q35 -cpu $pc_cpu -m 1G -nic none -drive if=pflash,format=raw,readonly=on,file=$OVMF
-              -drive format=raw,file=fat:rw:$build_dir/esp $pc_extra" ;;
+              -drive format=raw,file=fat:rw:$build_dir/esp
+              -drive if=none,format=raw,file=$build_dir/disk.img,id=disk1
+              -device ide-hd,drive=disk1,bus=ide.1 $pc_extra" ;;
     *)
         echo "  FAIL    boot $run: unknown board '$board'"
         status=1
@@ -488,6 +500,9 @@ for run in $RUNS; do
     # QMP socket for screen dumps; a short relative path (Unix socket paths are limited).
     qmp="$LOG_DIR/qmp-$run.sock"
     rm -f "$qmp"
+    # pc: the AHCI driver is read-only, so the test disk must come back unchanged.
+    disk_sum=
+    [ "$board" = pc ] && [ -f "$build_dir/disk.img" ] && disk_sum=$(cksum < "$build_dir/disk.img")
     $qemu_cmd $qemu_args -display none -monitor none -serial "file:$log" \
         -qmp "unix:$qmp,server=on,wait=off" 2> "$LOG_DIR/qemu-$run.err" &
     pid=$!
@@ -548,7 +563,11 @@ for run in $RUNS; do
     # The sectors the disk self-test wrote must be at the end of the image file itself,
     # not just read back the same (which a wrong address would also do): byte o of
     # sector s holds (s * 31 + o * 7 + 1) mod 256, as in kernel/selftest.c.
-    if [ "$variant" = disk ] && ! tail -c 1536 "$build_dir/disk.img" | od -An -v -tu1 |
+    if [ -n "$disk_sum" ] && [ "$(cksum < "$build_dir/disk.img")" != "$disk_sum" ]; then
+        missing=$(printf '%s\n' "$missing" "$build_dir/disk.img unchanged (the PC disk driver is read-only)")
+        missing=${missing#"${missing%%[![:space:]]*}"}
+    fi
+    if [ "$variant" = disk ] && [ "$board" != pc ] && ! tail -c 1536 "$build_dir/disk.img" | od -An -v -tu1 |
         awk -v first=$(($(wc -c < "$build_dir/disk.img") / 512 - 3)) \
             '{ for (i = 1; i <= NF; i++) { s = first + int(n / 512); o = n % 512;
                    if ($i != (s * 31 + o * 7 + 1) % 256) bad = 1; n++ } }

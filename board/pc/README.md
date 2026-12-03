@@ -24,10 +24,12 @@ screen and the ACPI root pointer. The kernel:
 - reads the ACPI tables and sets up the I/O APICs with every input masked;
 - finds the PCI devices through the PCI Express configuration space (MCFG), behind
   bridges too;
+- reads SATA disks through AHCI (read-only) and mounts the FAT32 volume on them (in QEMU
+  the test disk is the second SATA disk);
 - starts a 100 Hz tick from the local APIC timer and turns on the PS/2 keyboard, then idles.
 
 `hal.c` implements the HAL's console, interrupts and timer for PCs. CPU exceptions are
 reported on the console. `make run` uses QEMU's `-cpu max`, which has all of these
 protections. Self-test kernels: `make BOARD=pc KERNEL_TEST=<name>` with `fault`, `stack`,
 `pmm`, `rodata`, `nx`, `null`, `guard`, `irq`, `timer`, `ioapic`, `keyboard`, `smash`,
-`heapsmash` or `kstack`. The disk follows.
+`heapsmash`, `kstack` or `disk`. The disk follows.
