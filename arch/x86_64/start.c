@@ -376,6 +376,7 @@ void x86_start(const struct boot_info *bi)
 	kprintf("Harden: stack canary from %s\n", canary);
 	x86_cpu_init();
 	kprintf("CPU:    own GDT, TSS and IDT loaded; CPU exceptions are reported\n");
+	x86_syscall_init();
 
 	if (!bi || bi->magic != BOOT_INFO_MAGIC || bi->nregions > BOOT_INFO_MAX_REGIONS) {
 		kprintf("Boot:   no valid boot information from the loader, halting\n");
@@ -425,6 +426,10 @@ void x86_start(const struct boot_info *bi)
 	screen_init(bi);
 	interrupts_init(bi);
 	disks_init();
+	const char *why;
+	bool user_ok = arch_user_allowed(&why);
+
+	kprintf("User:   programs %s: %s\n", user_ok ? "allowed" : "refused", why);
 	keyboard_init();
 	kprintf("Hello from OS-001 on x86_64!\n");
 #if defined(KERNEL_TEST_PMM)
@@ -531,6 +536,8 @@ void x86_start(const struct boot_info *bi)
 	selftest_keyboard();
 #elif defined(KERNEL_TEST_DISK)
 	selftest_disk();
+#elif defined(KERNEL_TEST_USER)
+	selftest_user();
 #elif defined(KERNEL_TEST_SMASH)
 	selftest_smash();
 #elif defined(KERNEL_TEST_HEAPSMASH)

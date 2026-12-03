@@ -8,6 +8,8 @@
  * so the caller has already saved the others.
  */
 
+#include "arch/x86_64/cpu.h"
+
 	.text
 	.code64
 
@@ -39,5 +41,34 @@ x86_thread_trampoline:
 	movq	%r13, %rdi
 	call	*%r12
 	ud2
+
+/*
+ * void arch_enter_user(uptr entry, uptr sp, u64 arg): IRETQ to ring 3 at entry on stack
+ * sp, interrupts on, arg in RDI, every other register zero (no kernel value leaks).
+ */
+	.global	arch_enter_user
+arch_enter_user:
+	cli
+	pushq	$(X86_SEL_USER_DATA | 3)
+	pushq	%rsi
+	pushq	$X86_USER_RFLAGS
+	pushq	$(X86_SEL_USER_CODE | 3)
+	pushq	%rdi
+	movq	%rdx, %rdi
+	xorl	%eax, %eax
+	xorl	%ebx, %ebx
+	xorl	%ecx, %ecx
+	xorl	%edx, %edx
+	xorl	%esi, %esi
+	xorl	%ebp, %ebp
+	xorl	%r8d, %r8d
+	xorl	%r9d, %r9d
+	xorl	%r10d, %r10d
+	xorl	%r11d, %r11d
+	xorl	%r12d, %r12d
+	xorl	%r13d, %r13d
+	xorl	%r14d, %r14d
+	xorl	%r15d, %r15d
+	iretq
 
 	.section .note.GNU-stack, "", @progbits

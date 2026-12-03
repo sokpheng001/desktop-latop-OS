@@ -59,6 +59,10 @@ Status: **Protected**: in place and tested. **Partial**: in place with a known l
 | Memory changed between check and use (TOCTOU) | One core: a program cannot run while the kernel handles its call | Protected for now. Becomes a gap with SMP: copy user data in once, then check it | — |
 | Unknown or malformed system calls | Unknown numbers return `ENOSYS`; arguments are checked per call | Protected | `user` |
 | Kernel data left in registers | Registers are cleared on entry to a program; system calls return only their results | Protected | `user` |
+| Program switching off kernel protections through flags (x86: `AC` disables SMAP, `IOPL` allows `cli`, `TF` single-steps the kernel) | `SYSCALL` clears IF, TF, DF, NT, AC and IOPL on entry; on return a program keeps only the arithmetic flags; programs start with IOPL 0 | Protected | `pc-user` (priv) |
+| Return to ring 3 used to run kernel code (`SYSRET` with a non-canonical address faults in ring 0, CVE-2012-0217) | The kernel always returns with `IRETQ`, which checks the frame in ring 3 | Protected | `pc-user` |
+| Privileged instructions in a program | The CPU refuses them (x86 `#GP`, ARM undefined instruction) and the program is ended | Protected | `user` (priv) on all boards |
+| Meltdown (a program reading kernel memory through the cache) | Programs run only on CPUs not affected (AMD; Intel with `RDCL_NO`); elsewhere they are refused | Protected (by refusing). Gap: kernel page-table isolation, so affected Intel CPUs can run programs | every `pc` run reports the decision |
 | Gaining permissions | Permissions can only be dropped; there is no call that adds one | Protected | `user` (perm) |
 | Faking messages from another program | The kernel stamps every message with the sender's id; ids are never reused, and when they run out, no more programs start | Protected | `user` (server/client) |
 | Messaging any program | Any program can message any other by id | Gap: a "who may message whom" permission is proposed | — |
@@ -68,7 +72,7 @@ Status: **Protected**: in place and tested. **Partial**: in place with a known l
 
 | Attack | What OS-001 does | Status | Test |
 |---|---|---|---|
-| Reading or writing another program's memory | One address space per program (ARM ASIDs); other programs' pages are not mapped at all | Protected (ARM; no x86_64 user programs yet) | `user` (twin, peek) |
+| Reading or writing another program's memory | One address space per program (ARM ASIDs); other programs' pages are not mapped at all | Protected | `user` (twin, peek) on all boards |
 | A crashing program taking the system down | Faults in a program end that program only | Protected | `user` (bad) |
 | Exhausting memory or programs | At most 64 programs, 4 code pages and 1 stack page each | Partial: no memory quota per program yet | — |
 | Hogging the CPU | Timer preemption every 20 ms | Partial: no priorities or quotas | `sched` |

@@ -18,6 +18,12 @@
 #define X86_SEL_USER_CODE   0x20
 #define X86_SEL_TSS	    0x28
 
+/* Not a CPU vector: the frame x86_syscall_entry builds for a system call. */
+#define X86_VEC_SYSCALL 0x100
+
+/* RFLAGS a program starts with and returns to: IF set, bit 1 (always 1), nothing else. */
+#define X86_USER_RFLAGS 0x202
+
 /* Interrupt stack table slots (1-based, as in an IDT gate) for exceptions that must not
  * use the stack they interrupted: it may be the broken one. */
 #define X86_IST_DOUBLE_FAULT  1
@@ -38,6 +44,7 @@
 
 #ifndef __ASSEMBLY__
 
+#include "compiler.h"
 #include "types.h"
 
 /*
@@ -60,6 +67,16 @@ void x86_exception_handler(struct x86_frame *frame);
 
 /* Called for every vector from 32 up (board/pc/hal.c), with interrupts off. */
 void x86_irq_entry(u64 vector);
+
+/* Set up the SYSCALL instruction's entry (arch/x86_64/syscall.c). */
+void x86_syscall_init(void);
+
+/* A system call or an exception from user mode (ring 3). */
+void x86_syscall(struct x86_frame *frame);
+void x86_user_exception(struct x86_frame *frame, const char *what, u64 addr) ATTR_NORETURN;
+
+/* Point TSS.RSP0, the stack for interrupts from ring 3, at top. */
+void x86_tss_set_rsp0(u64 top);
 
 #endif /* !__ASSEMBLY__ */
 

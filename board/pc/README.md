@@ -26,10 +26,12 @@ screen and the ACPI root pointer. The kernel:
   bridges too;
 - reads SATA disks through AHCI (read-only) and mounts the FAT32 volume on them (in QEMU
   the test disk is the second SATA disk);
+- can run programs in ring 3 with system calls (`SYSCALL`), if the CPU is not open to
+  Meltdown (the boot report says whether programs are allowed and why);
 - starts a 100 Hz tick from the local APIC timer and turns on the PS/2 keyboard, then idles.
 
 `hal.c` implements the HAL's console, interrupts and timer for PCs. CPU exceptions are
 reported on the console. `make run` uses QEMU's `-cpu max`, which has all of these
 protections. Self-test kernels: `make BOARD=pc KERNEL_TEST=<name>` with `fault`, `stack`,
 `pmm`, `rodata`, `nx`, `null`, `guard`, `irq`, `timer`, `ioapic`, `keyboard`, `smash`,
-`heapsmash`, `kstack` or `disk`. The disk follows.
+`heapsmash`, `kstack`, `disk` or `user`. The disk follows.

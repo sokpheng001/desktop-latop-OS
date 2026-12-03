@@ -83,3 +83,24 @@ void arch_wait_for_interrupt(void)
 {
 	__asm__ volatile("wfi" ::: "memory");
 }
+
+void arch_set_kernel_stack(uptr top)
+{
+	(void)top; /* an exception from EL0 uses SP_EL1, which is the thread's own stack */
+}
+
+/* No PAN on the Cortex-A72 (Armv8.0): the range check is the only guard. */
+void arch_user_access_begin(void)
+{
+}
+
+void arch_user_access_end(void)
+{
+}
+
+/* Arm lists the Cortex-A72 as not affected by Meltdown (variant 3). */
+bool arch_user_allowed(const char **why)
+{
+	*why = "";
+	return true;
+}

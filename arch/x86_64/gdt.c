@@ -100,3 +100,8 @@ void x86_gdt_init(void)
 			   "r"((u16)X86_SEL_TSS)
 			 : "rax", "memory");
 }
+
+void x86_tss_set_rsp0(u64 top)
+{
+	tss.rsp[0] = top;
+}

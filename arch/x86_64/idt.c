@@ -153,15 +153,32 @@ static bool has_selector_error(u64 vector)
 	return vector == 10 || vector == 11 || vector == 12 || vector == 13;
 }
 
+/* Exceptions an instruction of the running program raises (Intel SDM Vol. 3A, 6.15). */
+static bool caused_by_program(u64 v)
+{
+	return v == 0 || v == 1 || (v >= 3 && v <= 7) || (v >= 10 && v <= 14) || v == 16 ||
+	       v == 17 || v == 19 || v == 21;
+}
+
 void x86_exception_handler(struct x86_frame *frame)
 {
 	u64 v = frame->vector;
 
+	if (v == X86_VEC_SYSCALL) {
+		x86_syscall(frame);
+		return;
+	}
 	if (v >= X86_EXC_COUNT) {
 		x86_irq_entry(v);
 		return;
 	}
 	const char *const *name = exc_names[v < X86_EXC_COUNT ? v : X86_EXC_COUNT - 1];
+
+	/* A fault the program itself caused ends that program only. NMIs, machine checks and
+	 * double faults are never the program's doing: they get the full report below. */
+	if ((frame->cs & 3) == 3 && caused_by_program(v))
+		x86_user_exception(frame, name[1],
+				   v == X86_VEC_PAGE_FAULT ? read_cr(2) : frame->rip);
 
 	kprintf("\n*** Unexpected exception: %s %s (vector %lu)\n", name[0], name[1],
 		(unsigned long)v);

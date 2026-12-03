@@ -79,6 +79,10 @@ static void user_thread(void *arg)
 struct user_proc *user_spawn(const char *name, const void *code, usize size, u64 arg, u32 perms)
 {
 	u32 npages = (u32)((size + PMM_PAGE_SIZE - 1) / PMM_PAGE_SIZE);
+	const char *why;
+
+	if (!arch_user_allowed(&why))
+		return NULL;
 	struct user_proc *p = kzalloc(sizeof(*p));
 	u32 a = 0;
 
@@ -201,8 +205,13 @@ static void user_console_write(const u8 *s, usize len)
 	while (len > 0) {
 		usize n = len < sizeof(buf) ? len : sizeof(buf);
 
+		/* The only access to the program's memory: a copy, in a user access bracket. */
+		arch_user_access_begin();
+		for (usize i = 0; i < n; i++)
+			buf[i] = (char)s[i];
+		arch_user_access_end();
 		for (usize i = 0; i < n; i++) {
-			u8 c = s[i];
+			u8 c = (u8)buf[i];
 
 			buf[i] =
 			    (c == '\n' || c == '\t' || (c >= 0x20 && c < 0x7f)) ? (char)c : '?';

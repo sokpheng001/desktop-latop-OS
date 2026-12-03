@@ -23,6 +23,9 @@ void selftest_smash(void);
 void selftest_heapsmash(void);
 void selftest_kstack(void);
 
+/* Runs user programs, good and bad, twice; memory must come back (kernel/selftest_user.c). */
+void selftest_user(void);
+
 /* Reads a line typed by the test harness and prints it back (kernel/selftest_keyboard.c). */
 void selftest_keyboard(void);
 

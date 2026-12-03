@@ -283,6 +283,16 @@ lonely_msg:	.ascii "[user] send to an ended program failed\n"
 	.balign 4
 user_lonely_end:
 
+/* Reads a register only the kernel may use: must be killed. */
+	.global user_priv_start, user_priv_end
+user_priv_start:
+	mrs	x1, sctlr_el1
+	mov	x0, #0
+	sys	SYS_EXIT
+	brk	#0
+	.balign 4
+user_priv_end:
+
 /* Tries to read kernel memory (the kernel image): must be killed. */
 	.global user_peek_start, user_peek_end
 user_peek_start:

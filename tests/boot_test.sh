@@ -83,7 +83,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -393,12 +393,20 @@ for run in $RUNS; do
     user)
         make_args="$make_args KERNEL_TEST=user"
         build_dir="build/$board-test-user"
-        expect=$(printf '%s\n' "$expect" \
-            "[user] hello from EL0" "[user] bad pointer refused" \
+        if [ "$board" = pc ]; then
+            # Ring 3: writes to code and reads of the kernel fault; cli is privileged.
+            expect=$(printf '%s\n' "$expect" "User:   programs allowed:" \
+                "[user] hello from ring 3" "(bad) killed: Page fault" \
+                "(peek) killed: Page fault at pc 0x0000004000000007, address 0x0000000000200000" \
+                "(priv) killed: General protection")
+        else
+            expect=$(printf '%s\n' "$expect" "[user] hello from EL0" \
+                "(bad) killed: Permission fault, level 3" \
+                "(peek) killed: Permission fault, level 3" "(priv) killed: Unknown reason")
+        fi
+        expect=$(printf '%s\n' "$expect" "[user] bad pointer refused" \
             "[user] unknown call refused" "[user] stack works" \
             "[user] control bytes ?[2J? filtered" \
-            "(bad) killed: Permission fault, level 3" \
-            "(peek) killed: Permission fault, level 3" \
             "[user] twin kept its own memory" \
             "[user] holding the console permission only" \
             "(perm) denied console" \

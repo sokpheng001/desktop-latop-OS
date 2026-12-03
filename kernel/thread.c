@@ -105,6 +105,7 @@ static void switch_to(struct thread *next)
 	next->runs++;
 	if (next->space != prev->space)
 		arch_mmu_switch(next->space);
+	arch_set_kernel_stack(next->stack ? (uptr)next->stack + THREAD_STACK_SIZE : 0);
 	slice_left = THREAD_SLICE_TICKS;
 	need_resched = false;
 	arch_context_switch(&prev->sp, next->sp);

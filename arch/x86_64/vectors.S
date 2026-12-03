@@ -79,4 +79,26 @@ exc_common:
 	addq	$16, %rsp		/* vector and error code */
 	iretq
 
+/*
+ * SYSCALL from user mode (Intel SDM Vol. 2B, SYSCALL): RCX holds the return address, R11
+ * the program's RFLAGS, and RSP is still the user stack; IA32_FMASK has cleared IF, TF,
+ * DF, NT and AC. Switch to the thread's kernel stack and build the frame an interrupt
+ * from ring 3 would have pushed, so the common path saves the registers and returns
+ * with IRETQ. IRETQ, not SYSRET: SYSRET to a non-canonical address faults in ring 0 on
+ * Intel CPUs with the user's stack pointer loaded (CVE-2012-0217).
+ * One core and IF clear: the two saved-stack variables cannot be overwritten meanwhile.
+ */
+	.global	x86_syscall_entry
+x86_syscall_entry:
+	movq	%rsp, x86_syscall_user_rsp(%rip)
+	movq	x86_syscall_kernel_rsp(%rip), %rsp
+	pushq	$(X86_SEL_USER_DATA | 3)
+	pushq	x86_syscall_user_rsp(%rip)
+	pushq	%r11
+	pushq	$(X86_SEL_USER_CODE | 3)
+	pushq	%rcx
+	pushq	$0
+	pushq	$X86_VEC_SYSCALL
+	jmp	exc_common
+
 	.section .note.GNU-stack, "", @progbits

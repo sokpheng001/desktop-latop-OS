@@ -103,6 +103,28 @@ void arch_sync_icache(uptr addr, usize len);
  */
 void arch_enter_user(uptr entry, uptr sp, u64 arg) ATTR_NORETURN;
 
+/*
+ * The kernel stack the CPU switches to when a user program running on this thread
+ * enters the kernel (x86_64: TSS.RSP0 and the system call stack; AArch64 needs nothing,
+ * as SP_EL1 is the thread's own stack). Called on every thread switch, with the top of
+ * the next thread's kernel stack, or 0 for a thread that never runs user code.
+ */
+void arch_set_kernel_stack(uptr top);
+
+/*
+ * Bracket every kernel access to user memory (after the range check): on x86_64 with
+ * SMAP, the kernel cannot touch user pages outside such a bracket.
+ */
+void arch_user_access_begin(void);
+void arch_user_access_end(void);
+
+/*
+ * Whether user programs may run on this CPU. False, with the reason in *why, if the CPU
+ * is affected by a flaw the kernel does not defend against yet, such as Meltdown
+ * (rogue data cache load) without kernel page-table isolation.
+ */
+bool arch_user_allowed(const char **why);
+
 /* Virtual address bits the MMU translates (the size of the address space). */
 unsigned int arch_mmu_va_bits(void);
 

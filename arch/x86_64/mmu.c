@@ -23,13 +23,16 @@
 #include "arch/x86_64/mem.h"
 #include "lib/kprintf.h"
 #include "lib/string.h"
+#include "arch.h"
 #include "pmm.h"
+#include "user.h"
 
 /* Paging entry bits (Intel SDM Vol. 3A, Tables 4-14 to 4-20). */
 #define PTE_PRESENT   (1ull << 0)
 #define PTE_WRITABLE  (1ull << 1)
 #define PTE_PWT	      (1ull << 3)
 #define PTE_PCD	      (1ull << 4)
+#define PTE_USER      (1ull << 2)
 #define PTE_LARGE     (1ull << 7)
 #define PTE_NX	      (1ull << 63)
 #define PTE_ADDR_MASK 0x000ffffffffff000ull
@@ -68,6 +71,10 @@ extern char boot_stack_guard[], boot_stack_bottom[];
 
 static u64 *root;
 static int levels;
+static bool smap_on;
+/* User address spaces alive: while there are any, the kernel's mappings are frozen,
+ * since each space holds copies of the tables on the path to its user region. */
+static u32 spaces;
 static u64 nx_bit;
 static bool out_of_pages;
 static bool overlap;
@@ -262,6 +269,7 @@ void x86_mmu_init(const struct boot_info *bi)
 	__asm__ volatile("movq %0, %%cr0" : : "r"(cr0 | CR0_WP));
 	cr4 |= (has_smep ? CR4_SMEP : 0) | (has_smap ? CR4_SMAP : 0) | (has_umip ? CR4_UMIP : 0);
 	__asm__ volatile("movq %0, %%cr4" : : "r"(cr4) : "memory");
+	smap_on = has_smap;
 
 	kprintf("MMU:    own %d-level page tables; code read-only, data not executable, "
 		"page 0 and stack guard unmapped\n",
@@ -284,7 +292,7 @@ bool x86_mmu_map_device(u64 base, u64 size)
 {
 	u64 end = (base + size + PAGE_4K - 1) & ~(PAGE_4K - 1);
 
-	if (!root)
+	if (!root || spaces)
 		return false;
 	for (u64 a = base & ~(PAGE_4K - 1); a < end && !out_of_pages && !overlap; a += PAGE_4K) {
 		map_page(a, a, 1, MAP_DEVICE);
@@ -319,7 +327,7 @@ bool x86_mmu_map_firmware(u64 base, u64 size)
 {
 	u64 end = (base + size + PAGE_4K - 1) & ~(PAGE_4K - 1);
 
-	if (!root || end < base)
+	if (!root || end < base || spaces)
 		return false;
 	for (u64 a = base & ~(PAGE_4K - 1); a < end && !out_of_pages && !overlap; a += PAGE_4K) {
 		if (is_mapped(a))
@@ -328,4 +336,183 @@ bool x86_mmu_map_firmware(u64 base, u64 size)
 		__asm__ volatile("invlpg (%0)" : : "r"(a) : "memory");
 	}
 	return !out_of_pages && !overlap;
+}
+
+/*
+ * User address spaces (include/arch.h). A space is a top-level table of its own. The
+ * user region [USER_BASE, USER_BASE + USER_SIZE) is one entry of a table at level 3 (1
+ * GiB), which shares upper entries with the kernel's identity map; so the tables on the
+ * path from the top down to that entry are copies of the kernel's (still pointing to the
+ * kernel's lower tables, all of them supervisor-only), and only the user region below
+ * them belongs to the space. Paths to user pages carry the user bit at every level; the
+ * kernel's own leaf entries never do, so the kernel stays out of the program's reach.
+ */
+#define USER_LEVEL 3 /* level whose entry covers the whole user region */
+#define PTE_TABLE  (PTE_PRESENT | PTE_WRITABLE | PTE_USER)
+
+STATIC_ASSERT(USER_SIZE == (1ull << 30) && (USER_BASE & (USER_SIZE - 1)) == 0,
+	      "the user region must be exactly one 1 GiB entry");
+
+static u64 *table_of(u64 e)
+{
+	return (u64 *)(uptr)(e & PTE_ADDR_MASK);
+}
+
+static void space_free(uptr space);
+
+uptr arch_mmu_space_create(u32 asid)
+{
+	(void)asid; /* no PCIDs yet: switching spaces flushes the non-global TLB entries */
+	u64 *top = new_table();
+
+	if (!top)
+		return 0;
+	memcpy(top, root, PMM_PAGE_SIZE);
+
+	/* Copy the kernel's tables down to the user region's entry, which must be free. */
+	u64 *mine = top;
+	const u64 *kernel = root;
+
+	for (int level = levels; level > USER_LEVEL; level--) {
+		unsigned int i = pt_index(USER_BASE, level);
+		u64 *copy = new_table();
+
+		if (!copy) {
+			space_free((uptr)top);
+			return 0;
+		}
+		if (kernel && (kernel[i] & PTE_PRESENT)) {
+			if (kernel[i] & PTE_LARGE) {
+				pmm_free_page((uptr)copy);
+				space_free((uptr)top);
+				return 0;
+			}
+			kernel = table_of(kernel[i]);
+			memcpy(copy, kernel, PMM_PAGE_SIZE);
+		} else {
+			kernel = NULL;
+		}
+		mine[i] = (u64)(uptr)copy | PTE_TABLE;
+		mine = copy;
+	}
+	if (mine[pt_index(USER_BASE, USER_LEVEL)] & PTE_PRESENT) {
+		/* The kernel maps something in the user region (RAM above 256 GiB): refuse. */
+		mine[pt_index(USER_BASE, USER_LEVEL)] = 0; /* the kernel's, not ours to free */
+		space_free((uptr)top);
+		return 0;
+	}
+	spaces++;
+	return (uptr)top;
+}
+
+/* The space's table at USER_LEVEL (holding the user region's entry), or NULL. */
+static u64 *user_level_table(uptr space)
+{
+	u64 *t = (u64 *)space;
+
+	for (int level = levels; level > USER_LEVEL && t; level--) {
+		u64 e = t[pt_index(USER_BASE, level)];
+
+		t = (e & PTE_PRESENT) ? table_of(e) : NULL;
+	}
+	return t;
+}
+
+/* Free a space's own tables: the user region's, the copied path and the top table;
+ * never the kernel's. Its pages must be unmapped first. */
+static void space_free(uptr space)
+{
+	u64 *ul = user_level_table(space);
+	u64 *path[5];
+	int n = 0;
+
+	if (ul) {
+		u64 *e = &ul[pt_index(USER_BASE, USER_LEVEL)];
+
+		if ((*e & PTE_PRESENT) && !(*e & PTE_LARGE)) {
+			u64 *l2 = table_of(*e);
+
+			for (unsigned int i = 0; i < PT_ENTRIES; i++)
+				if (l2[i] & PTE_PRESENT)
+					pmm_free_page((uptr)table_of(l2[i]));
+			pmm_free_page((uptr)l2);
+		}
+		*e = 0;
+	}
+	const u64 *t = (const u64 *)space, *kernel = root;
+
+	for (int level = levels; level > USER_LEVEL && t; level--) {
+		unsigned int i = pt_index(USER_BASE, level);
+
+		kernel = (kernel && (kernel[i] & PTE_PRESENT)) ? table_of(kernel[i]) : NULL;
+		if (!(t[i] & PTE_PRESENT) || table_of(t[i]) == kernel)
+			break;
+		path[n++] = table_of(t[i]);
+		t = table_of(t[i]);
+	}
+	while (n > 0)
+		pmm_free_page((uptr)path[--n]);
+	pmm_free_page(space);
+}
+
+void arch_mmu_space_destroy(uptr space)
+{
+	if (!space)
+		return;
+	space_free(space);
+	spaces--;
+}
+
+bool arch_mmu_map_user(uptr space, u64 va, u64 pa, enum arch_user_perm perm)
+{
+	u64 *ul = user_level_table(space);
+
+	/* Only page-aligned addresses inside the user region; never a kernel address. */
+	if (!ul || (va & (PAGE_4K - 1)) || (pa & (PAGE_4K - 1)) || va < USER_BASE ||
+	    va - USER_BASE >= USER_SIZE)
+		return false;
+	u64 *t = ul;
+
+	for (int level = USER_LEVEL; level > 1; level--) {
+		u64 *e = &t[pt_index(va, level)];
+
+		if (!(*e & PTE_PRESENT)) {
+			u64 *next = new_table();
+
+			if (!next)
+				return false;
+			*e = (u64)(uptr)next | PTE_TABLE;
+		}
+		t = table_of(*e);
+	}
+	u64 *leaf = &t[pt_index(va, 1)];
+
+	if (*leaf & PTE_PRESENT)
+		return false;
+	/* Code: read and execute, never written. Data: read and write, never executed. */
+	*leaf =
+	    pa | PTE_PRESENT | PTE_USER | (perm == ARCH_USER_CODE ? 0 : (PTE_WRITABLE | nx_bit));
+	return true;
+}
+
+void arch_mmu_unmap_user(uptr space, u64 va)
+{
+	u64 *t = user_level_table(space);
+
+	if (!t || va < USER_BASE || va - USER_BASE >= USER_SIZE)
+		return;
+	for (int level = USER_LEVEL; level > 1 && t; level--) {
+		u64 e = t[pt_index(va, level)];
+
+		t = (e & PTE_PRESENT) ? table_of(e) : NULL;
+	}
+	if (t) {
+		t[pt_index(va, 1)] = 0;
+		__asm__ volatile("invlpg (%0)" : : "r"(va) : "memory");
+	}
+}
+
+bool x86_mmu_smap_on(void)
+{
+	return smap_on;
 }

@@ -28,12 +28,15 @@ usize x86_mem_release_firmware(void);
 void x86_mmu_init(const struct boot_info *bi);
 
 /* Maps device registers [base, base + size) uncached, writable, not executable, after
- * x86_mmu_init. Returns false if it cannot. */
+ * x86_mmu_init and before the first user address space. Returns false if it cannot. */
 bool x86_mmu_map_device(u64 base, u64 size);
 
 /* Makes the firmware data in [base, base + size) readable (read-only, not executable)
  * where it is not mapped yet; pages already mapped keep their mapping. */
 bool x86_mmu_map_firmware(u64 base, u64 size);
+
+/* Whether SMAP is on (the kernel then needs STAC/CLAC to touch user pages). */
+bool x86_mmu_smap_on(void);
 
 /* Physical address of the kernel's top-level page table (for CR3). */
 u64 x86_mmu_kernel_root(void);

@@ -77,7 +77,8 @@ firmware (OVMF). No legacy BIOS.
 - [x] Keyboard: PS/2 (i8042) keyboard, as VMware and most laptop firmware provide
 - [x] PCI: devices found through the ACPI MCFG table (PCI Express configuration space), following bridges
 - [x] Disk: AHCI (SATA) driver as a block device, so FAT32 files load on x86_64 (read-only for now)
-- [ ] Programs on x86_64: user mode (ring 3), system calls and programs loaded from FAT32, as on AArch64
+- [x] User mode on x86_64: ring 3, system calls (SYSCALL), protections, with built-in test programs
+- [ ] Programs loaded from FAT32 on x86_64 (HELLO.BIN built for x86_64, the shell's `run`)
 - [ ] Bootable image (`make BOARD=pc image`) that boots in VMware Workstation and from a USB stick (Secure Boot off)
 - [ ] Checked on VMware Workstation and on the ASUS ROG Zephyrus laptop
 
