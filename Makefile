@@ -67,7 +67,13 @@ MKFAT32      := build/host/mkfat32
 DISK          = $(BUILD_DIR)/disk.img
 DISK_SECTORS := 131072
 DISK_TAIL    := 3
-DISK_FILES   := $(sort $(wildcard tests/disk/*.TXT))
+# User programs stored on the disk (user/README.md): user/<arch>/<name>.S is assembled
+# and turned into the flat binary $(BUILD_DIR)/user/<NAME>.BIN, an upper-case 8.3 name.
+# Recursive (=): BUILD_DIR is only set once the board's rules are read.
+USER_SRCS  := $(sort $(wildcard user/$(ARCH)/*.S))
+user_bin    = $(BUILD_DIR)/user/$(shell echo '$(basename $(notdir $(1)))' | tr 'a-z' 'A-Z').BIN
+USER_BINS   = $(foreach s,$(USER_SRCS),$(call user_bin,$(s)))
+DISK_FILES  = $(sort $(wildcard tests/disk/*.TXT)) $(USER_BINS)
 
 $(MKFAT32): tests/mkfat32.c
 	$(call echo_cmd,HOSTCC,$@)
@@ -135,13 +141,6 @@ DTC       ?= dtc
 QEMU_DTS  := $(wildcard board/$(BOARD)/qemu.dts)
 
 
-# User programs stored on the disk (user/README.md): user/<name>.S is assembled and
-# turned into the flat binary $(BUILD_DIR)/user/<NAME>.BIN, an upper-case 8.3 name.
-USER_SRCS := $(sort $(wildcard user/*.S))
-user_bin   = $(BUILD_DIR)/user/$(shell echo '$(basename $(notdir $(1)))' | tr 'a-z' 'A-Z').BIN
-USER_BINS := $(foreach s,$(USER_SRCS),$(call user_bin,$(s)))
-DISK_FILES += $(USER_BINS)
-
 QEMU_DTB  := $(if $(QEMU_DTS),$(BUILD_DIR)/qemu.dtb)
 
 # ---------------------------------------------------------------------------
@@ -180,12 +179,12 @@ define user_rule
 $(call user_bin,$(1)): $(1)
 	$$(call echo_cmd,AS,$(1))
 	$$(Q)mkdir -p $$(dir $$@)
-	$$(Q)$$(CC) $$(ASFLAGS) -MT $$@ -c $(1) -o $$(@:.BIN=.o)
+	$$(Q)$$(CC) $$(ASFLAGS) -MT $$@ -c $(1) -o $$(@:.BIN=.S.o)
 	$$(call echo_cmd,OBJCOPY,$$@)
-	$$(Q)$$(OBJCOPY) -O binary -j .text $$(@:.BIN=.o) $$@
+	$$(Q)$$(OBJCOPY) -O binary -j .text $$(@:.BIN=.S.o) $$@
 endef
 $(foreach s,$(USER_SRCS),$(eval $(call user_rule,$(s))))
--include $(USER_BINS:.BIN=.d)
+-include $(USER_BINS:.BIN=.S.d)
 
 $(BUILD_DIR)/qemu.dtb: $(QEMU_DTS)
 	$(call echo_cmd,DTC,$@)

@@ -44,7 +44,7 @@ KERNEL_SRCS := $(sort $(wildcard arch/x86_64/*.S arch/x86_64/*.c)) lib/kprintf.c
 	       kernel/selftest_pmm.c kernel/irq.c kernel/time.c kernel/thread.c kernel/heap.c \
 	       kernel/console.c kernel/fb.c kernel/fbcon.c lib/font.c \
 	       kernel/keyboard.c kernel/selftest_keyboard.c drivers/i8042/i8042.c drivers/pci/pci.c \
-	       drivers/ahci/ahci.c kernel/block.c fs/fat32.c \
+	       drivers/ahci/ahci.c kernel/block.c fs/fat32.c kernel/exec.c \
 	       kernel/user.c kernel/ipc.c kernel/perm.c kernel/selftest_user.c \
 	       kernel/hardening.c kernel/selftest_hardening.c
 KERNEL_OBJS := $(patsubst %,$(BUILD_DIR)/kernel/%.o,$(KERNEL_SRCS))
@@ -115,6 +115,20 @@ run: all
 debug: all
 	@echo "Waiting for GDB: target remote :1234"
 	$(QEMU_X86) $(QEMU_ARGS) -serial stdio -s -S
+
+# User programs (user/x86_64/): assembled with the kernel's flags and linked by ld.lld
+# straight into a flat binary that starts at its first byte (offset 0).
+define user_rule
+$(call user_bin,$(1)): $(1)
+	$$(call echo_cmd,AS,$(1))
+	$$(Q)mkdir -p $$(dir $$@)
+	$$(Q)$$(CLANG) $$(KERNEL_CFLAGS) -D__ASSEMBLY__ -MT $$@ -c $(1) -o $$(@:.BIN=.S.o)
+	$$(call echo_cmd,LD,$$@)
+	$$(Q)$$(LD_LLD) -nostdlib -static --build-id=none --image-base=0 -Ttext=0 -e 0 --oformat=binary \
+		-o $$@ $$(@:.BIN=.S.o)
+endef
+$(foreach s,$(USER_SRCS),$(eval $(call user_rule,$(s))))
+-include $(USER_BINS:.BIN=.S.d)
 
 $(DISK): $(MKFAT32) $(DISK_FILES)
 	$(call echo_cmd,MKFAT32,$@)

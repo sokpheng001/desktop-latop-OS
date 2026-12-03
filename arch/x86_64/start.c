@@ -31,10 +31,14 @@
 #include "drivers/i8042.h"
 #include "drivers/pci.h"
 #include "drivers/uart16550.h"
+#include "exec.h"
 #include "lib/kprintf.h"
+#include "perm.h"
+#include "pmm.h"
 #include "selftest.h"
 #include "thread.h"
 #include "time.h"
+#include "user.h"
 #include "version.h"
 
 #define COM1 UART16550_COM1
@@ -287,6 +291,63 @@ static void disks_init(void)
 	}
 }
 
+/* Normal kernels and the disk self-test load programs from the disk. */
+#if !defined(KERNEL_SELFTEST) || defined(KERNEL_TEST_DISK)
+/* The first disk with a FAT32 volume, or -1: programs are loaded from it. */
+static int program_volume(void)
+{
+	for (int i = 0; i < disk_count; i++)
+		if (mounted[i])
+			return i;
+	return -1;
+}
+
+/* Yields to wait for a program to end before giving up on it. */
+#define PROGRAM_WAIT_SPINS 1000u
+
+/* Start name from the program volume and wait for it to end: its exit code, or -2 if it
+ * did not start or end. */
+static int run_program(const char *name, u64 arg, u32 perms)
+{
+	int v = program_volume();
+	struct user_proc *p = v < 0 ? NULL : exec_file(&volumes[v], name, arg, perms);
+
+	if (!p)
+		return -2;
+	for (u32 spins = 0; !p->exited && spins < PROGRAM_WAIT_SPINS; spins++)
+		thread_yield();
+	if (!p->exited)
+		return -2; /* still running: left alone, never freed under it */
+
+	int code = p->exit_code;
+
+	user_release(p);
+	return code;
+}
+#endif
+
+#if !defined(KERNEL_SELFTEST)
+/* The program started from the disk once the kernel is up, allowed to print only. Self-
+ * test kernels leave it out: they measure threads and memory themselves. */
+#define FIRST_PROGRAM "HELLO.BIN"
+
+static void run_first_program(bool user_ok)
+{
+	int v = program_volume();
+
+	if (!user_ok || v < 0) {
+		kprintf("Exec:   no %s started (%s)\n", FIRST_PROGRAM,
+			user_ok ? "no FAT32 volume" : "programs refused");
+		return;
+	}
+	kprintf("Exec:   starting %s from %s\n", FIRST_PROGRAM, disks[v].name);
+	int code = run_program(FIRST_PROGRAM, 0, PERM_CONSOLE);
+
+	if (code == -2)
+		kprintf("Exec:   %s did not run\n", FIRST_PROGRAM);
+}
+#endif
+
 #if defined(KERNEL_TEST_DISK)
 /* Adler-32 (RFC 1950, 8.2), as the ARM boards' FAT32 self-test reports files. */
 static u32 adler32(const u8 *p, usize n)
@@ -298,6 +359,33 @@ static u32 adler32(const u8 *p, usize n)
 		b = (b + a) % 65521u;
 	}
 	return b << 16 | a;
+}
+
+/* user/x86_64/hello.S exits with its argument plus one. */
+#define SELFTEST_EXEC_ARG 41u
+
+/*
+ * Load HELLO.BIN from the test disk and run it twice: with the console permission, and
+ * without it (it must be refused printing, as the boot test checks, but still run). A
+ * missing file must not start, and no memory may be lost.
+ */
+static void selftest_exec(void)
+{
+	const char *why;
+	usize pages_before = pmm_free_count() + heap_page_count();
+	bool ok = arch_user_allowed(&why);
+	int with_console = ok ? run_program("HELLO.BIN", SELFTEST_EXEC_ARG, PERM_CONSOLE) : -2;
+	int without = ok ? run_program("hello.bin", SELFTEST_EXEC_ARG, PERM_NONE) : -2;
+
+	ok = ok && with_console == (int)SELFTEST_EXEC_ARG + 1 &&
+	     without == (int)SELFTEST_EXEC_ARG + 1 &&
+	     run_program("MISSING.BIN", 0, PERM_CONSOLE) == -2 &&
+	     pmm_free_count() + heap_page_count() == pages_before;
+	if (ok)
+		kprintf("Self-test: exec OK (HELLO.BIN loaded from %s ran twice, exit code %d)\n",
+			disks[program_volume()].name, with_console);
+	else
+		kprintf("Self-test: exec FAILED (exit codes %d and %d)\n", with_console, without);
 }
 
 /*
@@ -356,6 +444,7 @@ static void selftest_disk(void)
 	}
 	if (ok && refused && !disks[t].failed)
 		kprintf("Self-test: AHCI disk OK\n");
+	selftest_exec();
 }
 #endif
 
@@ -432,6 +521,9 @@ void x86_start(const struct boot_info *bi)
 	kprintf("User:   programs %s: %s\n", user_ok ? "allowed" : "refused", why);
 	keyboard_init();
 	kprintf("Hello from OS-001 on x86_64!\n");
+#if !defined(KERNEL_SELFTEST)
+	run_first_program(user_ok);
+#endif
 #if defined(KERNEL_TEST_PMM)
 	selftest_pmm();
 #elif defined(KERNEL_TEST_FAULT)

@@ -204,12 +204,17 @@ board_disk() {
     esac
 }
 
-# What user/hello.S prints when it runs.
+# What user/<arch>/hello.S prints when it runs.
 HELLO_BIN_LINE="Hello from HELLO.BIN, loaded from disk!"
 
 # A normal kernel (no self-test) starts HELLO.BIN from the disk once it is up.
 # ...waits for it to end, then starts the shell.
+# (pc: from the test disk, ahci1; it has no shell yet.)
 first_program_expect() {
+    if [ "$1" = pc ]; then
+        printf '%s\n' "Exec:   starting HELLO.BIN from ahci1" "$HELLO_BIN_LINE"
+        return
+    fi
     printf '%s\n' "Exec:   HELLO.BIN started from $(board_disk "$1") as program" \
         "$HELLO_BIN_LINE" "Shell:  type help for the commands" "$SHELL_PROMPT"
 }
@@ -234,9 +239,8 @@ for run in $RUNS; do
     "")
         if [ "$board" = pc ]; then
             expect=$(printf '%s\n' "$expect" "NX on, SMEP on, SMAP on, UMIP on")
-        else
-            expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")")
         fi
+        expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")")
         ;;
     pci)
         # pc only: a device behind a PCI Express root port (a bridge) must be found on the
@@ -244,12 +248,13 @@ for run in $RUNS; do
         pc_extra="-device pcie-root-port,id=rp1,chassis=1,bus=pcie.0,addr=0x2
               -device virtio-rng-pci,bus=rp1"
         expect=$(printf '%s\n' "$expect" "PCI:    00:02.0 1b36:000c PCI bridge" \
-            "PCI:    01:00.0 1af4:1044 other" "PCI:    7 devices,")
+            "PCI:    01:00.0 1af4:1044 other" "PCI:    7 devices," "$(first_program_expect pc)")
         ;;
     basecpu)
         # pc only: QEMU's basic x86_64 CPU has NX but none of the newer protections.
         pc_cpu=qemu64
-        expect=$(printf '%s\n' "$expect" "NX on, SMEP unsupported, SMAP unsupported, UMIP unsupported")
+        expect=$(printf '%s\n' "$expect" "NX on, SMEP unsupported, SMAP unsupported, UMIP unsupported" \
+            "$(first_program_expect pc)")
         ;;
     el2)
         machine_opts=",virtualization=on"
@@ -441,7 +446,9 @@ for run in $RUNS; do
             expect=$(printf '%s\n' "$expect" \
                 "Self-test: AHCI reads OK, bad requests and writes refused" \
                 "Self-test: read $(disk_file HELLO.TXT) from ahci1" \
-                "Self-test: read $(disk_file NOTES.TXT) from ahci1" "Self-test: AHCI disk OK")
+                "Self-test: read $(disk_file NOTES.TXT) from ahci1" "Self-test: AHCI disk OK" \
+                "$HELLO_BIN_LINE" "(hello.bin) denied console" \
+                "Self-test: exec OK (HELLO.BIN loaded from ahci1 ran twice, exit code 42)")
         else
         expect=$(printf '%s\n' "$expect" "Self-test: disk OK" \
             "Self-test: FAT32 OK (volume \"OS-001 TEST\", $(disk_file HELLO.TXT), $(disk_file NOTES.TXT))" \

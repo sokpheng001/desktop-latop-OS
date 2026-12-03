@@ -260,7 +260,7 @@ static void selftest_fat32(void)
 #endif
 
 #if defined(KERNEL_TEST_DISK)
-/* user/hello.S exits with its argument plus one. */
+/* user/aarch64/hello.S exits with its argument plus one. */
 #define SELFTEST_EXEC_ARG   41u
 /* Yields to wait for a program to end before giving up. */
 #define SELFTEST_EXEC_SPINS 1000u
@@ -283,7 +283,7 @@ static int selftest_exec_one(struct fat32 *fs, const char *name, u32 perms)
 }
 
 /*
- * Load HELLO.BIN (user/hello.S) from the first disk and run it twice: with the console
+ * Load HELLO.BIN (user/aarch64/hello.S) from the first disk and run it twice: with the console
  * permission, and without it (it must be refused printing, as the boot test checks, but
  * still run). A missing file must not start, and no memory may be lost.
  */
