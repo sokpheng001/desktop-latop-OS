@@ -134,3 +134,29 @@ $(DISK): $(MKFAT32) $(DISK_FILES)
 	$(call echo_cmd,MKFAT32,$@)
 	$(Q)mkdir -p $(dir $@)
 	$(Q)$(MKFAT32) $@ $(DISK_SECTORS) $(DISK_TAIL) $(DISK_FILES)
+
+# Bootable disk image (tools/mkdisk.c): a GPT disk whose EFI system partition holds the
+# loader at the removable-media path and the kernel, as the ESP folder does. Written to
+# a USB stick as it is; VMware uses it through os001-pc.vmdk, a "monolithicFlat"
+# descriptor (VMware Virtual Disk Format 5.0) naming the image as its one flat extent.
+IMAGE_MIB := 64
+IMAGE	  := $(BUILD_DIR)/os001-pc.img
+IMAGE_VMDK := $(BUILD_DIR)/os001-pc.vmdk
+IMAGE_SECTORS := $(shell echo $$(( $(IMAGE_MIB) * 2048 )))
+
+image: $(IMAGE) $(IMAGE_VMDK)
+
+$(IMAGE): $(MKDISK) $(LOADER) $(KERNEL)
+	$(call echo_cmd,MKDISK,$@)
+	$(Q)$(MKDISK) $@ $(IMAGE_MIB) EFI/BOOT/BOOTX64.EFI=$(LOADER) OS001/KERNEL.ELF=$(KERNEL)
+
+# Geometry as VMware gives IDE disks: 16 heads, 63 sectors per track.
+$(IMAGE_VMDK): board/pc/pc.mk
+	$(call echo_cmd,VMDK,$@)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)printf '%s\n' '# Disk DescriptorFile' 'version=1' 'CID=fffffffe' \
+		'parentCID=ffffffff' 'createType="monolithicFlat"' '' '# Extent description' \
+		'RW $(IMAGE_SECTORS) FLAT "$(notdir $(IMAGE))" 0' '' '# The Disk Data Base' \
+		'ddb.virtualHWVersion = "4"' 'ddb.adapterType = "ide"' \
+		'ddb.geometry.cylinders = "$(shell echo $$(( $(IMAGE_SECTORS) / (16 * 63) )))"' \
+		'ddb.geometry.heads = "16"' 'ddb.geometry.sectors = "63"' > $@

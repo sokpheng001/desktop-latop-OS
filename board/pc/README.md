@@ -37,3 +37,23 @@ reported on the console. `make run` uses QEMU's `-cpu max`, which has all of the
 protections. Self-test kernels: `make BOARD=pc KERNEL_TEST=<name>` with `fault`, `stack`,
 `pmm`, `rodata`, `nx`, `null`, `guard`, `irq`, `timer`, `ioapic`, `keyboard`, `smash`,
 `heapsmash`, `kstack`, `disk` or `user`. The disk follows.
+
+## Bootable image: USB stick and VMware
+
+`make BOARD=pc image` makes `build/pc/os001-pc.img`, a 64 MiB disk with a GUID Partition Table
+and an EFI system partition holding `\EFI\BOOT\BOOTX64.EFI` and `\OS001\KERNEL.ELF`
+(`tools/mkdisk.c`), and `build/pc/os001-pc.vmdk`, a VMware descriptor that uses that image as
+its disk. Secure Boot must be off: the loader is not signed yet. The `pc-image` boot run boots
+the image in QEMU and checks the image is unchanged afterwards.
+
+- **USB stick** (erases the whole stick): on macOS find the stick with `diskutil list`, then
+  `diskutil unmountDisk /dev/diskN` and `sudo dd if=build/pc/os001-pc.img of=/dev/rdiskN bs=1m`.
+  Check `N` twice: `dd` overwrites whatever disk it is given. Boot the PC from the stick in
+  its UEFI boot menu.
+- **VMware Workstation**: create a virtual machine ("Other 64-bit"), set its firmware to UEFI
+  with Secure Boot off, and add `os001-pc.vmdk` as an existing disk on a **SATA** controller
+  (the kernel has an AHCI driver; NVMe and SCSI are not supported yet). Keep `os001-pc.img`
+  next to the `.vmdk`. To see the boot report, add a serial port that writes to a file.
+
+The kernel does not read partitions yet, so the shell's `ls` does not see the files on the
+boot disk.

@@ -40,7 +40,7 @@ echo_cmd = @printf '  %-7s %s\n' $(1) $(2);
 endif
 
 # Files checked by format / check-format (every board).
-FMT_FILES := $(shell find arch board boot kernel drivers fs lib include tests \
+FMT_FILES := $(shell find arch board boot kernel drivers fs lib include tests tools \
 		-type f \( -name '*.c' -o -name '*.h' \) 2>/dev/null | sort)
 
 # Compiler hardening for the kernels of every board (docs/SECURITY.md):
@@ -80,7 +80,15 @@ $(MKFAT32): tests/mkfat32.c
 	$(Q)mkdir -p $(dir $@)
 	$(Q)$(HOSTCC) -std=c17 -O2 -Wall -Wextra -Werror $< -o $@
 
-.PHONY: all run debug test format check-format clean distclean help
+# Bootable PC disk images (make BOARD=pc image): a GPT disk with an EFI system partition.
+MKDISK := build/host/mkdisk
+
+$(MKDISK): tools/mkdisk.c
+	$(call echo_cmd,HOSTCC,$@)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(HOSTCC) -std=c17 -O2 -Wall -Wextra -Werror $< -o $@
+
+.PHONY: all run debug image test format check-format clean distclean help
 .DEFAULT_GOAL := all
 
 ifeq ($(ARCH),x86_64)
@@ -251,6 +259,8 @@ help:
 	@echo "  all           Build build/<board>/os001.elf, kernel8.img (and qemu.dtb if the board has one)"
 	@echo "  run           Build and boot in QEMU"
 	@echo "  debug         Boot in QEMU halted, waiting for GDB on :1234"
+	@echo "  image         BOARD=pc: bootable disk image build/pc/os001-pc.img (USB stick) and"
+	@echo "                os001-pc.vmdk (VMware); see board/pc/README.md"
 	@echo "  test          Run every tests/*.sh"
 	@echo "  format        Format C sources and headers with clang-format"
 	@echo "  check-format  Fail if any C source or header is not formatted"

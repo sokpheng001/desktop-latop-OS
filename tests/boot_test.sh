@@ -42,9 +42,11 @@
 #          pc-pmm runs the pmm self-test below over the memory from UEFI; the allocator
 #          must hold 900 MiB or more, and only pages the kernel can write
 #   basecpu (pc only) the normal kernel on QEMU's basic CPU: the newer protections must
+#          be reported unsupported (the other pc runs use -cpu max, where they are on)
 #   pci    (pc only) the normal kernel with a device behind a PCI Express root port:
 #          the scan must follow the bridge and find the device on its secondary bus
-#          be reported unsupported (the other pc runs use -cpu max, where they are on)
+#   image  (pc only) the normal kernel booted from the GPT disk image (make BOARD=pc
+#          image) instead of the folder; the image must be unchanged afterwards
 #   guard  self-test kernel (pc only): a push into the unmapped page below the boot
 #          stack must fault there and end in a double fault
 #   ioapic self-test kernel (pc only): a device interrupt (the 8254 on ISA IRQ 0) must
@@ -83,7 +85,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-image virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -93,6 +95,13 @@ PC_BOOT_TIMEOUT=${PC_BOOT_TIMEOUT:-40}
 OVMF=${OVMF:-$(for f in /opt/homebrew/share/qemu/edk2-x86_64-code.fd \
     /usr/local/share/qemu/edk2-x86_64-code.fd /usr/share/qemu/edk2-x86_64-code.fd \
     /usr/share/ovmf/OVMF.fd /usr/share/OVMF/OVMF.fd; do [ -f "$f" ] && echo "$f" && break; done)}
+# pc-image: firmware code with its own variable store (a pair from one build), as a real
+# PC has. Without one, OVMF keeps its variables in an NvVars file it writes to the EFI
+# system partition, which would change the image under test.
+OVMF_PAIR=$(for d in /opt/homebrew/share/qemu/edk2-x86_64-code.fd:/opt/homebrew/share/qemu/edk2-i386-vars.fd \
+    /usr/local/share/qemu/edk2-x86_64-code.fd:/usr/local/share/qemu/edk2-i386-vars.fd \
+    /usr/share/OVMF/OVMF_CODE_4M.fd:/usr/share/OVMF/OVMF_VARS_4M.fd; do
+    [ -f "${d%%:*}" ] && [ -f "${d#*:}" ] && echo "$d" && break; done)
 PYTHON=${PYTHON:-python3}
 
 # What the keyboard run types: capitals and shifted symbols exercise Shift.
@@ -235,6 +244,8 @@ for run in $RUNS; do
     build_dir="build/$board"
     machine_opts=
     pc_extra=
+    pc_boot= # default: the ESP folder of the variant's own build (set below)
+    pc_firmware="-drive if=pflash,format=raw,readonly=on,file=$OVMF"
     expect=$(common_expect "$board")
     case "$variant" in
     "")
@@ -250,6 +261,22 @@ for run in $RUNS; do
               -device virtio-rng-pci,bus=rp1"
         expect=$(printf '%s\n' "$expect" "PCI:    00:02.0 1b36:000c PCI bridge" \
             "PCI:    01:00.0 1af4:1044 other" "PCI:    7 devices," "$(first_program_expect pc)")
+        ;;
+    image)
+        # pc only: OVMF must boot the loader from the GPT disk image (make BOARD=pc image),
+        # as on a USB stick, instead of from the folder; the image must stay unchanged.
+        make_args="$make_args all image"
+        pc_boot="$build_dir/os001-pc.img"
+        if [ -z "$OVMF_PAIR" ]; then
+            echo "  FAIL    boot $run: no UEFI firmware with a separate variable store found"
+            status=1
+            continue
+        fi
+        mkdir -p "$LOG_DIR"
+        cp "${OVMF_PAIR#*:}" "$LOG_DIR/vars-$run.fd"
+        pc_firmware="-drive if=pflash,format=raw,readonly=on,file=${OVMF_PAIR%%:*}
+              -drive if=pflash,format=raw,file=$LOG_DIR/vars-$run.fd"
+        expect=$(printf '%s\n' "$expect" "$(first_program_expect pc)")
         ;;
     basecpu)
         # pc only: QEMU's basic x86_64 CPU has NX but none of the newer protections.
@@ -486,10 +513,12 @@ for run in $RUNS; do
     rpi4) qemu_args="-M raspi4b$machine_opts -kernel $build_dir/kernel8.img -dtb $build_dir/qemu.dtb
               -drive if=sd,format=raw,file=$build_dir/disk.img" ;;
     pc)
-        # OVMF boots the loader from the EFI system partition folder (board/pc/pc.mk).
+        # OVMF boots the loader from the EFI system partition folder (board/pc/pc.mk), or
+        # from the disk image.
         qemu_cmd=$QEMU_X86
-        qemu_args="-M q35 -cpu $pc_cpu -m 1G -nic none -drive if=pflash,format=raw,readonly=on,file=$OVMF
-              -drive format=raw,file=fat:rw:$build_dir/esp
+        pc_boot=${pc_boot:-fat:rw:$build_dir/esp}
+        qemu_args="-M q35 -cpu $pc_cpu -m 1G -nic none $pc_firmware
+              -drive format=raw,file=$pc_boot
               -drive if=none,format=raw,file=$build_dir/disk.img,id=disk1
               -device ide-hd,drive=disk1,bus=ide.1 $pc_extra" ;;
     *)
@@ -521,6 +550,8 @@ for run in $RUNS; do
     # pc: the AHCI driver is read-only, so the test disk must come back unchanged.
     disk_sum=
     [ "$board" = pc ] && [ -f "$build_dir/disk.img" ] && disk_sum=$(cksum < "$build_dir/disk.img")
+    image_sum=
+    [ "$variant" = image ] && image_sum=$(cksum < "$pc_boot")
     $qemu_cmd $qemu_args -display none -monitor none -serial "file:$log" \
         -qmp "unix:$qmp,server=on,wait=off" 2> "$LOG_DIR/qemu-$run.err" &
     pid=$!
@@ -583,6 +614,10 @@ for run in $RUNS; do
     # sector s holds (s * 31 + o * 7 + 1) mod 256, as in kernel/selftest.c.
     if [ -n "$disk_sum" ] && [ "$(cksum < "$build_dir/disk.img")" != "$disk_sum" ]; then
         missing=$(printf '%s\n' "$missing" "$build_dir/disk.img unchanged (the PC disk driver is read-only)")
+        missing=${missing#"${missing%%[![:space:]]*}"}
+    fi
+    if [ -n "$image_sum" ] && [ "$(cksum < "$pc_boot")" != "$image_sum" ]; then
+        missing=$(printf '%s\n' "$missing" "$pc_boot unchanged (nothing writes the boot disk)")
         missing=${missing#"${missing%%[![:space:]]*}"}
     fi
     if [ "$variant" = disk ] && [ "$board" != pc ] && ! tail -c 1536 "$build_dir/disk.img" | od -An -v -tu1 |

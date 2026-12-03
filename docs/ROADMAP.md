@@ -80,7 +80,8 @@ firmware (OVMF). No legacy BIOS.
 - [x] User mode on x86_64: ring 3, system calls (SYSCALL), protections, with built-in test programs
 - [x] Programs loaded from FAT32 on x86_64 (HELLO.BIN built for x86_64 and started at boot)
 - [x] Shell on x86_64 (the Phase 6 shell on the PC keyboard and screen, with `run`)
-- [ ] Bootable image (`make BOARD=pc image`) that boots in VMware Workstation and from a USB stick (Secure Boot off)
+- [x] Bootable image (`make BOARD=pc image`): a GPT disk with an EFI system partition for USB sticks, and a `.vmdk` for VMware Workstation (Secure Boot off)
+- [ ] GPT partitions: the kernel finds FAT32 volumes inside partitions, so the shell sees the boot disk's files
 - [ ] Checked on VMware Workstation and on the ASUS ROG Zephyrus laptop
 
 ## Post-quantum cryptography (alongside the phases)
