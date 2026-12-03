@@ -118,6 +118,11 @@ public-key cryptography is needed:
 | Encryption of data (disks, files, network traffic) | AES-256-GCM or ChaCha20-Poly1305; AES-256-XTS for whole disks | Symmetric ciphers stay safe with 256-bit keys (Grover's algorithm halves the effective key length, leaving 128 bits). No 128-bit keys |
 | Hashing and key derivation | SHA-384, SHA-512, SHA3-256 or SHAKE-256; HKDF with them | No SHA-1 or MD5 |
 
+**No RSA, anywhere.** OS-001's own code never uses RSA, for encryption, key exchange or
+signatures, and never relies on an RSA check for its security. Classical elliptic-curve
+cryptography appears only inside a hybrid (X25519 next to ML-KEM), never alone: if it is ever
+broken, ML-KEM still protects the key.
+
 Rules for the implementation:
 - **Written from the standards.** Code follows the FIPS documents directly, under the from-scratch
   rule (CONTRIBUTING.md §1), and every algorithm must pass NIST's published test vectors before
@@ -128,9 +133,9 @@ Rules for the implementation:
   see the key. Keys are wiped from memory when they are no longer needed.
 - **Strong randomness first.** Keys need a strong random source on every board (gap 1 below).
   Nothing generates keys from the cycle counter.
-- **UEFI Secure Boot is not enough.** It checks the loader with RSA or ECDSA, which are not
-  post-quantum. Secure Boot remains the first link, and our loader then checks the kernel
-  with SLH-DSA.
+- **UEFI Secure Boot is not trusted alone.** It is the PC firmware's own check, and it uses RSA,
+  which OS-001 does not rely on. Secure Boot may stay on as an extra first link (many PCs need
+  it), but what counts is our loader checking the kernel with SLH-DSA.
 
 ## Gaps, in suggested order
 
