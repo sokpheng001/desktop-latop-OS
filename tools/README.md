@@ -14,4 +14,5 @@ Host tools used by the build (compiled with the host's C compiler into `build/ho
   folders. The same inputs give the same image (fixed GUIDs, serial number and dates).
   Usage: `mkdisk IMAGE SIZE_MIB DEST=SOURCE...`.
 
-The FAT32 test disk is made by `tests/mkfat32.c`.
+`tests/gpt_test.sh` checks the kernel's GPT reader on images it makes. The FAT32 test disk is
+made by `tests/mkfat32.c`.

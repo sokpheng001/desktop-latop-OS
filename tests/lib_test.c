@@ -10,6 +10,7 @@
  * tests/fdt_test.dts as the first argument.
  */
 
+#include "lib/crc32.h"
 #include "lib/fdt.h"
 #include "lib/kprintf.h"
 #include "lib/string.h"
@@ -359,9 +360,23 @@ static void test_heap(void)
 	check(kmalloc(3000) != NULL, "FAIL memory is usable again after kfree");
 }
 
+/* CRC-32 check value for "123456789" (the standard check of this CRC, 0xcbf43926), the
+ * empty string, and the same value computed in two pieces. */
+static void test_crc32(void)
+{
+	static const char digits[] = "123456789";
+
+	check(crc32(digits, 9) == 0xcbf43926u, "FAIL crc32: wrong check value");
+	check(crc32(digits, 0) == 0, "FAIL crc32: wrong value for no bytes");
+	check(crc32_final(crc32_update(crc32_update(CRC32_INIT, digits, 4), digits + 4, 5)) ==
+		  0xcbf43926u,
+	      "FAIL crc32: pieces differ from the whole");
+}
+
 int main(int argc, char **argv)
 {
 	test_string();
+	test_crc32();
 	test_kprintf();
 	test_pmm();
 	test_heap();

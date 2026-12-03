@@ -39,7 +39,7 @@ ELF	  := $(BUILD_DIR)/os001.elf
 LOADER_SRCS := $(sort $(wildcard boot/uefi/*.c)) drivers/uart16550/uart16550.c
 LOADER_OBJS := $(patsubst %,$(BUILD_DIR)/loader/%.o,$(LOADER_SRCS))
 
-KERNEL_SRCS := $(sort $(wildcard arch/x86_64/*.S arch/x86_64/*.c)) lib/kprintf.c lib/string.c \
+KERNEL_SRCS := $(sort $(wildcard arch/x86_64/*.S arch/x86_64/*.c)) lib/kprintf.c lib/string.c lib/crc32.c kernel/gpt.c \
 	       $(sort $(wildcard board/pc/*.c)) drivers/uart16550/uart16550.c kernel/pmm.c \
 	       kernel/selftest_pmm.c kernel/irq.c kernel/time.c kernel/thread.c kernel/heap.c \
 	       kernel/console.c kernel/fb.c kernel/fbcon.c lib/font.c \
@@ -136,7 +136,8 @@ $(DISK): $(MKFAT32) $(DISK_FILES)
 	$(Q)$(MKFAT32) $@ $(DISK_SECTORS) $(DISK_TAIL) $(DISK_FILES)
 
 # Bootable disk image (tools/mkdisk.c): a GPT disk whose EFI system partition holds the
-# loader at the removable-media path and the kernel, as the ESP folder does. Written to
+# loader at the removable-media path and the kernel, as the ESP folder does, and the user
+# programs in its root folder (the kernel starts HELLO.BIN from there). Written to
 # a USB stick as it is; VMware uses it through os001-pc.vmdk, a "monolithicFlat"
 # descriptor (VMware Virtual Disk Format 5.0) naming the image as its one flat extent.
 IMAGE_MIB := 64
@@ -146,9 +147,10 @@ IMAGE_SECTORS := $(shell echo $$(( $(IMAGE_MIB) * 2048 )))
 
 image: $(IMAGE) $(IMAGE_VMDK)
 
-$(IMAGE): $(MKDISK) $(LOADER) $(KERNEL)
+$(IMAGE): $(MKDISK) $(LOADER) $(KERNEL) $(USER_BINS)
 	$(call echo_cmd,MKDISK,$@)
-	$(Q)$(MKDISK) $@ $(IMAGE_MIB) EFI/BOOT/BOOTX64.EFI=$(LOADER) OS001/KERNEL.ELF=$(KERNEL)
+	$(Q)$(MKDISK) $@ $(IMAGE_MIB) EFI/BOOT/BOOTX64.EFI=$(LOADER) OS001/KERNEL.ELF=$(KERNEL) \
+		$(foreach b,$(USER_BINS),$(notdir $(b))=$(b))
 
 # Geometry as VMware gives IDE disks: 16 heads, 63 sectors per track.
 $(IMAGE_VMDK): board/pc/pc.mk

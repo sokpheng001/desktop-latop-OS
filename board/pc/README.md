@@ -24,8 +24,9 @@ screen and the ACPI root pointer. The kernel:
 - reads the ACPI tables and sets up the I/O APICs with every input masked;
 - finds the PCI devices through the PCI Express configuration space (MCFG), behind
   bridges too;
-- reads SATA disks through AHCI (read-only) and mounts the FAT32 volume on them (in QEMU
-  the test disk is the second SATA disk);
+- reads SATA disks through AHCI (read-only) and mounts the FAT32 volume on each, or in each
+  partition of a disk with a GUID Partition Table (in QEMU the test disk is the second SATA
+  disk);
 - can run programs in ring 3 with system calls (`SYSCALL`), if the CPU is not open to
   Meltdown (the boot report says whether programs are allowed and why);
 - starts `HELLO.BIN` (`user/x86_64/hello.S`) from the first FAT32 volume, allowed to print
@@ -55,5 +56,6 @@ the image in QEMU and checks the image is unchanged afterwards.
   (the kernel has an AHCI driver; NVMe and SCSI are not supported yet). Keep `os001-pc.img`
   next to the `.vmdk`. To see the boot report, add a serial port that writes to a file.
 
-The kernel does not read partitions yet, so the shell's `ls` does not see the files on the
-boot disk.
+The image also holds the user programs in its root folder. The kernel reads the disk's GUID
+Partition Table, mounts the EFI system partition as `ahci0p1` and starts `HELLO.BIN` from it,
+so the shell's `ls` and `run` work on the boot disk itself.

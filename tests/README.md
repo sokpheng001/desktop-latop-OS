@@ -12,7 +12,7 @@ QEMU and a host C compiler. CI runs the same command.
 ## Host unit tests: `lib_test.sh`
 
 Builds `lib/` and the page allocator for the development machine and checks `memset`, `memcpy`,
-`strlen`, the `kprintf` formatter (every conversion, width, padding, 64-bit limits), the Device
+`strlen`, CRC-32 (the standard check value, and the same value computed in pieces), the `kprintf` formatter (every conversion, width, padding, 64-bit limits), the Device
 Tree reader against `fdt_test.dts` (64-bit cells, several memory nodes and ranges, nested `reg`
 properties, `/memreserve/` entries, a damaged header), `kernel/pmm.c` and `kernel/heap.c` on fake RAM (two ranges
 with a gap, unaligned and out-of-range reservations, every page handed out exactly once,
@@ -28,6 +28,18 @@ sector size, cluster size, FAT count, FAT12/16 fields, sizes, root cluster) are 
 cluster chain that ends early or points at a free, reserved, bad or out-of-volume cluster makes
 the read fail. A looping root directory ends the lookup within one step per cluster. A failing
 disk makes every call fail.
+
+## GPT tests: `gpt_test.sh`
+
+Builds the GPT reader (`kernel/gpt.c`) for the development machine and tests it on a disk image
+made by `tools/mkdisk.c`. The EFI system partition must be found at its place, read as a block
+device of its own that refuses reads past its end and writes, and mounted through FAT32. A
+damaged primary header, a header at the wrong position or a damaged primary entry array must
+make the reader use the backup table; damage to both copies, a blank disk and 4096-byte sectors
+must be rejected. Hostile tables, whose checksums are recomputed around bad values, must be
+rejected as a whole: a partition past the usable area or ending before it starts, overlapping
+partitions, 4 billion entries, an entry array inside the usable area, a header larger than a
+sector and 64-byte entries.
 
 ## Font and console tests: `fbcon_test.sh`
 

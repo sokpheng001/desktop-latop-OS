@@ -22,6 +22,7 @@
 #include "fb.h"
 #include "fbcon.h"
 #include "fs/fat32.h"
+#include "gpt.h"
 #include "hal.h"
 #include "hardening.h"
 #include "heap.h"
@@ -251,11 +252,48 @@ static void pci_init(const struct acpi_info *acpi)
 }
 
 /* Disks on every AHCI controller, registered as read-only block devices; then the
- * FAT32 volume on each disk that holds one. */
+ * FAT32 volumes: on a whole disk, or in the partitions of a disk with a GPT. */
+#define MAX_VOLUMES (BLOCK_MAX_DEVICES * 2)
+
 static struct ahci_disk disks[BLOCK_MAX_DEVICES];
-static struct fat32 volumes[BLOCK_MAX_DEVICES];
-static bool mounted[BLOCK_MAX_DEVICES];
-static int disk_count;
+static struct gpt_part parts[BLOCK_MAX_DEVICES][GPT_MAX_PARTS];
+static struct fat32 volumes[MAX_VOLUMES];
+static int volume_disk[MAX_VOLUMES];   /* the AHCI disk each volume is on */
+static bool volume_whole[MAX_VOLUMES]; /* on the whole disk, not in a partition */
+static int disk_count, volume_count;
+
+/* Mount the FAT32 volume on dev, if it holds one, as the next volume. */
+static void mount_volume(const struct block_dev *dev, int disk, bool whole)
+{
+	if (volume_count == MAX_VOLUMES)
+		return;
+	if (fat32_mount(&volumes[volume_count], dev) != 0) {
+		kprintf("FS:     no FAT32 volume on %s\n", dev->name);
+		return;
+	}
+	kprintf("FS:     FAT32 volume \"%s\" on %s\n", volumes[volume_count].label, dev->name);
+	volume_disk[volume_count] = disk;
+	volume_whole[volume_count] = whole;
+	volume_count++;
+}
+
+/* A disk with no FAT32 volume of its own may have a GPT: mount its partitions. */
+static void mount_partitions(int d)
+{
+	bool backup;
+	int n = gpt_scan(&disks[d].blk, parts[d], GPT_MAX_PARTS, &backup);
+
+	if (n < 0) {
+		kprintf("FS:     no FAT32 volume on %s\n", disks[d].name);
+		return;
+	}
+	kprintf("Part:   %s: GPT with %d partition%s%s\n", disks[d].name, n, n == 1 ? "" : "s",
+		backup ? " (primary table damaged, backup used)" : "");
+	for (int k = 0; k < n; k++) {
+		block_register(&parts[d][k].blk);
+		mount_volume(&parts[d][k].blk, d, false);
+	}
+}
 
 static void disks_init(void)
 {
@@ -285,24 +323,21 @@ static void disks_init(void)
 		kprintf("Disk:   no AHCI disks\n");
 	disk_count = n;
 	for (int i = 0; i < n; i++) {
-		mounted[i] = fat32_mount(&volumes[i], &disks[i].blk) == 0;
-		if (mounted[i])
-			kprintf("FS:     FAT32 volume \"%s\" on %s\n", volumes[i].label,
-				disks[i].name);
+		struct fat32 probe;
+
+		if (fat32_mount(&probe, &disks[i].blk) == 0)
+			mount_volume(&disks[i].blk, i, true);
 		else
-			kprintf("FS:     no FAT32 volume on %s\n", disks[i].name);
+			mount_partitions(i);
 	}
 }
 
 /* Normal kernels and the disk self-test load programs from the disk. */
 #if !defined(KERNEL_SELFTEST) || defined(KERNEL_TEST_DISK)
-/* The first disk with a FAT32 volume, or -1: programs are loaded from it. */
+/* The first FAT32 volume, or -1: programs are loaded from it. */
 static int program_volume(void)
 {
-	for (int i = 0; i < disk_count; i++)
-		if (mounted[i])
-			return i;
-	return -1;
+	return volume_count > 0 ? 0 : -1;
 }
 
 /* Yields to wait for a program to end before giving up on it. */
@@ -343,7 +378,7 @@ static void run_first_program(bool user_ok)
 			user_ok ? "no FAT32 volume" : "programs refused");
 		return;
 	}
-	kprintf("Exec:   starting %s from %s\n", FIRST_PROGRAM, disks[v].name);
+	kprintf("Exec:   starting %s from %s\n", FIRST_PROGRAM, volumes[v].dev->name);
 	int code = run_program(FIRST_PROGRAM, 0, PERM_CONSOLE);
 
 	if (code == -2)
@@ -386,7 +421,7 @@ static void selftest_exec(void)
 	     pmm_free_count() + heap_page_count() == pages_before;
 	if (ok)
 		kprintf("Self-test: exec OK (HELLO.BIN loaded from %s ran twice, exit code %d)\n",
-			disks[program_volume()].name, with_console);
+			volumes[program_volume()].dev->name, with_console);
 	else
 		kprintf("Self-test: exec FAILED (exit codes %d and %d)\n", with_console, without);
 }
@@ -402,14 +437,16 @@ static void selftest_disk(void)
 	static u8 one[512], many[20 * 512], file[4096];
 	int t = -1;
 
-	for (int i = 0; i < disk_count; i++)
-		if (mounted[i])
+	/* The test disk: the last FAT32 volume on a whole disk. */
+	for (int i = 0; i < volume_count; i++)
+		if (volume_whole[i])
 			t = i;
 	if (t < 0) {
 		kprintf("Self-test: AHCI disk FAILED (no FAT32 test disk)\n");
 		return;
 	}
-	struct block_dev *d = &disks[t].blk;
+	struct ahci_disk *disk = &disks[volume_disk[t]];
+	struct block_dev *d = &disk->blk;
 	bool ok = block_read(d, 0, one, 1) == 0 && one[510] == 0x55 && one[511] == 0xaa;
 
 	/* 20 sectors from 5: crosses the 8-sector bounce page twice. */
@@ -443,9 +480,9 @@ static void selftest_disk(void)
 			return;
 		}
 		kprintf("Self-test: read %s %u bytes adler32 %x from %s\n", names[i], f.size,
-			adler32(file, f.size), disks[t].name);
+			adler32(file, f.size), disk->name);
 	}
-	if (ok && refused && !disks[t].failed)
+	if (ok && refused && !disk->failed)
 		kprintf("Self-test: AHCI disk OK\n");
 	selftest_exec();
 }

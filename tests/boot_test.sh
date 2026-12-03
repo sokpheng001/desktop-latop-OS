@@ -276,7 +276,12 @@ for run in $RUNS; do
         cp "${OVMF_PAIR#*:}" "$LOG_DIR/vars-$run.fd"
         pc_firmware="-drive if=pflash,format=raw,readonly=on,file=${OVMF_PAIR%%:*}
               -drive if=pflash,format=raw,file=$LOG_DIR/vars-$run.fd"
-        expect=$(printf '%s\n' "$expect" "$(first_program_expect pc)")
+        # The kernel must find the EFI system partition through the GPT, mount it and
+        # start HELLO.BIN from it.
+        expect=$(printf '%s\n' "$expect" "Part:   ahci0: GPT with 1 partition" \
+            "FS:     FAT32 volume \"OS-001 BOOT\" on ahci0p1" \
+            "Exec:   starting HELLO.BIN from ahci0p1" "$HELLO_BIN_LINE" \
+            "Shell:  type help for the commands" "$SHELL_PROMPT")
         ;;
     basecpu)
         # pc only: QEMU's basic x86_64 CPU has NX but none of the newer protections.
