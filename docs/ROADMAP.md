@@ -79,7 +79,7 @@ firmware (OVMF). No legacy BIOS.
 - [x] Disk: AHCI (SATA) driver as a block device, so FAT32 files load on x86_64 (read-only for now)
 - [x] User mode on x86_64: ring 3, system calls (SYSCALL), protections, with built-in test programs
 - [x] Programs loaded from FAT32 on x86_64 (HELLO.BIN built for x86_64 and started at boot)
-- [ ] Shell on x86_64 (the Phase 6 shell on the PC keyboard and screen, with `run`)
+- [x] Shell on x86_64 (the Phase 6 shell on the PC keyboard and screen, with `run`)
 - [ ] Bootable image (`make BOARD=pc image`) that boots in VMware Workstation and from a USB stick (Secure Boot off)
 - [ ] Checked on VMware Workstation and on the ASUS ROG Zephyrus laptop
 

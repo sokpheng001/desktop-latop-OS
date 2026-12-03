@@ -36,6 +36,7 @@
 #include "perm.h"
 #include "pmm.h"
 #include "selftest.h"
+#include "shell.h"
 #include "thread.h"
 #include "time.h"
 #include "user.h"
@@ -177,14 +178,16 @@ static void interrupts_init(const struct boot_info *bi)
 			acpi.legacy_pic ? ", legacy PIC present" : "");
 		u32 gsis = pc_irq_init(&acpi);
 
+		/* One line per I/O APIC; the last also gives the total (keeps the report short). */
 		for (int i = 0; i < acpi.nioapics; i++)
-			kprintf("IOAPIC: %u at %p, GSI %u and up\n", acpi.ioapics[i].id,
-				(void *)acpi.ioapics[i].address, acpi.ioapics[i].gsi_base);
+			kprintf("IOAPIC: %u at %p, GSI %u and up%s", acpi.ioapics[i].id,
+				(void *)acpi.ioapics[i].address, acpi.ioapics[i].gsi_base,
+				i + 1 < acpi.nioapics ? "\n" : "; ");
 		if (gsis)
-			kprintf("IOAPIC: %u device interrupts, all masked until a driver asks\n",
-				gsis);
+			kprintf("%u device interrupts, all masked until a driver asks\n", gsis);
 		else
-			kprintf("IOAPIC: none usable; device interrupts off\n");
+			kprintf("%snone usable; device interrupts off\n",
+				acpi.nioapics ? "" : "IOAPIC: ");
 		/* The MADT's ISA overrides on one line: "ISA IRQ 0 -> GSI 2, IRQ 9 level". */
 		const char *sep = "        ISA ";
 		bool any = false;
@@ -327,8 +330,8 @@ static int run_program(const char *name, u64 arg, u32 perms)
 #endif
 
 #if !defined(KERNEL_SELFTEST)
-/* The program started from the disk once the kernel is up, allowed to print only. Self-
- * test kernels leave it out: they measure threads and memory themselves. */
+/* The program started from the disk once the kernel is up, allowed to print only, before
+ * the shell. Self-test kernels leave both out: they measure threads and memory themselves. */
 #define FIRST_PROGRAM "HELLO.BIN"
 
 static void run_first_program(bool user_ok)
@@ -523,6 +526,10 @@ void x86_start(const struct boot_info *bi)
 	kprintf("Hello from OS-001 on x86_64!\n");
 #if !defined(KERNEL_SELFTEST)
 	run_first_program(user_ok);
+	/* The shell on the PC keyboard, the screen and COM1; it never returns. */
+	int v = program_volume();
+
+	shell_run(v >= 0 ? &volumes[v] : NULL);
 #endif
 #if defined(KERNEL_TEST_PMM)
 	selftest_pmm();

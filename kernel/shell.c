@@ -183,7 +183,8 @@ static void cmd_cat(const char *name)
 			kprintf("\ncat: cannot read %s\n", name);
 			return;
 		}
-		console_write(buf, (usize)n);
+		/* A file on a disk is not trusted: no terminal control bytes reach the console. */
+		console_write_untrusted(buf, (usize)n);
 		last = buf[n - 1];
 	}
 	if (last != '\n')

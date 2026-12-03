@@ -83,7 +83,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -101,7 +101,7 @@ KEYS_TEXT='Hello, OS-001! a+b=(c) "ok"? [x]_y'
 # The shell's prompt (include/shell.h), and the commands the shell run types ("\b" is
 # Backspace: "echo Hi theX\bre" must print "Hi there").
 SHELL_PROMPT="os-001> "
-SHELL_INPUT='version\nls\ncat HELLO.TXT\nrun HELLO.BIN 41\necho Hi theX\bre\nbogus\n'
+SHELL_INPUT='version\nls\ncat HELLO.TXT\ncat CONTROL.TXT\nrun HELLO.BIN 41\necho Hi theX\bre\nbogus\n'
 
 # Screen mode of both boards (board/*/board.h), the console's character cell height and
 # background color (include/fbcon.h), and the banner the kernel prints first.
@@ -162,7 +162,7 @@ common_expect() {
             "MMU:    own 4-level page tables" " firmware pages released; " \
             "APIC:   local APIC " "legacy PIC masked" "Loader: ACPI root pointer at 0x" \
             "ACPI:   revision 2, OEM BOCHS" "IOAPIC: 0 at 0x00000000fec00000, GSI 0" \
-            "IOAPIC: 24 device interrupts, all masked" "ISA IRQ 0 -> GSI 2" \
+            "GSI 0 and up; 24 device interrupts, all masked" "ISA IRQ 0 -> GSI 2" \
             "Console: 106x40 characters on the screen" "Timer:  100 Hz tick, APIC timer " \
             "Keys:   PS/2 keyboard (i8042) on ISA IRQ 1, vector 49" \
             " devices, configuration space at 0x00000000e0000000, buses 0-255" \
@@ -209,14 +209,15 @@ HELLO_BIN_LINE="Hello from HELLO.BIN, loaded from disk!"
 
 # A normal kernel (no self-test) starts HELLO.BIN from the disk once it is up.
 # ...waits for it to end, then starts the shell.
-# (pc: from the test disk, ahci1; it has no shell yet.)
+# (pc: from the test disk, ahci1.)
 first_program_expect() {
     if [ "$1" = pc ]; then
         printf '%s\n' "Exec:   starting HELLO.BIN from ahci1" "$HELLO_BIN_LINE"
-        return
+    else
+        printf '%s\n' "Exec:   HELLO.BIN started from $(board_disk "$1") as program" \
+            "$HELLO_BIN_LINE"
     fi
-    printf '%s\n' "Exec:   HELLO.BIN started from $(board_disk "$1") as program" \
-        "$HELLO_BIN_LINE" "Shell:  type help for the commands" "$SHELL_PROMPT"
+    printf '%s\n' "Shell:  type help for the commands" "$SHELL_PROMPT"
 }
 
 for run in $RUNS; do
@@ -427,8 +428,10 @@ for run in $RUNS; do
         # (ls also lists HELLO.BIN with its size: added once it is built, below.)
         expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")" \
             "${SHELL_PROMPT}version" "$BANNER" \
-            "      99  HELLO.TXT" "    2372  NOTES.TXT" "3 files" \
-            "Hello from the OS-001 test disk!" "[HELLO.BIN exited with code 42]" "Hi there")
+            "     140  CONTROL.TXT" "      99  HELLO.TXT" "    2372  NOTES.TXT" "4 files" \
+            "Hello from the OS-001 test disk!" \
+            "A file with terminal control bytes: ?[2J? must reach the screen as ?[2J?." \
+            "[HELLO.BIN exited with code 42]" "Hi there")
         ;;
     keyboard)
         type_when="Self-test: keyboard ready"

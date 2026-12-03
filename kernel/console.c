@@ -65,6 +65,16 @@ void console_write(const char *buf, usize len)
 		console_sink(buf[i], NULL);
 }
 
+void console_write_untrusted(const char *buf, usize len)
+{
+	for (usize i = 0; i < len; i++) {
+		u8 c = (u8)buf[i];
+
+		console_sink((c == '\n' || c == '\t' || (c >= 0x20 && c < 0x7f)) ? (char)c : '?',
+			     NULL);
+	}
+}
+
 void console_init(void)
 {
 	kprintf_set_output(console_sink, NULL);

@@ -21,6 +21,15 @@ void console_init(void);
 void console_write(const char *buf, usize len);
 
 /*
+ * Write text that came from outside the kernel (a program, a file on disk). Only
+ * printable ASCII, newline and tab pass; every other byte is written as '?'. Terminal
+ * control sequences (ESC and the other C0 and C1 controls) could otherwise move the
+ * cursor, clear the screen or rewrite earlier lines, passing the text off as the
+ * kernel's own, such as a permission prompt.
+ */
+void console_write_untrusted(const char *buf, usize len);
+
+/*
  * Also show console output on the screen fb (needs the heap). The output written so far
  * is replayed first (the last CONSOLE_EARLY_LOG bytes of it), so the screen shows the
  * boot messages too. Returns false if the screen is too small or out of memory.

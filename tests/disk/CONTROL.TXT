@@ -1,0 +1,5 @@
+Project: OS-001
+Date: 2026-12-03
+Authors: kwan, oda, sokpheng001
+
+A file with terminal control bytes: [2J must reach the screen as ?[2J?.

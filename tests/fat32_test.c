@@ -12,6 +12,7 @@
  * tests/fat32_test.sh: fat32_test IMAGE DIR.
  */
 
+#include "compiler.h"
 #include "fs/fat32.h"
 #include "lib/string.h"
 
@@ -191,22 +192,25 @@ static void test_boot_sector(void)
 
 static void test_readdir(void)
 {
-	static const char *const want[] = {"HELLO.TXT", "NOTES.TXT"};
+	static const char *const want[] = {"CONTROL.TXT", "HELLO.TXT", "NOTES.TXT"};
 	char name[FAT32_NAME_SIZE];
 	struct fat32_file f, g;
 	u32 n = 0;
 
 	while (fat32_readdir(&fs, n, name, &f) == 0) {
-		check(n < 2 && str_equal(name, want[n]), "readdir: wrong name or order");
-		check(n >= 2 || (fat32_find(&fs, name, &g) == 0 &&
-				 g.first_cluster == f.first_cluster && g.size == f.size),
+		check(n < ARRAY_SIZE(want) && str_equal(name, want[n]),
+		      "readdir: wrong name or order");
+		check(n >= ARRAY_SIZE(want) ||
+			  (fat32_find(&fs, name, &g) == 0 && g.first_cluster == f.first_cluster &&
+			   g.size == f.size),
 		      "readdir: entry differs from what find gives");
 		n++;
 	}
-	check(n == 2, "readdir: wrong number of entries");
+	check(n == ARRAY_SIZE(want), "readdir: wrong number of entries");
 	check(fat32_readdir(&fs, n, name, &f) == 1, "readdir: no clean end after the last entry");
 
-	/* A name holding terminal control bytes (ESC, BEL) must come out with '?' instead. */
+	/* A name holding terminal control bytes (ESC, BEL) must come out with '?' instead
+	 * (HELLO.TXT, entry 1). */
 	u8 *e = cluster_data(get32(image + BPB_ROOT_CLUS));
 
 	while (!bytes_equal(e, (const u8 *)"HELLO   TXT", 11))
@@ -214,7 +218,7 @@ static void test_readdir(void)
 	e[1] = 0x1b;
 	e[2] = 0x07;
 	fs.cached = FAT32_NO_SECTOR;
-	check(fat32_readdir(&fs, 0, name, &f) == 0 && str_equal(name, "H??LO.TXT"),
+	check(fat32_readdir(&fs, 1, name, &f) == 0 && str_equal(name, "H??LO.TXT"),
 	      "readdir: control bytes in a name were passed on");
 	e[1] = 'E';
 	e[2] = 'L';

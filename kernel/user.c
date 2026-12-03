@@ -192,12 +192,7 @@ static bool user_range_ok(const struct user_proc *p, u64 va, u64 len)
 	       (va >= stack && va + len <= stack + PMM_PAGE_SIZE);
 }
 
-/*
- * Print len bytes of a program's output. Only printable ASCII, newline and tab pass;
- * every other byte becomes '?'. Terminal control sequences (ESC and the other C0 and C1
- * controls) could otherwise move the cursor, clear the screen or rewrite earlier lines,
- * letting a program pass its output off as the kernel's, such as a permission prompt.
- */
+/* Print len bytes of a program's output, filtered (console_write_untrusted). */
 static void user_console_write(const u8 *s, usize len)
 {
 	char buf[64];
@@ -210,13 +205,7 @@ static void user_console_write(const u8 *s, usize len)
 		for (usize i = 0; i < n; i++)
 			buf[i] = (char)s[i];
 		arch_user_access_end();
-		for (usize i = 0; i < n; i++) {
-			u8 c = (u8)buf[i];
-
-			buf[i] =
-			    (c == '\n' || c == '\t' || (c >= 0x20 && c < 0x7f)) ? (char)c : '?';
-		}
-		console_write(buf, n);
+		console_write_untrusted(buf, n);
 		s += n;
 		len -= n;
 	}

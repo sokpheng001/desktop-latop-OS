@@ -66,7 +66,7 @@ Status: **Protected**: in place and tested. **Partial**: in place with a known l
 | Gaining permissions | Permissions can only be dropped; there is no call that adds one | Protected | `user` (perm) |
 | Faking messages from another program | The kernel stamps every message with the sender's id; ids are never reused, and when they run out, no more programs start | Protected | `user` (server/client) |
 | Messaging any program | Any program can message any other by id | Gap: a "who may message whom" permission is proposed | — |
-| Terminal control sequences in program output (faking kernel messages or prompts, clearing the screen) | Program output and listed file names pass printable ASCII, newline and tab only; other bytes become `?` | Protected | `user`, `fat32_test` |
+| Terminal control sequences in program output (faking kernel messages or prompts, clearing the screen) | Program output, listed file names and file contents printed by `cat` pass printable ASCII, newline and tab only; other bytes become `?` (`console_write_untrusted`) | Protected | `user`, `fat32_test`, `shell` (CONTROL.TXT) |
 
 ## 3. Isolation and resources
 

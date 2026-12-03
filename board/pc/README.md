@@ -29,8 +29,8 @@ screen and the ACPI root pointer. The kernel:
 - can run programs in ring 3 with system calls (`SYSCALL`), if the CPU is not open to
   Meltdown (the boot report says whether programs are allowed and why);
 - starts `HELLO.BIN` (`user/x86_64/hello.S`) from the first FAT32 volume, allowed to print
-  only;
-- starts a 100 Hz tick from the local APIC timer and turns on the PS/2 keyboard, then idles.
+  only, then the shell (`help` lists the commands) on the keyboard, screen and COM1;
+- starts a 100 Hz tick from the local APIC timer and turns on the PS/2 keyboard.
 
 `hal.c` implements the HAL's console, interrupts and timer for PCs. CPU exceptions are
 reported on the console. `make run` uses QEMU's `-cpu max`, which has all of these
