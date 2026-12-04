@@ -220,12 +220,11 @@ HELLO_BIN_LINE="Hello from HELLO.BIN, loaded from disk!"
 # ...waits for it to end, then starts the shell.
 # (pc: from the test disk, ahci1.)
 first_program_expect() {
-    if [ "$1" = pc ]; then
-        printf '%s\n' "Exec:   starting HELLO.BIN from ahci1" "$HELLO_BIN_LINE"
-    else
-        printf '%s\n' "Exec:   HELLO.BIN started from $(board_disk "$1") as program" \
-            "$HELLO_BIN_LINE"
-    fi
+    # The whole line: the kernel prints it before the program can run, so the program's
+    # output must not land inside it.
+    disk=$(board_disk "$1")
+    [ "$1" = pc ] && disk=ahci1
+    printf '%s\n' "Exec:   starting HELLO.BIN from $disk" "$HELLO_BIN_LINE"
     printf '%s\n' "Shell:  type help for the commands" "$SHELL_PROMPT"
 }
 

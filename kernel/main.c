@@ -53,20 +53,24 @@ static void mount_boot_disk(void)
 
 #if !defined(KERNEL_SELFTEST)
 /* Load the first program from the boot disk and run it, allowed to print only, then
- * wait for it to end so its output comes before the shell's. Self-test kernels leave
- * this and the shell out: they measure threads and memory themselves. */
+ * wait for it to end so its output comes before the shell's. The line naming it is
+ * printed before the program exists: once started, it may run (and print) at any tick.
+ * Self-test kernels leave this and the shell out: they measure threads and memory
+ * themselves. */
 static void run_first_program(void)
 {
 	struct user_proc *p = NULL;
 
-	if (boot_fs_mounted)
-		p = exec_file(&boot_fs, FIRST_PROGRAM, 0, PERM_CONSOLE);
-	if (!p) {
-		kprintf("Exec:   no %s to start\n", FIRST_PROGRAM);
+	if (!boot_fs_mounted) {
+		kprintf("Exec:   no %s started (no FAT32 volume)\n", FIRST_PROGRAM);
 		return;
 	}
-	kprintf("Exec:   %s started from %s as program %lu\n", FIRST_PROGRAM, boot_fs.dev->name,
-		(unsigned long)p->pid);
+	kprintf("Exec:   starting %s from %s\n", FIRST_PROGRAM, boot_fs.dev->name);
+	p = exec_file(&boot_fs, FIRST_PROGRAM, 0, PERM_CONSOLE);
+	if (!p) {
+		kprintf("Exec:   %s did not run\n", FIRST_PROGRAM);
+		return;
+	}
 	while (!p->exited)
 		thread_yield();
 	user_release(p);

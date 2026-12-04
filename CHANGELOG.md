@@ -16,6 +16,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 - Version string set to `0.7.0-dev` for Phase 7 work
 
+### Fixed
+- The first program could print in the middle of the kernel's `Exec:` line on the ARM boards: the line was printed after the program was started, and a timer tick could run the program first (seen once in CI on `rpi4`). The kernel now prints `Exec:   starting HELLO.BIN from <disk>` before the program exists, as on `pc`, and the boot test checks the whole line
+
 ### Security
 - `cat` in the shell printed files byte for byte, so a file on a hostile disk could send terminal control sequences (clear the screen, move the cursor, fake kernel messages). File contents now pass the same filter as program output (`console_write_untrusted` in `kernel/console.c`, shared by both): printable ASCII, newline and tab; anything else becomes `?`. New test file `tests/disk/CONTROL.TXT` holds ESC and BEL bytes, and every shell run checks they come out as `?`
 
