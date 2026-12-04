@@ -114,7 +114,7 @@ Status: **Protected**: in place and tested. **Partial**: in place with a known l
 
 OS-001 has no encryption yet. When it gets some, it is post-quantum from the first
 line. Progress is tracked in [ROADMAP.md](ROADMAP.md) ("Post-quantum cryptography"); SHA-3 and
-SHAKE (FIPS 202, `lib/sha3.c`), which all three post-quantum standards are built on, are done. Data an attacker records today could be decrypted once large quantum computers exist
+SHAKE (FIPS 202, `lib/sha3.c`), which all three post-quantum standards are built on, are done, and so are the kernel random number generator (`kernel/random.c`) and ML-KEM's polynomial arithmetic (`lib/mlkem.c`, constant time). Data an attacker records today could be decrypted once large quantum computers exist
 ("harvest now, decrypt later"), and the RSA and elliptic-curve algorithms in use today would
 fall to them. So OS-001 uses NIST's post-quantum standards (published August 2024) wherever
 public-key cryptography is needed:

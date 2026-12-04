@@ -51,6 +51,16 @@ fixed inputs are then recomputed from the construction described in `kernel/rand
 Python's hashlib, an independent SHAKE256, which also checks that the key is replaced after
 every request.
 
+## ML-KEM tests: `mlkem_test.sh`
+
+Builds the ML-KEM building blocks (`lib/mlkem.c`) with SHA-3 for the development machine. The
+reduction mod q is checked for every input below 2^24; Compress and Decompress for every input
+and every width against exact rounding and against FIPS 203's error bound. NTT round trips, NTT
+multiplication against schoolbook multiplication mod X^256 + 1, byte encoding round trips (with
+ByteDecode_12 reducing mod q) and sampled coefficients below q are checked in C; sampling
+(SampleNTT, SamplePolyCBD with PRF) and the NTT are then compared with a second implementation
+of the same FIPS 203 algorithms in Python.
+
 ## Font and console tests: `fbcon_test.sh`
 
 Builds the font (`lib/font.c`) and the text console (`kernel/fbcon.c`) for the development

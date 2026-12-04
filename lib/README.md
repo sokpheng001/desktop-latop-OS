@@ -6,4 +6,4 @@
 
 # `lib/`
 
-Freestanding support library: `memset`, `memcpy`, `strlen`, `kprintf`, the Device Tree reader (memory, devices and `/chosen` properties such as the boot loader's random seed), the OS-001 bitmap font (`font.c`, our own 5x8 glyphs), CRC-32 (`crc32.c`, for GPT partition tables), and SHA-3/SHAKE (`sha3.c`, FIPS 202), the base of the post-quantum cryptography in docs/SECURITY.md §7.
+Freestanding support library: `memset`, `memcpy`, `strlen`, `kprintf`, the Device Tree reader (memory, devices and `/chosen` properties such as the boot loader's random seed), the OS-001 bitmap font (`font.c`, our own 5x8 glyphs), CRC-32 (`crc32.c`, for GPT partition tables), SHA-3/SHAKE (`sha3.c`, FIPS 202) and the ML-KEM building blocks (`mlkem.c`, FIPS 203: NTT, compression, encoding, sampling), the base of the post-quantum cryptography in docs/SECURITY.md §7.

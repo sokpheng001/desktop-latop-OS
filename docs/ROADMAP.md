@@ -90,7 +90,9 @@ algorithm written from its standard and checked against independent test vectors
 - [x] SHA-3 and SHAKE (FIPS 202): Keccak-f[1600], the base of ML-KEM, ML-DSA and SLH-DSA
 - [x] Kernel random number generator (SHAKE256, key replaced after every request), seeded only from strong sources: RDSEED/RDRAND, RNDRRS/RNDR and the device tree seed; keys refused until 256 bits
 - [ ] Pi 4 hardware RNG as a seed source, so the Pi 4 can make keys
-- [ ] ML-KEM-1024 key establishment (FIPS 203)
+  Note: blocked. Broadcom publishes no register manual for the BCM2711 RNG (RNG200); the only descriptions are in other projects' source code, which CONTRIBUTING.md §1 rules out. Needs the owner's decision (a manual, or another seed source such as the firmware's device tree seed).
+- [x] ML-KEM building blocks (FIPS 203): NTT, multiplication in NTT form, compression, byte encoding, sampling (SampleNTT, SamplePolyCBD), constant time
+- [ ] ML-KEM-1024 key establishment (FIPS 203): key generation, encapsulation and decapsulation, checked against NIST's test vectors
 - [ ] ML-DSA-87 signatures (FIPS 204)
 - [ ] SLH-DSA signatures (FIPS 205); the loader checks the kernel's signature
 - [ ] AES-256-GCM or ChaCha20-Poly1305, and the kernel's crypto service (keys never leave the kernel)
