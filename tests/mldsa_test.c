@@ -9,8 +9,11 @@
  * written straight from FIPS 204's Algorithms 35 and 36 (with divisions and branches);
  * the hint property of 2.4 (UseHint(MakeHint(z, r), r) = HighBits(r + z) for small z);
  * NTT round trips and multiplication in NTT form against schoolbook multiplication mod
- * X^256 + 1. With "gen": prints NTT outputs for fixed inputs, which tests/mldsa_test.sh
- * compares with a Python implementation of Algorithm 41.
+ * X^256 + 1; bit packing round trips; hint packing round trips and the rejection of every
+ * kind of malformed hint encoding (Algorithm 21). With "gen": prints NTT and sampling
+ * outputs (RejNTTPoly, RejBoundedPoly, ExpandMask, SampleInBall) and packed bytes for fixed
+ * inputs, which tests/mldsa_test.sh compares with a Python implementation of the same
+ * FIPS 204 algorithms.
  */
 
 #include "lib/mldsa.h"
@@ -194,6 +197,133 @@ static void test_ntt(void)
 	check(poly_equal(&t, &f), "NTT round trip fails on coefficients q - 1");
 }
 
+static void test_packing(void)
+{
+	struct mldsa_poly w, v;
+	u8 buf[32 * 20];
+	/* (b, bits): eta = 2 and 4, t0 (2^12), z (gamma1 = 2^17 and 2^19) */
+	u32 cases[5][2] = {{2, 3}, {4, 4}, {1u << 12, 13}, {1u << 17, 18}, {1u << 19, 20}};
+
+	for (int k = 0; k < 5; k++) {
+		u32 b = cases[k][0], bits = cases[k][1];
+		u32 a = b == (1u << 12) || b >= (1u << 17) ? b - 1 : b; /* range [-a, b] */
+
+		for (int i = 0; i < MLDSA_N; i++) {
+			u32 x = next() % (a + b + 1); /* b - w */
+			w.c[i] = (b + Q - x) % Q;
+		}
+		mldsa_bit_pack(buf, &w, b, bits);
+		mldsa_bit_unpack(&v, buf, b, bits);
+		check(poly_equal(&w, &v), "BitUnpack(BitPack(w)) is not w");
+	}
+	for (u32 bits = 4; bits <= 10; bits += 6) {
+		for (int i = 0; i < MLDSA_N; i++)
+			w.c[i] = next() % (1u << bits);
+		mldsa_simple_bit_pack(buf, &w, bits);
+		mldsa_simple_bit_unpack(&v, buf, bits);
+		check(poly_equal(&w, &v), "SimpleBitUnpack(SimpleBitPack(w)) is not w");
+	}
+}
+
+#define K     8
+#define OMEGA 75
+
+static void test_hints_packing(void)
+{
+	static struct mldsa_poly h[K], g[K];
+	u8 y[OMEGA + K], bad[OMEGA + K];
+	int ones = 0;
+
+	for (int i = 0; i < K; i++)
+		for (int j = 0; j < MLDSA_N; j++) {
+			h[i].c[j] = ones < OMEGA && next() % 30 == 0;
+			ones += h[i].c[j];
+		}
+	mldsa_hint_pack(y, h, K, OMEGA);
+	check(mldsa_hint_unpack(g, y, K, OMEGA) == 0, "a valid hint encoding was rejected");
+	bool same = true;
+
+	for (int i = 0; i < K; i++)
+		same &= poly_equal(&h[i], &g[i]);
+	check(same, "HintBitUnpack(HintBitPack(h)) is not h");
+
+	/* A small, known set: h[0] has ones at 5 and 9, h[1] at 3; nothing else. Encoded:
+	 * positions 5, 9, 3, then zero padding to omega, then the counts 2, 3, 3, ..., 3. */
+	for (int i = 0; i < K; i++)
+		for (int j = 0; j < MLDSA_N; j++)
+			h[i].c[j] = 0;
+	h[0].c[5] = h[0].c[9] = h[1].c[3] = 1;
+	mldsa_hint_pack(y, h, K, OMEGA);
+	check(y[0] == 5 && y[1] == 9 && y[2] == 3 && y[3] == 0 && y[OMEGA] == 2 &&
+		  y[OMEGA + 1] == 3 && y[OMEGA + K - 1] == 3,
+	      "HintBitPack layout");
+	check(mldsa_hint_unpack(g, y, K, OMEGA) == 0 && g[0].c[5] && g[0].c[9] && g[1].c[3] &&
+		  !g[0].c[3] && !g[2].c[3],
+	      "the small hint set does not unpack");
+
+	/* Each kind of malformed encoding must be rejected (Algorithm 21), one rule each. */
+	for (int i = 0; i < OMEGA + K; i++)
+		bad[i] = y[i];
+	bad[OMEGA - 1] = 1; /* padding not zero */
+	check(mldsa_hint_unpack(g, bad, K, OMEGA) == -1, "non-zero hint padding was accepted");
+	for (int i = 0; i < OMEGA + K; i++)
+		bad[i] = y[i];
+	bad[OMEGA + 1] = 1; /* h[1]'s count 1 below h[0]'s 2 */
+	check(mldsa_hint_unpack(g, bad, K, OMEGA) == -1, "a decreasing hint count was accepted");
+	for (int i = 0; i < OMEGA + K; i++)
+		bad[i] = y[i];
+	bad[1] = 5; /* h[0]: 5, 5 */
+	check(mldsa_hint_unpack(g, bad, K, OMEGA) == -1, "a repeated hint position was accepted");
+	bad[1] = 4; /* h[0]: 5, 4 */
+	check(mldsa_hint_unpack(g, bad, K, OMEGA) == -1, "decreasing hint positions were accepted");
+	/* Positions 0, 1, ..., omega - 1 in order and a first count of omega + 1: valid except
+	 * that the count runs past omega into the count bytes themselves. */
+	for (int i = 0; i < OMEGA; i++)
+		bad[i] = (u8)i;
+	for (int i = 0; i < K; i++)
+		bad[OMEGA + i] = (u8)(OMEGA + 1);
+	check(mldsa_hint_unpack(g, bad, K, OMEGA) == -1, "a hint count past omega was accepted");
+
+	/* The same rules on the random set. */
+	for (int i = 0; i < OMEGA + K; i++)
+		bad[i] = y[i];
+	bad[OMEGA] = (u8)(OMEGA + 1); /* a count past omega */
+	check(mldsa_hint_unpack(g, bad, K, OMEGA) == -1, "a hint count past omega was accepted");
+	for (int i = 0; i < OMEGA + K; i++)
+		bad[i] = y[i];
+	bad[OMEGA + 1] = (u8)(bad[OMEGA] - 1); /* counts going down */
+	check(bad[OMEGA] == 0 || mldsa_hint_unpack(g, bad, K, OMEGA) == -1,
+	      "decreasing hint counts were accepted");
+	for (int i = 0; i < OMEGA + K; i++)
+		bad[i] = y[i];
+	if (bad[OMEGA] >= 2) {
+		u8 t = bad[0];
+
+		bad[0] = bad[1]; /* positions out of order */
+		bad[1] = t;
+		check(mldsa_hint_unpack(g, bad, K, OMEGA) == -1,
+		      "unordered hint positions were accepted");
+		bad[1] = bad[0]; /* a repeated position */
+		check(mldsa_hint_unpack(g, bad, K, OMEGA) == -1,
+		      "a repeated hint position was accepted");
+	}
+	for (int i = 0; i < OMEGA + K; i++)
+		bad[i] = y[i];
+	if (ones < OMEGA) {
+		bad[OMEGA - 1] = 1; /* padding not zero */
+		check(mldsa_hint_unpack(g, bad, K, OMEGA) == -1,
+		      "non-zero hint padding was accepted");
+	}
+}
+
+static void print_poly(const char *name, const struct mldsa_poly *f)
+{
+	printf("%s", name);
+	for (int i = 0; i < MLDSA_N; i++)
+		printf(" %u", f->c[i]);
+	printf("\n");
+}
+
 static void gen(void)
 {
 	struct mldsa_poly a;
@@ -201,9 +331,30 @@ static void gen(void)
 	for (int i = 0; i < MLDSA_N; i++)
 		a.c[i] = (u32)(((u64)i * i * 7919 + 13) % Q);
 	mldsa_ntt(&a);
-	printf("ntt");
-	for (int i = 0; i < MLDSA_N; i++)
-		printf(" %u", a.c[i]);
+	print_poly("ntt", &a);
+
+	u8 rho[64], packed[32 * 20];
+
+	for (int i = 0; i < 64; i++)
+		rho[i] = (u8)(i * 13 + 5);
+	mldsa_rej_ntt_poly(&a, rho, 3, 6);
+	print_poly("rejntt", &a);
+	mldsa_rej_bounded_poly(&a, rho, 9, 2);
+	print_poly("bounded2", &a);
+	mldsa_rej_bounded_poly(&a, rho, 300, 4);
+	print_poly("bounded4", &a);
+	mldsa_expand_mask_poly(&a, rho, 7, 19);
+	print_poly("mask19", &a);
+	mldsa_expand_mask_poly(&a, rho, 1000, 17);
+	print_poly("mask17", &a);
+	mldsa_sample_in_ball(&a, rho, 64, 60);
+	print_poly("ball60", &a);
+	mldsa_sample_in_ball(&a, rho, 32, 39);
+	print_poly("ball39", &a);
+	mldsa_bit_pack(packed, &a, 2, 3);
+	printf("pack");
+	for (int i = 0; i < 32 * 3; i++)
+		printf(" %u", packed[i]);
 	printf("\n");
 }
 
@@ -217,6 +368,8 @@ int main(int argc, char **argv)
 	test_rounding();
 	test_hints();
 	test_ntt();
+	test_packing();
+	test_hints_packing();
 	if (failures) {
 		printf("mldsa_test: %d failure(s)\n", failures);
 		return 1;

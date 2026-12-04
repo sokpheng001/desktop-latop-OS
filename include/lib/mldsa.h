@@ -59,6 +59,40 @@ u32 mldsa_make_hint(u32 z, u32 r, u32 gamma2);
 /* UseHint (Algorithm 40): the high bits of r corrected by the hint h (0 or 1). */
 u32 mldsa_use_hint(u32 h, u32 r, u32 gamma2);
 
+/*
+ * Encoding (FIPS 204, 7.1). Coefficients are packed least significant bit first, bits
+ * per coefficient.
+ * SimpleBitPack / SimpleBitUnpack (Algorithms 16, 18): values in [0, 2^bits).
+ * BitPack / BitUnpack (Algorithms 17, 19): values in [-a, b], stored as b - w in bits
+ * bits; unpacking gives b - z mod q (not checked against the range: keys are trusted,
+ * and signatures' z is checked by the verifier).
+ */
+void mldsa_simple_bit_pack(u8 *out, const struct mldsa_poly *w, u32 bits);
+void mldsa_simple_bit_unpack(struct mldsa_poly *w, const u8 *in, u32 bits);
+void mldsa_bit_pack(u8 *out, const struct mldsa_poly *w, u32 b, u32 bits);
+void mldsa_bit_unpack(struct mldsa_poly *w, const u8 *in, u32 b, u32 bits);
+
+/*
+ * HintBitPack / HintBitUnpack (Algorithms 20, 21) for k polynomials of 0/1 hints with at
+ * most omega ones in all: omega + k bytes. Unpacking returns -1 for a malformed
+ * encoding (positions not increasing, counts out of range, padding not zero), which
+ * makes a signature invalid.
+ */
+void mldsa_hint_pack(u8 *y, const struct mldsa_poly *h, u32 k, u32 omega);
+int mldsa_hint_unpack(struct mldsa_poly *h, const u8 *y, u32 k, u32 omega);
+
+/*
+ * Sampling (7.3). RejNTTPoly (Algorithm 30) for ExpandA's entry A[r][s] from
+ * SHAKE128(rho || s || r). RejBoundedPoly (Algorithm 31) for ExpandS from
+ * SHAKE256(rho || index), index as two bytes, coefficients in [-eta, eta] (eta 2 or 4).
+ * ExpandMask's polynomial (Algorithm 34) from SHAKE256(rho || index) for gamma1 = 2^17
+ * or 2^19. SampleInBall (Algorithm 29): tau coefficients +-1 from SHAKE256(seed).
+ */
+void mldsa_rej_ntt_poly(struct mldsa_poly *a, const u8 rho[32], u8 s, u8 r);
+void mldsa_rej_bounded_poly(struct mldsa_poly *a, const u8 rho[64], u16 index, u32 eta);
+void mldsa_expand_mask_poly(struct mldsa_poly *y, const u8 rho[64], u16 index, u32 gamma1_bits);
+void mldsa_sample_in_ball(struct mldsa_poly *c, const u8 *seed, usize seed_len, u32 tau);
+
 #endif /* !__ASSEMBLY__ */
 
 #endif /* OS001_LIB_MLDSA_H */

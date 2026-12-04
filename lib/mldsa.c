@@ -14,6 +14,7 @@
  */
 
 #include "lib/mldsa.h"
+#include "lib/sha3.h"
 
 #define ZETA  1753u    /* a primitive 512th root of unity mod q (7.5) */
 #define N_INV 8347681u /* 256^-1 mod q, the last step of Algorithm 42 */
@@ -213,4 +214,189 @@ u32 mldsa_use_hint(u32 h, u32 r, u32 gamma2)
 	if (h)
 		return r1 == 0 ? m - 1 : r1 - 1;
 	return r1;
+}
+
+/* Encoding (7.1) */
+
+void mldsa_simple_bit_pack(u8 *out, const struct mldsa_poly *w, u32 bits)
+{
+	u32 bit = 0;
+
+	for (u32 k = 0; k < 32 * bits; k++)
+		out[k] = 0;
+	for (u32 i = 0; i < MLDSA_N; i++)
+		for (u32 j = 0; j < bits; j++, bit++)
+			out[bit / 8] |= (u8)(((w->c[i] >> j) & 1u) << (bit % 8));
+}
+
+void mldsa_simple_bit_unpack(struct mldsa_poly *w, const u8 *in, u32 bits)
+{
+	u32 bit = 0;
+
+	for (u32 i = 0; i < MLDSA_N; i++) {
+		u32 v = 0;
+
+		for (u32 j = 0; j < bits; j++, bit++)
+			v |= (u32)((in[bit / 8] >> (bit % 8)) & 1u) << j;
+		w->c[i] = v;
+	}
+}
+
+void mldsa_bit_pack(u8 *out, const struct mldsa_poly *w, u32 b, u32 bits)
+{
+	struct mldsa_poly t;
+
+	/* b - w mod q, in [0, a + b] for w in [-a, b] */
+	for (u32 i = 0; i < MLDSA_N; i++)
+		t.c[i] = cond_sub_q(b + MLDSA_Q - w->c[i]);
+	mldsa_simple_bit_pack(out, &t, bits);
+	for (u32 i = 0; i < MLDSA_N; i++)
+		t.c[i] = 0;
+}
+
+void mldsa_bit_unpack(struct mldsa_poly *w, const u8 *in, u32 b, u32 bits)
+{
+	mldsa_simple_bit_unpack(w, in, bits);
+	/* b - z mod q; z < 2^bits <= 2^20 < q, so b + q - z < 2q */
+	for (u32 i = 0; i < MLDSA_N; i++)
+		w->c[i] = cond_sub_q(b + MLDSA_Q - w->c[i]);
+}
+
+void mldsa_hint_pack(u8 *y, const struct mldsa_poly *h, u32 k, u32 omega)
+{
+	u32 index = 0;
+
+	for (u32 i = 0; i < omega + k; i++)
+		y[i] = 0;
+	for (u32 i = 0; i < k; i++) {
+		for (u32 j = 0; j < MLDSA_N; j++)
+			if (h[i].c[j] && index < omega)
+				y[index++] = (u8)j;
+		y[omega + i] = (u8)index;
+	}
+}
+
+int mldsa_hint_unpack(struct mldsa_poly *h, const u8 *y, u32 k, u32 omega)
+{
+	u32 index = 0;
+
+	for (u32 i = 0; i < k; i++) {
+		for (u32 j = 0; j < MLDSA_N; j++)
+			h[i].c[j] = 0;
+		u32 end = y[omega + i];
+
+		if (end < index || end > omega)
+			return -1;
+		for (u32 first = index; index < end; index++) {
+			/* positions strictly increasing within one polynomial */
+			if (index > first && y[index - 1] >= y[index])
+				return -1;
+			h[i].c[y[index]] = 1;
+		}
+	}
+	for (; index < omega; index++)
+		if (y[index] != 0)
+			return -1;
+	return 0;
+}
+
+/* Sampling (7.3). The rejection loops run on public seeds (A, the challenge) or stop
+ * after a number of draws that tells nothing about the accepted values (s1, s2), as
+ * FIPS 204 intends (3.6.3). */
+
+void mldsa_rej_ntt_poly(struct mldsa_poly *a, const u8 rho[32], u8 s, u8 r)
+{
+	struct sha3_ctx c;
+	u8 b[3];
+	u32 j = 0;
+
+	shake128_init(&c);
+	sha3_absorb(&c, rho, 32);
+	sha3_absorb(&c, &s, 1);
+	sha3_absorb(&c, &r, 1);
+	while (j < MLDSA_N) {
+		sha3_squeeze(&c, b, 3);
+		/* CoeffFromThreeBytes (Algorithm 14): the top bit of the third byte is dropped */
+		u32 z = (u32)b[0] | (u32)b[1] << 8 | (u32)(b[2] & 0x7f) << 16;
+
+		if (z < MLDSA_Q)
+			a->c[j++] = z;
+	}
+	sha3_wipe(&c);
+}
+
+/* CoeffFromHalfByte (Algorithm 15): eta - (b mod 5) for eta 2 and b < 15, eta - b for
+ * eta 4 and b < 9, as a value mod q; returns false if b is rejected. */
+static bool coeff_from_half_byte(u32 b, u32 eta, u32 *out)
+{
+	if (eta == 2 && b < 15) {
+		*out = cond_sub_q(2 + MLDSA_Q - b % 5);
+		return true;
+	}
+	if (eta == 4 && b < 9) {
+		*out = cond_sub_q(4 + MLDSA_Q - b);
+		return true;
+	}
+	return false;
+}
+
+void mldsa_rej_bounded_poly(struct mldsa_poly *a, const u8 rho[64], u16 index, u32 eta)
+{
+	struct sha3_ctx c;
+	u8 idx[2] = {(u8)index, (u8)(index >> 8)}, z;
+	u32 j = 0, v;
+
+	shake256_init(&c);
+	sha3_absorb(&c, rho, 64);
+	sha3_absorb(&c, idx, 2);
+	while (j < MLDSA_N) {
+		sha3_squeeze(&c, &z, 1);
+		if (coeff_from_half_byte(z & 15u, eta, &v))
+			a->c[j++] = v;
+		if (j < MLDSA_N && coeff_from_half_byte(z >> 4, eta, &v))
+			a->c[j++] = v;
+	}
+	sha3_wipe(&c);
+	z = 0;
+}
+
+void mldsa_expand_mask_poly(struct mldsa_poly *y, const u8 rho[64], u16 index, u32 gamma1_bits)
+{
+	struct sha3_ctx c;
+	u8 idx[2] = {(u8)index, (u8)(index >> 8)};
+	u8 v[32 * 20];
+	u32 bits = gamma1_bits + 1; /* 1 + bitlen(gamma1 - 1) */
+
+	shake256_init(&c);
+	sha3_absorb(&c, rho, 64);
+	sha3_absorb(&c, idx, 2);
+	sha3_squeeze(&c, v, 32 * bits);
+	sha3_wipe(&c);
+	mldsa_bit_unpack(y, v, 1u << gamma1_bits, bits);
+	for (u32 i = 0; i < sizeof(v); i++)
+		((volatile u8 *)v)[i] = 0;
+}
+
+void mldsa_sample_in_ball(struct mldsa_poly *c, const u8 *seed, usize seed_len, u32 tau)
+{
+	struct sha3_ctx ctx;
+	u8 s[8], j;
+	u64 signs = 0;
+
+	for (u32 i = 0; i < MLDSA_N; i++)
+		c->c[i] = 0;
+	shake256_init(&ctx);
+	sha3_absorb(&ctx, seed, seed_len);
+	sha3_squeeze(&ctx, s, 8);
+	for (int b = 0; b < 8; b++)
+		signs |= (u64)s[b] << (8 * b);
+	for (u32 i = MLDSA_N - tau; i < MLDSA_N; i++) {
+		do
+			sha3_squeeze(&ctx, &j, 1);
+		while (j > i);
+		c->c[i] = c->c[j];
+		/* (-1)^h[i + tau - 256] */
+		c->c[j] = (signs >> (i + tau - MLDSA_N)) & 1u ? MLDSA_Q - 1 : 1;
+	}
+	sha3_wipe(&ctx);
 }

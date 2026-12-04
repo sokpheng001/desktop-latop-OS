@@ -72,8 +72,12 @@ Decompose (with both gamma2 values of FIPS 204), HighBits and LowBits are checke
 below q against versions written straight from Algorithms 35 and 36, including their output
 ranges; UseHint(MakeHint(z, r), r) must equal HighBits(r + z) for random r and small z. The
 reduction mod q is checked on edge cases and a million random products; NTT round trips,
-multiplication in NTT form against schoolbook multiplication mod X^256 + 1, and the NTT against a
-Python implementation of Algorithm 41.
+multiplication in NTT form against schoolbook multiplication mod X^256 + 1. Bit packing must
+round-trip for every range ML-DSA uses; hint packing must give the layout of Algorithm 20 on a
+known set, and each malformed hint encoding (non-zero padding, a decreasing count, a repeated or
+decreasing position, a count past omega) must be rejected on its own. The NTT, the samplers
+(RejNTTPoly, RejBoundedPoly, ExpandMask, SampleInBall) and BitPack are compared with a Python
+implementation of the same FIPS 204 algorithms.
 
 ## Font and console tests: `fbcon_test.sh`
 
