@@ -9,13 +9,24 @@
  * sampled coefficients below q, the NTT's inverse, multiplication in NTT form
  * against schoolbook multiplication mod X^256 + 1, and the byte encoding. With "gen":
  * prints sampling and NTT outputs for fixed inputs, which tests/mlkem_test.sh compares
- * with a separate Python implementation of the same FIPS 203 algorithms.
+ * with a separate Python implementation of the same FIPS 203 algorithms. With a file of
+ * NIST test vectors (tests/vectors/mlkem1024.txt): ML-KEM-1024 key generation,
+ * encapsulation, decapsulation (valid and modified ciphertexts) and the key checks must
+ * give exactly NIST's results; and a key pair made here must agree on the secret.
  */
 
 #include "lib/mlkem.h"
+#include "lib/mlkem1024.h"
 
 int puts(const char *s);
 int printf(const char *fmt, ...);
+void *malloc(unsigned long n);
+int open(const char *path, int flags, ...);
+long read(int fd, void *buf, unsigned long n);
+int close(int fd);
+
+#define HOST_O_RDONLY 0
+#define VECTORS_MAX   (1024 * 1024)
 
 #define Q MLKEM_Q
 
@@ -47,6 +58,14 @@ static bool poly_equal(const struct mlkem_poly *a, const struct mlkem_poly *b)
 {
 	for (int i = 0; i < MLKEM_N; i++)
 		if (a->c[i] != b->c[i])
+			return false;
+	return true;
+}
+
+static bool bytes_equal(const u8 *a, const u8 *b, usize n)
+{
+	for (usize i = 0; i < n; i++)
+		if (a[i] != b[i])
 			return false;
 	return true;
 }
@@ -216,6 +235,150 @@ static void gen(void)
 	print_poly("ntt", &a);
 }
 
+/* Hex field number n (from 0) of line into out; returns its length in bytes, or -1. */
+static long field(const char *line, int n, u8 *out, long max)
+{
+	while (n-- > 0) {
+		while (*line && *line != ' ' && *line != '\n')
+			line++;
+		if (*line != ' ')
+			return -1;
+		line++;
+	}
+	long len = 0;
+
+	for (; line[0] && line[0] != ' ' && line[0] != '\n'; line += 2) {
+		u32 v = 0;
+
+		for (int k = 0; k < 2; k++) {
+			char ch = line[k];
+
+			if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f')) || len >= max)
+				return -1;
+			v = v * 16 + (u32)(ch <= '9' ? ch - '0' : ch - 'a' + 10);
+		}
+		out[len++] = (u8)v;
+	}
+	return len;
+}
+
+static bool line_is(const char *line, const char *word)
+{
+	while (*word)
+		if (*line++ != *word++)
+			return false;
+	return *line == ' ';
+}
+
+static int vector_cases;
+
+static void run_vector(const char *line)
+{
+	static u8 a[MLKEM1024_DK_BYTES], b[MLKEM1024_DK_BYTES], c[MLKEM1024_DK_BYTES],
+	    d[MLKEM1024_DK_BYTES], ek[MLKEM1024_EK_BYTES], dk[MLKEM1024_DK_BYTES],
+	    ct[MLKEM1024_CT_BYTES], ss[MLKEM1024_SS_BYTES];
+	const long MAX = MLKEM1024_DK_BYTES;
+
+	if (line_is(line, "keygen")) {
+		bool ok = field(line, 2, a, MAX) == 32 && field(line, 3, b, MAX) == 32 &&
+			  field(line, 4, c, MAX) == MLKEM1024_EK_BYTES &&
+			  field(line, 5, d, MAX) == MLKEM1024_DK_BYTES;
+
+		mlkem1024_keygen(ek, dk, a, b);
+		check(ok && bytes_equal(ek, c, MLKEM1024_EK_BYTES) &&
+			  bytes_equal(dk, d, MLKEM1024_DK_BYTES),
+		      "NIST keygen vector: wrong ek or dk");
+	} else if (line_is(line, "encaps")) {
+		bool ok =
+		    field(line, 2, a, MAX) == MLKEM1024_EK_BYTES && field(line, 3, b, MAX) == 32 &&
+		    field(line, 4, c, MAX) == MLKEM1024_CT_BYTES && field(line, 5, d, MAX) == 32;
+
+		check(ok && mlkem1024_encaps(ss, ct, a, b) == 0 &&
+			  bytes_equal(ct, c, MLKEM1024_CT_BYTES) && bytes_equal(ss, d, 32),
+		      "NIST encaps vector: wrong ciphertext or secret");
+	} else if (line_is(line, "decaps")) {
+		bool ok = field(line, 2, a, MAX) == MLKEM1024_DK_BYTES &&
+			  field(line, 3, b, MAX) == MLKEM1024_CT_BYTES &&
+			  field(line, 4, c, MAX) == 32;
+
+		check(ok && mlkem1024_decaps(ss, a, b) == 0 && bytes_equal(ss, c, 32),
+		      "NIST decaps vector: wrong secret (or wrong implicit rejection)");
+	} else if (line_is(line, "dkcheck") || line_is(line, "ekcheck")) {
+		bool is_dk = line[0] == 'd';
+		const char *p = line + 8; /* after "dkcheck " / "ekcheck " */
+
+		while (*p && *p != ' ')
+			p++; /* the case number */
+		bool valid = p[0] == ' ' && p[1] == '1';
+		long len = field(line, 3, b, MAX);
+
+		a[0] = valid;
+		check(p[0] == ' ' && (p[1] == '0' || p[1] == '1') && p[2] == ' ' &&
+			  len == (is_dk ? MLKEM1024_DK_BYTES : MLKEM1024_EK_BYTES) &&
+			  (is_dk ? mlkem1024_dk_valid(b) : mlkem1024_ek_valid(b)) == valid,
+		      is_dk ? "NIST decapsulation key check: wrong verdict"
+			    : "NIST encapsulation key check: wrong verdict");
+		/* A rejected key must also make the full operation fail. */
+		if (a[0] == 0)
+			check(is_dk ? mlkem1024_decaps(ss, b, ct) == -1
+				    : mlkem1024_encaps(ss, ct, b, b) == -1,
+			      "an operation accepted a key that fails its check");
+	} else {
+		check(false, "unknown line in the vector file");
+	}
+	vector_cases++;
+}
+
+static void test_vectors(const char *path)
+{
+	char *buf = malloc(VECTORS_MAX + 1);
+	int fd = open(path, HOST_O_RDONLY);
+	long n, size = 0;
+
+	if (!buf || fd < 0) {
+		check(false, "cannot read the vector file");
+		return;
+	}
+	while (size < VECTORS_MAX && (n = read(fd, buf + size, VECTORS_MAX - size)) > 0)
+		size += n;
+	close(fd);
+	buf[size] = '\0';
+	for (char *line = buf; *line;) {
+		char *end = line;
+
+		while (*end && *end != '\n')
+			end++;
+		if (*line != '#' && end > line)
+			run_vector(line);
+		line = *end ? end + 1 : end;
+	}
+	check(vector_cases == 28, "the vector file does not hold the expected 28 cases");
+}
+
+/* A key pair made here: both sides agree; a changed ciphertext gives another secret. */
+static void test_roundtrip(void)
+{
+	static u8 ek[MLKEM1024_EK_BYTES], dk[MLKEM1024_DK_BYTES], ct[MLKEM1024_CT_BYTES];
+	u8 d[32], z[32], m[32], ss1[32], ss2[32];
+
+	for (int round = 0; round < 4; round++) {
+		for (int i = 0; i < 32; i++) {
+			d[i] = (u8)next();
+			z[i] = (u8)next();
+			m[i] = (u8)next();
+		}
+		mlkem1024_keygen(ek, dk, d, z);
+		check(mlkem1024_ek_valid(ek) && mlkem1024_dk_valid(dk),
+		      "a new key pair fails its checks");
+		check(mlkem1024_encaps(ss1, ct, ek, m) == 0 && mlkem1024_decaps(ss2, dk, ct) == 0 &&
+			  bytes_equal(ss1, ss2, 32),
+		      "encapsulation and decapsulation disagree");
+		ct[round * 300] ^= 1;
+		check(mlkem1024_decaps(ss2, dk, ct) == 0 && !bytes_equal(ss1, ss2, 32),
+		      "a modified ciphertext gave the real secret");
+	}
+}
+
 int main(int argc, char **argv)
 {
 	if (argc > 1 && argv[1][0] == 'g') {
@@ -227,10 +390,16 @@ int main(int argc, char **argv)
 	test_ntt();
 	test_encode();
 	test_sample_range();
+	test_roundtrip();
+	if (argc > 1)
+		test_vectors(argv[1]);
 	if (failures) {
 		printf("mlkem_test: %d failure(s)\n", failures);
 		return 1;
 	}
-	puts("mlkem_test: all passed");
+	if (argc > 1)
+		printf("mlkem_test: all passed, with %d NIST ML-KEM-1024 vectors\n", vector_cases);
+	else
+		puts("mlkem_test: all passed");
 	return 0;
 }

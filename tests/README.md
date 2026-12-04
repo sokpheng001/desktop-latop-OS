@@ -59,7 +59,11 @@ and every width against exact rounding and against FIPS 203's error bound. NTT r
 multiplication against schoolbook multiplication mod X^256 + 1, byte encoding round trips (with
 ByteDecode_12 reducing mod q) and sampled coefficients below q are checked in C; sampling
 (SampleNTT, SamplePolyCBD with PRF) and the NTT are then compared with a second implementation
-of the same FIPS 203 algorithms in Python.
+of the same FIPS 203 algorithms in Python. ML-KEM-1024 must reproduce 28 cases from NIST's
+ACVP test files (`tests/vectors/mlkem1024.txt`): key generation, encapsulation, decapsulation
+of valid and modified ciphertexts (implicit rejection), and both key checks, where a rejected
+key must also make the operation fail. A key pair made by the test must agree on the secret,
+and a changed ciphertext must not give it.
 
 ## Font and console tests: `fbcon_test.sh`
 

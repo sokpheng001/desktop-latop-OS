@@ -3,9 +3,10 @@
 # Date: 2026-12-04
 # Authors: kwan, oda, sokpheng001
 #
-# Builds lib/mlkem.c with lib/sha3.c for the host and runs tests/mlkem_test.c: exhaustive
-# and algebraic checks, then sampling and NTT outputs compared with a second
-# implementation of FIPS 203's Algorithms 7, 8 and 9 in Python (with hashlib's SHAKE).
+# Builds lib/mlkem.c and lib/mlkem1024.c with lib/sha3.c for the host and runs
+# tests/mlkem_test.c: exhaustive and algebraic checks, ML-KEM-1024 against NIST's test
+# vectors (tests/vectors/mlkem1024.txt), then sampling and NTT outputs compared with a
+# second implementation of FIPS 203's Algorithms 7, 8 and 9 in Python (hashlib's SHAKE).
 
 set -eu
 
@@ -15,9 +16,9 @@ OUT=build/host
 mkdir -p "$OUT"
 
 $HOSTCC -std=c17 -O2 -Wall -Wextra -Werror -ffreestanding -fno-builtin -Iinclude \
-    tests/mlkem_test.c lib/mlkem.c lib/sha3.c -o "$OUT/mlkem_test"
+    tests/mlkem_test.c lib/mlkem.c lib/mlkem1024.c lib/sha3.c -o "$OUT/mlkem_test"
 
-"$OUT/mlkem_test"
+"$OUT/mlkem_test" tests/vectors/mlkem1024.txt
 
 "$OUT/mlkem_test" gen > "$OUT/mlkem_test.out"
 $PYTHON - "$OUT/mlkem_test.out" <<'PY'
