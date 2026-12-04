@@ -65,6 +65,16 @@ of valid and modified ciphertexts (implicit rejection), and both key checks, whe
 key must also make the operation fail. A key pair made by the test must agree on the secret,
 and a changed ciphertext must not give it.
 
+## ML-DSA tests: `mldsa_test.sh`
+
+Builds the ML-DSA arithmetic (`lib/mldsa.c`) for the development machine. Power2Round and
+Decompose (with both gamma2 values of FIPS 204), HighBits and LowBits are checked for every value
+below q against versions written straight from Algorithms 35 and 36, including their output
+ranges; UseHint(MakeHint(z, r), r) must equal HighBits(r + z) for random r and small z. The
+reduction mod q is checked on edge cases and a million random products; NTT round trips,
+multiplication in NTT form against schoolbook multiplication mod X^256 + 1, and the NTT against a
+Python implementation of Algorithm 41.
+
 ## Font and console tests: `fbcon_test.sh`
 
 Builds the font (`lib/font.c`) and the text console (`kernel/fbcon.c`) for the development

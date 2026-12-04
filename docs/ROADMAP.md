@@ -93,7 +93,9 @@ algorithm written from its standard and checked against independent test vectors
   Note: blocked. Broadcom publishes no register manual for the BCM2711 RNG (RNG200); the only descriptions are in other projects' source code, which CONTRIBUTING.md §1 rules out. Needs the owner's decision (a manual, or another seed source such as the firmware's device tree seed).
 - [x] ML-KEM building blocks (FIPS 203): NTT, multiplication in NTT form, compression, byte encoding, sampling (SampleNTT, SamplePolyCBD), constant time
 - [x] ML-KEM-1024 key establishment (FIPS 203): key generation, encapsulation and decapsulation, checked against NIST's test vectors
-- [ ] ML-DSA-87 signatures (FIPS 204)
+- [x] ML-DSA arithmetic (FIPS 204): NTT mod q = 8380417, Power2Round, Decompose and hints, constant time
+- [ ] ML-DSA sampling and encoding: ExpandA, ExpandS, ExpandMask, SampleInBall, bit packing of keys and signatures
+- [ ] ML-DSA-87 signatures (FIPS 204): key generation, signing and verification, checked against NIST's test vectors
 - [ ] SLH-DSA signatures (FIPS 205); the loader checks the kernel's signature
 - [ ] AES-256-GCM or ChaCha20-Poly1305, and the kernel's crypto service (keys never leave the kernel)
 
