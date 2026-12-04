@@ -228,6 +228,17 @@ first_program_expect() {
     printf '%s\n' "Shell:  type help for the commands" "$SHELL_PROMPT"
 }
 
+# The random number generator's seed on each board in QEMU: virt's Device Tree has a
+# 256-bit /chosen/rng-seed; the Cortex-A72 (both ARM boards) has no RNDR, and the raspi4b
+# machine passes no seed; -cpu max has RDSEED. Without a strong source keys are refused.
+random_expect() {
+    case "$1" in
+    virt) echo "Random: 256 bits from DT rng-seed, keys allowed" ;;
+    pc) echo "Random: 256 bits from RDSEED, keys allowed" ;;
+    *) echo "Random: no strong source, keys refused" ;;
+    esac
+}
+
 for run in $RUNS; do
     board=${run%%-*}
     variant=
@@ -251,7 +262,8 @@ for run in $RUNS; do
         if [ "$board" = pc ]; then
             expect=$(printf '%s\n' "$expect" "NX on, SMEP on, SMAP on, UMIP on")
         fi
-        expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")")
+        expect=$(printf '%s\n' "$expect" "$(random_expect "$board")" \
+            "$(first_program_expect "$board")")
         ;;
     pci)
         # pc only: a device behind a PCI Express root port (a bridge) must be found on the
@@ -286,11 +298,12 @@ for run in $RUNS; do
         # pc only: QEMU's basic x86_64 CPU has NX but none of the newer protections.
         pc_cpu=qemu64
         expect=$(printf '%s\n' "$expect" "NX on, SMEP unsupported, SMAP unsupported, UMIP unsupported" \
-            "$(first_program_expect pc)")
+            "Random: no strong source, keys refused" "$(first_program_expect pc)")
         ;;
     el2)
         machine_opts=",virtualization=on"
-        expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")")
+        expect=$(printf '%s\n' "$expect" "$(random_expect "$board")" \
+            "$(first_program_expect "$board")")
         ;;
     fault)
         make_args="$make_args KERNEL_TEST=fault"

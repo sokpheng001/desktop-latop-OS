@@ -20,6 +20,7 @@
 #include "lib/kprintf.h"
 #include "mem.h"
 #include "perm.h"
+#include "random.h"
 #include "selftest.h"
 #include "shell.h"
 #include "thread.h"
@@ -91,7 +92,6 @@ void kernel_main(uptr dtb)
 	kprintf("\n%s %s\n", OS001_NAME, OS001_VERSION);
 	kprintf("Board:  %s\n", hal_board_name());
 	kprintf("EL:     %u\n", arch_current_el());
-	kprintf("Harden: stack canary from %s\n", canary);
 	kprintf("Kernel: %p - %p\n", (void *)kernel_start, (void *)kernel_end);
 	if (dtb)
 		kprintf("DTB:    %p\n", (void *)dtb);
@@ -99,6 +99,8 @@ void kernel_main(uptr dtb)
 		kprintf("DTB:    not passed by the loader\n");
 	mem_init(dtb);
 	vm_init();
+	/* After the MMU: the Device Tree's seed is wiped in place, in mapped RAM. */
+	random_init((void *)dtb, canary);
 	heap_init();
 	thread_init();
 	hal_devices_init(dtb);

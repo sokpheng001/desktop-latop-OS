@@ -46,6 +46,39 @@ u64 arch_random_seed(const char **source)
 	return v;
 }
 
+bool arch_random_strong(u64 *value, const char **source)
+{
+	u64 isar0, ok;
+
+	__asm__ volatile("mrs %0, id_aa64isar0_el1" : "=r"(isar0));
+	if (!((isar0 >> ISAR0_RNDR_SHIFT) & ISAR0_RNDR_MASK))
+		return false;
+	/* RNDRRS (s3_3_c2_c4_1) reseeds from the entropy source before it answers; RNDR
+	 * (s3_3_c2_c4_0) may answer from its generator. Both set PSTATE.Z when they have
+	 * no value (Arm ARM, the RNDR and RNDRRS register descriptions). */
+	for (int i = 0; i < RNDR_TRIES; i++) {
+		__asm__ volatile("mrs %0, s3_3_c2_c4_1\n\tcset %1, ne"
+				 : "=r"(*value), "=r"(ok)
+				 :
+				 : "cc");
+		if (ok) {
+			*source = "RNDRRS";
+			return true;
+		}
+	}
+	for (int i = 0; i < RNDR_TRIES; i++) {
+		__asm__ volatile("mrs %0, s3_3_c2_c4_0\n\tcset %1, ne"
+				 : "=r"(*value), "=r"(ok)
+				 :
+				 : "cc");
+		if (ok) {
+			*source = "RNDR";
+			return true;
+		}
+	}
+	return false;
+}
+
 void arch_halt(void)
 {
 	/* Mask all interrupts so nothing wakes this core into code that expects a live system. */

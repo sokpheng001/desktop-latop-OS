@@ -15,12 +15,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 - Version string set to `0.7.0-dev` for Phase 7 work
-
-### Fixed
-- The first program could print in the middle of the kernel's `Exec:` line on the ARM boards: the line was printed after the program was started, and a timer tick could run the program first (seen once in CI on `rpi4`). The kernel now prints `Exec:   starting HELLO.BIN from <disk>` before the program exists, as on `pc`, and the boot test checks the whole line
-
-### Security
-- `cat` in the shell printed files byte for byte, so a file on a hostile disk could send terminal control sequences (clear the screen, move the cursor, fake kernel messages). File contents now pass the same filter as program output (`console_write_untrusted` in `kernel/console.c`, shared by both): printable ASCII, newline and tab; anything else becomes `?`. New test file `tests/disk/CONTROL.TXT` holds ESC and BEL bytes, and every shell run checks they come out as `?`
+- The stack canary's source is reported on the `Random:` line instead of a `Harden:` line of its own, so the PC's boot report still fits on one screen
 
 ### Added
 - `pc` board (x86_64 PCs with UEFI, `make BOARD=pc`, rules in `board/pc/pc.mk`), built with clang and lld-link
@@ -63,6 +58,15 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Program output and file names listed from a disk pass printable ASCII, newline and tab only; other bytes, such as terminal escape sequences, become `?`. Program ids are never reused: when they run out, no more programs start
 - The virtio input interrupt handles at most one ring's worth of events, and virtio configuration reads give up after 100 tries, so a misbehaving device cannot hold the CPU
 - Self-test kernels and boot runs `smash`, `heapsmash` and `kstack` on `virt`, `rpi4` and `pc`: a stack buffer overflow, a heap overflow into a freed block and a thread stack overflow must each be caught and halt the system. The `heap` and `user` runs and the host tests also check that freed memory is wiped and control bytes are filtered
+- Kernel random number generator (`include/random.h`, `kernel/random.c`): a 256-bit key turned into output by SHAKE256 and replaced after every request (fast key erasure), so a later memory leak cannot reveal earlier outputs. Entropy is counted only for sources the caller credits, at most 8 bits per byte; `random_key_bytes` refuses (and zeroes the buffer) until 256 bits are credited
+- Boot seeding (`kernel/random_seed.c`): RDSEED or RDRAND on x86_64, RNDRRS or RNDR on Armv8.5 (`arch_random_strong`), and the boot loader's `/chosen/rng-seed` from the Device Tree, wiped in place after use (`fdt_chosen_property` in `lib/fdt.c`). The boot report's `Random:` line names the sources and whether keys are allowed: `virt` gets 256 bits from QEMU's device tree seed and the PC from RDSEED; the Pi 4 under QEMU and the PC's basic CPU have no strong source and refuse keys
+- `tests/random_test.sh`: the generator's rules, and its outputs recomputed with Python's hashlib from the documented construction; `lib_test` checks the `/chosen` lookup (no prefix matches, no child nodes, wiping reaches the tree)
+
+### Fixed
+- The first program could print in the middle of the kernel's `Exec:` line on the ARM boards: the line was printed after the program was started, and a timer tick could run the program first (seen once in CI on `rpi4`). The kernel now prints `Exec:   starting HELLO.BIN from <disk>` before the program exists, as on `pc`, and the boot test checks the whole line
+
+### Security
+- `cat` in the shell printed files byte for byte, so a file on a hostile disk could send terminal control sequences (clear the screen, move the cursor, fake kernel messages). File contents now pass the same filter as program output (`console_write_untrusted` in `kernel/console.c`, shared by both): printable ASCII, newline and tab; anything else becomes `?`. New test file `tests/disk/CONTROL.TXT` holds ESC and BEL bytes, and every shell run checks they come out as `?`
 
 ### Planned
 - Phase 7 (v0.7.0): x86_64 PCs with UEFI boot, in VMware Workstation and on a real laptop

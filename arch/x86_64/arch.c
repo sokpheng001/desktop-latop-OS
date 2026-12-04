@@ -46,6 +46,54 @@ u64 arch_random_seed(const char **source)
 	return (u64)hi << 32 | lo;
 }
 
+/* CPUID leaf 7, subleaf 0, EBX bit 18: RDSEED (Intel SDM Vol. 1, 7.3.17.2). */
+#define CPUID7_EBX_RDSEED (1u << 18)
+/* RDSEED may run dry for a while: Intel suggests retrying with a pause between. */
+#define RDSEED_TRIES	  100
+
+bool arch_random_strong(u64 *value, const char **source)
+{
+	u32 eax = 0, ebx, ecx = 0, edx;
+	u8 ok;
+
+	__asm__ volatile("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
+	u32 max_leaf = eax;
+
+	if (max_leaf >= 7) {
+		eax = 7;
+		ecx = 0;
+		__asm__ volatile("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
+		if (ebx & CPUID7_EBX_RDSEED) {
+			/* RDSEED: straight from the entropy source (full entropy). */
+			for (int i = 0; i < RDSEED_TRIES; i++) {
+				__asm__ volatile("rdseed %0; setc %1"
+						 : "=r"(*value), "=qm"(ok)
+						 :
+						 : "cc");
+				if (ok) {
+					*source = "RDSEED";
+					return true;
+				}
+				__asm__ volatile("pause");
+			}
+		}
+	}
+	eax = 1;
+	ecx = 0;
+	__asm__ volatile("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
+	if (ecx & CPUID1_ECX_RDRAND) {
+		/* RDRAND: the CPU's generator, reseeded from the same source. */
+		for (int i = 0; i < RDRAND_TRIES; i++) {
+			__asm__ volatile("rdrand %0; setc %1" : "=r"(*value), "=qm"(ok) : : "cc");
+			if (ok) {
+				*source = "RDRAND";
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 void arch_irq_enable(void)
 {
 	__asm__ volatile("sti" : : : "memory");

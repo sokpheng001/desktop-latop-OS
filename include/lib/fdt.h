@@ -57,6 +57,14 @@ int fdt_reserved_regions(const void *blob, struct fdt_mem_region *out, int max);
  */
 int fdt_find_compatible(const void *blob, const char *compat, struct fdt_device *out, int max);
 
+/*
+ * Find the property name of the /chosen node (spec 3.6), such as "rng-seed", the random
+ * seed a boot loader may pass. Returns a pointer to its value inside blob (so the
+ * caller can wipe a secret in place) and sets *len, or returns NULL if blob is not a
+ * valid DTB, has no such property, or is malformed before it is found.
+ */
+u8 *fdt_chosen_property(void *blob, const char *name, u32 *len);
+
 #endif /* !__ASSEMBLY__ */
 
 #endif /* OS001_LIB_FDT_H */

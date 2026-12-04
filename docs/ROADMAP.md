@@ -88,7 +88,8 @@ firmware (OVMF). No legacy BIOS.
 Policy in [SECURITY.md](SECURITY.md) §7: no RSA; NIST's post-quantum standards; every
 algorithm written from its standard and checked against independent test vectors.
 - [x] SHA-3 and SHAKE (FIPS 202): Keccak-f[1600], the base of ML-KEM, ML-DSA and SLH-DSA
-- [ ] Kernel random number generator, seeded only from strong sources (RDSEED/RDRAND, RNDR, device tree seed, Pi 4 hardware RNG)
+- [x] Kernel random number generator (SHAKE256, key replaced after every request), seeded only from strong sources: RDSEED/RDRAND, RNDRRS/RNDR and the device tree seed; keys refused until 256 bits
+- [ ] Pi 4 hardware RNG as a seed source, so the Pi 4 can make keys
 - [ ] ML-KEM-1024 key establishment (FIPS 203)
 - [ ] ML-DSA-87 signatures (FIPS 204)
 - [ ] SLH-DSA signatures (FIPS 205); the loader checks the kernel's signature

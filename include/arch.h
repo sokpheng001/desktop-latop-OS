@@ -155,6 +155,14 @@ unsigned int arch_current_el(void);
  */
 u64 arch_random_seed(const char **source);
 
+/*
+ * One 64-bit value from the CPU's random number instruction, for seeding the kernel's
+ * random number generator (kernel/random_seed.c): the full-entropy form where the CPU
+ * has one (RDSEED, RNDRRS), else the generator form (RDRAND, RNDR). Sets *source to its
+ * name. Returns false if the CPU has none or it gave no value after a few tries.
+ */
+bool arch_random_strong(u64 *value, const char **source);
+
 #endif /* !__ASSEMBLY__ */
 
 #endif /* OS001_ARCH_H */

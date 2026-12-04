@@ -189,6 +189,28 @@ static void test_fdt(const char *path)
 	check(fdt_find_compatible(fdt_buf, "virtio", dev, 4) == 0,
 	      "FAIL fdt_find_compatible matches a prefix");
 
+	u32 len = 0;
+	u8 *seed = fdt_chosen_property(fdt_buf, "rng-seed", &len);
+
+	check(seed && len == 8 && seed[0] == 1 && seed[7] == 8,
+	      "FAIL fdt_chosen_property: /chosen/rng-seed not found (or another node's taken)");
+	check(!fdt_chosen_property(fdt_buf, "kaslr-seed", &len),
+	      "FAIL fdt_chosen_property takes a property of a child of /chosen");
+	check(!fdt_chosen_property(fdt_buf, "rng-see", &len) &&
+		  !fdt_chosen_property(fdt_buf, "rng-seed-x", &len),
+	      "FAIL fdt_chosen_property matches a prefix or a longer name");
+	if (seed) {
+		/* The pointer is into the blob: wiping through it wipes the tree's copy. */
+		for (u32 i = 0; i < len; i++)
+			seed[i] = 0;
+		u8 *again = fdt_chosen_property(fdt_buf, "rng-seed", &len);
+
+		check(again == seed && again[0] == 0 && again[7] == 0,
+		      "FAIL fdt_chosen_property: wiping the seed did not reach the tree");
+	}
+	check(!fdt_chosen_property(fdt_buf + 4, "rng-seed", &len),
+	      "FAIL fdt_chosen_property accepts an invalid tree");
+
 	/* A damaged header must be rejected, not parsed. */
 	fdt_buf[0] ^= 0xff;
 	check(!fdt_valid(fdt_buf), "FAIL fdt_valid accepts a bad magic");

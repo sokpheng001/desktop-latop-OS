@@ -8,7 +8,8 @@
  * device_type, nested reg properties that must not be taken as RAM, and two
  * memory reservation block entries. For device lookup: virtio,mmio nodes at the root,
  * one disabled, one on a bus with 32-bit cells, listed second in its compatible
- * property and with a child node of its own.
+ * property and with a child node of its own. For /chosen: a random seed, the same
+ * property in a node that is not /chosen and in a child of /chosen (neither may match).
  */
 
 /dts-v1/;
@@ -19,6 +20,19 @@
 / {
 	#address-cells = <2>;
 	#size-cells = <2>;
+
+	notchosen {
+		rng-seed = [ee ee];
+	};
+
+	chosen {
+		bootargs = "quiet";
+		rng-seed = [01 02 03 04 05 06 07 08];
+
+		inner {
+			kaslr-seed = [aa bb];
+		};
+	};
 
 	cpus {
 		#address-cells = <1>;

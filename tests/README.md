@@ -41,6 +41,16 @@ rejected as a whole: a partition past the usable area or ending before it starts
 partitions, 4 billion entries, an entry array inside the usable area, a header larger than a
 sector and 64-byte entries.
 
+## Random number generator tests: `random_test.sh`
+
+Builds the kernel's random number generator (`kernel/random.c`) with SHA-3 for the development
+machine. Key requests must be refused, with the buffer zeroed, until 256 bits of entropy are
+credited, and allowed from then on; a source is credited at most 8 bits per byte; two requests
+never give the same output; input with no credit must still change the output. The outputs for
+fixed inputs are then recomputed from the construction described in `kernel/random.c` with
+Python's hashlib, an independent SHAKE256, which also checks that the key is replaced after
+every request.
+
 ## Font and console tests: `fbcon_test.sh`
 
 Builds the font (`lib/font.c`) and the text console (`kernel/fbcon.c`) for the development

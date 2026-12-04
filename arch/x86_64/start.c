@@ -27,6 +27,7 @@
 #include "hardening.h"
 #include "heap.h"
 #include "irq.h"
+#include "random.h"
 #include "block.h"
 #include "drivers/ahci.h"
 #include "drivers/i8042.h"
@@ -502,7 +503,6 @@ void x86_start(const struct boot_info *bi)
 	console_init();
 	kprintf("\n%s %s\n", OS001_NAME, OS001_VERSION);
 	kprintf("Board:  pc (x86_64, UEFI)\n");
-	kprintf("Harden: stack canary from %s\n", canary);
 	x86_cpu_init();
 	kprintf("CPU:    own GDT, TSS and IDT loaded; CPU exceptions are reported\n");
 	x86_syscall_init();
@@ -550,6 +550,7 @@ void x86_start(const struct boot_info *bi)
 		kprintf("Screen: none from UEFI\n");
 	x86_mem_init(bi);
 	x86_mmu_init(bi);
+	random_init(NULL, canary);
 	heap_init();
 	thread_init();
 	screen_init(bi);

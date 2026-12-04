@@ -107,7 +107,8 @@ Status: **Protected**: in place and tested. **Partial**: in place with a known l
 | Attack | What OS-001 does | Status |
 |---|---|---|
 | Replaced loader or kernel (bootkit) | The loader checks the kernel's ELF headers | Gap: Secure Boot signing, and later measured boot (TPM) |
-| Guessable secrets (stack canary) | The CPU's random instruction where it exists (RDRAND on x86_64, RNDR on Armv8.5) | Partial: the Cortex-A72 and older x86 CPUs fall back to the cycle counter, reported at boot as `counter (weak)`. Next: the device tree's `rng-seed`/`kaslr-seed` and the Pi 4's hardware RNG |
+| Guessable secrets (stack canary) | The CPU's random instruction where it exists (RDRAND on x86_64, RNDR on Armv8.5) | Partial: the Cortex-A72 and older x86 CPUs fall back to the cycle counter, reported at boot as `counter (weak)` |
+| Guessable keys (weak random numbers) | The kernel's random number generator (`kernel/random.c`): a 256-bit key turned into output by SHAKE256, replaced after every request so a later memory leak cannot reveal earlier outputs. Seeded at boot only from sources that cannot be predicted: RDSEED/RDRAND, RNDRRS/RNDR, and the boot loader's `/chosen/rng-seed`, which is wiped from the Device Tree after use. Keys are refused until 256 bits are credited, and the boot report says which | Protected on `virt` (device tree seed) and PCs with RDSEED or RDRAND. Gap: the Pi 4 under QEMU and CPUs without a random instruction have no strong source (keys refused); next, the Pi 4's hardware RNG | `random_test` (rules; output recomputed with hashlib); `lib_test` (`/chosen` lookup); the `Random:` line on every board |
 
 ## 7. Cryptography: post-quantum from the start
 
@@ -147,8 +148,8 @@ Rules for the implementation:
 
 ## Gaps, in suggested order
 
-1. Strong boot entropy on ARM (device tree seed, Pi 4 RNG), and a kernel random number
-   generator for everything that needs secrets, keys included.
+1. Strong boot entropy on the Pi 4 (its hardware RNG); the kernel random number generator
+   and the device tree seed are done.
 2. Guard pages below thread stacks.
 3. A "who may message whom" IPC permission.
 4. Copy-in of system call data, before SMP.

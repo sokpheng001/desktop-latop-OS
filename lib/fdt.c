@@ -383,3 +383,78 @@ int fdt_find_compatible(const void *blob, const char *compat, struct fdt_device 
 		}
 	}
 }
+
+/* True if the NUL-terminated string at b[off] (which must end before total) is name. */
+static bool name_at(const u8 *b, u32 off, u32 total, const char *name)
+{
+	u32 i = 0;
+
+	for (; off + i < total && name[i] && b[off + i] == (u8)name[i]; i++)
+		;
+	return off + i < total && name[i] == '\0' && b[off + i] == 0;
+}
+
+u8 *fdt_chosen_property(void *blob, const char *name, u32 *len)
+{
+	if (!fdt_valid(blob))
+		return NULL;
+
+	u8 *b = blob;
+	u32 total = be32(b + FDT_HDR_TOTALSIZE);
+	u32 pos = be32(b + FDT_HDR_OFF_STRUCT);
+	u32 strings = be32(b + FDT_HDR_OFF_STRINGS);
+	int depth = 0;
+	bool in_chosen = false;
+
+	if (strings >= total)
+		return NULL;
+	for (;;) {
+		if (pos + CELL_SIZE > total || pos + CELL_SIZE < pos)
+			return NULL;
+		u32 token = be32(b + pos);
+
+		pos += CELL_SIZE;
+		switch (token) {
+		case FDT_BEGIN_NODE: {
+			u32 nlen = 0;
+
+			while (pos + nlen < total && b[pos + nlen])
+				nlen++;
+			if (pos + nlen >= total)
+				return NULL;
+			depth++;
+			/* /chosen has no unit address (spec 3.6). */
+			if (depth == 2)
+				in_chosen = str_eq((const char *)(b + pos), "chosen");
+			pos = align4(pos + nlen + 1);
+			break;
+		}
+		case FDT_END_NODE:
+			if (depth == 0)
+				return NULL;
+			if (depth == 2 && in_chosen)
+				return NULL; /* /chosen ended without it */
+			depth--;
+			break;
+		case FDT_PROP: {
+			if (pos + 2 * CELL_SIZE > total)
+				return NULL;
+			u32 plen = be32(b + pos);
+			u32 nameoff = be32(b + pos + CELL_SIZE);
+
+			if (nameoff >= total - strings || plen > total - pos - 2 * CELL_SIZE)
+				return NULL;
+			if (depth == 2 && in_chosen && name_at(b, strings + nameoff, total, name)) {
+				*len = plen;
+				return b + pos + 2 * CELL_SIZE;
+			}
+			pos = align4(pos + 2 * CELL_SIZE + plen);
+			break;
+		}
+		case FDT_NOP:
+			break;
+		default: /* FDT_END or a bad token */
+			return NULL;
+		}
+	}
+}
