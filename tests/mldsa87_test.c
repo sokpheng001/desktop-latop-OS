@@ -5,8 +5,11 @@
  *
  * Host tests for ML-DSA-87 (lib/mldsa87.c) against NIST's ACVP test vectors
  * (tests/vectors/mldsa87.txt, given as the argument): key generation must give exactly
- * NIST's public and private keys for each seed. Also checks that the private key's
- * secret parts stay within their ranges and that different seeds give different keys.
+ * NIST's public and private keys for each seed, and signing (deterministic, hedged, and
+ * Sign_internal) exactly NIST's signatures. Also checks that the private key's secret
+ * parts stay within their ranges, that different seeds give different keys, that a
+ * signature's z and hints are well formed, that different random values give different
+ * signatures, and that a context string over 255 bytes is refused.
  */
 
 #include "lib/mldsa.h"
@@ -22,6 +25,8 @@ int close(int fd);
 #define HOST_O_RDONLY 0
 #define VECTORS_MAX   (1024 * 1024)
 #define KEYGEN_CASES  10
+#define SIGN_CASES    10
+#define MSG_MAX	      16384
 
 static int failures;
 
@@ -76,7 +81,7 @@ static bool line_is(const char *line, const char *word)
 	return *line == ' ';
 }
 
-static int keygen_cases;
+static int keygen_cases, sign_cases;
 
 /* The private key's s1 and s2 (3 bits per coefficient, stored as eta - w) must lie in
  * [-eta, eta], so every stored value is at most 2 eta = 4 (FIPS 204, 7.2). */
@@ -111,6 +116,24 @@ static void run_vector(const char *line)
 		      "NIST keygen vector: wrong private key");
 		check(secrets_in_range(sk), "a private key's s1 or s2 is out of range");
 		keygen_cases++;
+	} else if (line_is(line, "sign") || line_is(line, "signi")) {
+		static u8 msg[MSG_MAX], ctx[256], rnd[64], want[MLDSA87_SIG_BYTES + 1],
+		    sig[MLDSA87_SIG_BYTES];
+		bool external = line[4] == ' ';
+		long msg_len = field(line, 4, msg, MSG_MAX);
+		long ctx_len = external ? field(line, 5, ctx, sizeof(ctx)) : 0;
+		bool ok = field(line, 2, sk, MAX) == MLDSA87_SK_BYTES &&
+			  field(line, 3, rnd, 64) == MLDSA87_RND_BYTES && msg_len >= 0 &&
+			  ctx_len >= 0 &&
+			  field(line, external ? 6 : 5, want, sizeof(want)) == MLDSA87_SIG_BYTES;
+		int rc = external
+			     ? mldsa87_sign(sig, sk, msg, (usize)msg_len, ctx, (usize)ctx_len, rnd)
+			     : mldsa87_sign_internal(sig, sk, msg, (usize)msg_len, rnd);
+
+		check(ok && rc == 0 && bytes_equal(sig, want, MLDSA87_SIG_BYTES),
+		      external ? "NIST signing vector: wrong signature"
+			       : "NIST internal signing vector: wrong signature");
+		sign_cases++;
 	} else {
 		check(false, "unknown line in the vector file");
 	}
@@ -139,7 +162,8 @@ static void test_vectors(const char *path)
 			run_vector(line);
 		line = *end ? end + 1 : end;
 	}
-	check(keygen_cases == KEYGEN_CASES, "the vector file does not hold the expected cases");
+	check(keygen_cases == KEYGEN_CASES && sign_cases == SIGN_CASES,
+	      "the vector file does not hold the expected cases");
 }
 
 /* Seeds differing in one bit give unrelated keys. */
@@ -158,9 +182,53 @@ static void test_seeds(void)
 	      "a private key's s1 or s2 is out of range");
 }
 
+/* Signatures made here: z within gamma1 - beta, the hints a valid HintBitPack encoding
+ * with at most omega ones; another random value gives another signature, the same one
+ * the same signature; a context string over 255 bytes is refused. */
+static void test_signing(void)
+{
+	static u8 pk[MLDSA87_PK_BYTES], sk[MLDSA87_SK_BYTES], sig1[MLDSA87_SIG_BYTES],
+	    sig2[MLDSA87_SIG_BYTES], ctx[256];
+	static struct mldsa_poly h[8];
+	u8 xi[32] = {1}, rnd[32] = {2}, msg[3] = {'a', 'b', 'c'};
+	struct mldsa_poly z;
+
+	mldsa87_keygen(pk, sk, xi);
+	for (int round = 0; round < 8; round++) {
+		rnd[0] = (u8)round;
+		check(mldsa87_sign(sig1, sk, msg, 3, ctx, 13, rnd) == 0, "signing failed");
+		for (int s = 0; s < 7; s++) {
+			mldsa_bit_unpack(&z, sig1 + 64 + s * 640, 1u << 19, 20);
+			for (int i = 0; i < MLDSA_N; i++) {
+				u32 x = z.c[i], mag = x <= (MLDSA_Q - 1) / 2 ? x : MLDSA_Q - x;
+
+				if (mag >= (1u << 19) - 120) {
+					check(false, "a signature's z is out of range");
+					s = 7;
+					break;
+				}
+			}
+		}
+		check(mldsa_hint_unpack(h, sig1 + 64 + 7 * 640, 8, 75) == 0,
+		      "a signature's hints are malformed");
+		check(mldsa87_sign(sig2, sk, msg, 3, ctx, 13, rnd) == 0 &&
+			  bytes_equal(sig1, sig2, MLDSA87_SIG_BYTES),
+		      "the same random value gave another signature");
+		rnd[1] ^= 1;
+		check(mldsa87_sign(sig2, sk, msg, 3, ctx, 13, rnd) == 0 &&
+			  !bytes_equal(sig1, sig2, 64),
+		      "another random value gave the same signature");
+		rnd[1] ^= 1;
+	}
+	check(mldsa87_sign(sig1, sk, msg, 3, ctx, 255, rnd) == 0, "a 255-byte context was refused");
+	check(mldsa87_sign(sig1, sk, msg, 3, ctx, 256, rnd) == -1,
+	      "a 256-byte context was accepted");
+}
+
 int main(int argc, char **argv)
 {
 	test_seeds();
+	test_signing();
 	if (argc > 1)
 		test_vectors(argv[1]);
 	else
@@ -169,7 +237,8 @@ int main(int argc, char **argv)
 		printf("mldsa87_test: %d failure(s)\n", failures);
 		return 1;
 	}
-	printf("mldsa87_test: all passed, with %d NIST ML-DSA-87 key generation vectors\n",
-	       keygen_cases);
+	printf("mldsa87_test: all passed, with %d NIST ML-DSA-87 key generation and %d "
+	       "signing vectors\n",
+	       keygen_cases, sign_cases);
 	return 0;
 }

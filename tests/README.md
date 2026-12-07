@@ -83,8 +83,12 @@ implementation of the same FIPS 204 algorithms.
 
 Builds ML-DSA-87 (`lib/mldsa87.c` with `lib/mldsa.c` and SHA-3) for the development machine.
 Key generation must give exactly the public and private keys of 10 cases from NIST's ACVP test
-files (`tests/vectors/mldsa87.txt`); the private key's s1 and s2 must lie in [-2, 2], and seeds
-differing in one bit must give different keys.
+files (`tests/vectors/mldsa87.txt`), and signing exactly the signatures of 10 more
+(deterministic, hedged, and Sign_internal). The private key's s1 and s2 must lie in [-2, 2], and
+seeds differing in one bit must give different keys. Signatures made here must have z within
+gamma1 - beta and a valid hint encoding; the same random value must give the same signature and
+another one a different signature; a context string of 255 bytes is accepted and one of 256
+refused.
 
 ## Font and console tests: `fbcon_test.sh`
 
