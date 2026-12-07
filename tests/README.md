@@ -88,7 +88,10 @@ files (`tests/vectors/mldsa87.txt`), and signing exactly the signatures of 10 mo
 seeds differing in one bit must give different keys. Signatures made here must have z within
 gamma1 - beta and a valid hint encoding; the same random value must give the same signature and
 another one a different signature; a context string of 255 bytes is accepted and one of 256
-refused.
+refused. Verification must give NIST's verdict on 13 more cases (valid signatures, and modified
+messages, c~, z and hints). A signature made here must verify, and must not verify after any
+change: the message, the context, the key, one bit anywhere in the signature, a z coefficient at
+gamma1 - beta, non-zero hint padding or a hint count past omega.
 
 ## Font and console tests: `fbcon_test.sh`
 

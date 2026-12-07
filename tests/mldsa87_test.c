@@ -5,11 +5,14 @@
  *
  * Host tests for ML-DSA-87 (lib/mldsa87.c) against NIST's ACVP test vectors
  * (tests/vectors/mldsa87.txt, given as the argument): key generation must give exactly
- * NIST's public and private keys for each seed, and signing (deterministic, hedged, and
- * Sign_internal) exactly NIST's signatures. Also checks that the private key's secret
+ * NIST's public and private keys for each seed, signing (deterministic, hedged, and
+ * Sign_internal) exactly NIST's signatures, and verification NIST's verdict on valid and
+ * modified signatures and messages. Also checks that the private key's secret
  * parts stay within their ranges, that different seeds give different keys, that a
  * signature's z and hints are well formed, that different random values give different
- * signatures, and that a context string over 255 bytes is refused.
+ * signatures, and that a context string over 255 bytes is refused. Signatures made here
+ * must verify, and fail after any change: to the message, the context, any part of the
+ * signature (c~, z, hints), a malformed hint encoding or a z out of range.
  */
 
 #include "lib/mldsa.h"
@@ -26,6 +29,7 @@ int close(int fd);
 #define VECTORS_MAX   (1024 * 1024)
 #define KEYGEN_CASES  10
 #define SIGN_CASES    10
+#define VERIFY_CASES  13
 #define MSG_MAX	      16384
 
 static int failures;
@@ -81,7 +85,7 @@ static bool line_is(const char *line, const char *word)
 	return *line == ' ';
 }
 
-static int keygen_cases, sign_cases;
+static int keygen_cases, sign_cases, verify_cases;
 
 /* The private key's s1 and s2 (3 bits per coefficient, stored as eta - w) must lie in
  * [-eta, eta], so every stored value is at most 2 eta = 4 (FIPS 204, 7.2). */
@@ -134,6 +138,28 @@ static void run_vector(const char *line)
 		      external ? "NIST signing vector: wrong signature"
 			       : "NIST internal signing vector: wrong signature");
 		sign_cases++;
+	} else if (line_is(line, "verify") || line_is(line, "verifyi")) {
+		static u8 msg[MSG_MAX], ctx[256], sig[MLDSA87_SIG_BYTES + 1];
+		bool external = line[6] == ' ';
+		const char *p = line + (external ? 7 : 8);
+
+		while (*p && *p != ' ')
+			p++; /* the case number */
+		bool pass = p[0] == ' ' && p[1] == '1' && p[2] == ' ';
+		long msg_len = field(line, 4, msg, MSG_MAX);
+		long ctx_len = external ? field(line, 5, ctx, sizeof(ctx)) : 0;
+		bool ok = p[0] == ' ' && (p[1] == '0' || p[1] == '1') && p[2] == ' ' &&
+			  field(line, 3, pk, MLDSA87_PK_BYTES) == MLDSA87_PK_BYTES &&
+			  msg_len >= 0 && ctx_len >= 0 &&
+			  field(line, external ? 6 : 5, sig, sizeof(sig)) == MLDSA87_SIG_BYTES;
+		bool valid = external
+				 ? mldsa87_verify(pk, msg, (usize)msg_len, ctx, (usize)ctx_len, sig)
+				 : mldsa87_verify_internal(pk, msg, (usize)msg_len, sig);
+
+		check(ok && valid == pass,
+		      external ? "NIST verification vector: wrong verdict"
+			       : "NIST internal verification vector: wrong verdict");
+		verify_cases++;
 	} else {
 		check(false, "unknown line in the vector file");
 	}
@@ -162,7 +188,8 @@ static void test_vectors(const char *path)
 			run_vector(line);
 		line = *end ? end + 1 : end;
 	}
-	check(keygen_cases == KEYGEN_CASES && sign_cases == SIGN_CASES,
+	check(keygen_cases == KEYGEN_CASES && sign_cases == SIGN_CASES &&
+		  verify_cases == VERIFY_CASES,
 	      "the vector file does not hold the expected cases");
 }
 
@@ -221,14 +248,71 @@ static void test_signing(void)
 		rnd[1] ^= 1;
 	}
 	check(mldsa87_sign(sig1, sk, msg, 3, ctx, 255, rnd) == 0, "a 255-byte context was refused");
+	check(mldsa87_verify(pk, msg, 3, ctx, 255, sig1), "a 255-byte context does not verify");
 	check(mldsa87_sign(sig1, sk, msg, 3, ctx, 256, rnd) == -1,
 	      "a 256-byte context was accepted");
+	check(!mldsa87_verify(pk, msg, 3, ctx, 256, sig1),
+	      "verification accepted a 256-byte context");
+}
+
+/* A signature made here verifies; any change makes it invalid. */
+static void test_verification(void)
+{
+	static u8 pk[MLDSA87_PK_BYTES], sk[MLDSA87_SK_BYTES], sig[MLDSA87_SIG_BYTES],
+	    bad[MLDSA87_SIG_BYTES], pk2[MLDSA87_PK_BYTES], sk2[MLDSA87_SK_BYTES];
+	u8 xi[32] = {3}, rnd[32] = {4}, msg[5] = {'h', 'e', 'l', 'l', 'o'},
+	   ctx[3] = {'o', 's', '1'};
+	const int H = 64 + 7 * 640; /* the hint encoding */
+
+	mldsa87_keygen(pk, sk, xi);
+	check(mldsa87_sign(sig, sk, msg, 5, ctx, 3, rnd) == 0, "signing failed");
+	check(mldsa87_verify(pk, msg, 5, ctx, 3, sig), "a valid signature does not verify");
+	check(!mldsa87_verify(pk, msg, 4, ctx, 3, sig), "a shortened message verifies");
+	msg[0] ^= 1;
+	check(!mldsa87_verify(pk, msg, 5, ctx, 3, sig), "a changed message verifies");
+	msg[0] ^= 1;
+	check(!mldsa87_verify(pk, msg, 5, ctx, 2, sig), "another context verifies");
+	check(!mldsa87_verify(pk, msg, 5, NULL, 0, sig), "an empty context verifies");
+	check(!mldsa87_verify_internal(pk, msg, 5, sig),
+	      "the internal form verifies an external signature");
+	xi[0] = 5;
+	mldsa87_keygen(pk2, sk2, xi);
+	check(!mldsa87_verify(pk2, msg, 5, ctx, 3, sig), "another key verifies the signature");
+
+	/* one bit flipped anywhere in c~, z or the hint positions and counts */
+	for (int pos = 0; pos < MLDSA87_SIG_BYTES; pos += 37) {
+		for (int i = 0; i < MLDSA87_SIG_BYTES; i++)
+			bad[i] = sig[i];
+		bad[pos] ^= (u8)(1u << (pos % 8));
+		check(!mldsa87_verify(pk, msg, 5, ctx, 3, bad), "a changed signature verifies");
+	}
+	/* a z coefficient at gamma1 - beta (packed as gamma1 - z) */
+	struct mldsa_poly z;
+
+	for (int i = 0; i < MLDSA87_SIG_BYTES; i++)
+		bad[i] = sig[i];
+	mldsa_bit_unpack(&z, bad + 64, 1u << 19, 20);
+	z.c[0] = (1u << 19) - 120;
+	mldsa_bit_pack(bad + 64, &z, 1u << 19, 20);
+	check(!mldsa87_verify(pk, msg, 5, ctx, 3, bad), "a z at gamma1 - beta verifies");
+	/* malformed hints: non-zero padding after the last position */
+	for (int i = 0; i < MLDSA87_SIG_BYTES; i++)
+		bad[i] = sig[i];
+	check(bad[H + 75 + 7] < 75, "the test signature uses every hint position");
+	bad[H + 74] = 1;
+	check(!mldsa87_verify(pk, msg, 5, ctx, 3, bad), "non-zero hint padding verifies");
+	/* malformed hints: a count past omega */
+	for (int i = 0; i < MLDSA87_SIG_BYTES; i++)
+		bad[i] = sig[i];
+	bad[H + 75 + 7] = 76;
+	check(!mldsa87_verify(pk, msg, 5, ctx, 3, bad), "a hint count past omega verifies");
 }
 
 int main(int argc, char **argv)
 {
 	test_seeds();
 	test_signing();
+	test_verification();
 	if (argc > 1)
 		test_vectors(argv[1]);
 	else
@@ -237,8 +321,8 @@ int main(int argc, char **argv)
 		printf("mldsa87_test: %d failure(s)\n", failures);
 		return 1;
 	}
-	printf("mldsa87_test: all passed, with %d NIST ML-DSA-87 key generation and %d "
-	       "signing vectors\n",
-	       keygen_cases, sign_cases);
+	printf("mldsa87_test: all passed, with %d NIST ML-DSA-87 key generation, %d signing "
+	       "and %d verification vectors\n",
+	       keygen_cases, sign_cases, verify_cases);
 	return 0;
 }

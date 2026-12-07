@@ -81,6 +81,11 @@ void mldsa_bit_unpack(struct mldsa_poly *w, const u8 *in, u32 b, u32 bits);
 void mldsa_hint_pack(u8 *y, const struct mldsa_poly *h, u32 k, u32 omega);
 int mldsa_hint_unpack(struct mldsa_poly *h, const u8 *y, u32 k, u32 omega);
 
+/* The same in parts, to unpack one polynomial at a time: whether the encoding is well
+ * formed, and polynomial i of an encoding already found well formed. */
+bool mldsa_hint_valid(const u8 *y, u32 k, u32 omega);
+void mldsa_hint_row(struct mldsa_poly *h, const u8 *y, u32 i, u32 omega);
+
 /*
  * Sampling (7.3). RejNTTPoly (Algorithm 30) for ExpandA's entry A[r][s] from
  * SHAKE128(rho || s || r). RejBoundedPoly (Algorithm 31) for ExpandS from

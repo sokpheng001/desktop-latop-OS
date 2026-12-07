@@ -114,7 +114,7 @@ Status: **Protected**: in place and tested. **Partial**: in place with a known l
 
 OS-001 has no encryption yet. When it gets some, it is post-quantum from the first
 line. Progress is tracked in [ROADMAP.md](ROADMAP.md) ("Post-quantum cryptography"); SHA-3 and
-SHAKE (FIPS 202, `lib/sha3.c`), which all three post-quantum standards are built on, are done, and so are the kernel random number generator (`kernel/random.c`) and ML-KEM-1024 key establishment (`lib/mlkem.c`, `lib/mlkem1024.c`, constant time, matching NIST's test vectors), and ML-DSA's building blocks (`lib/mldsa.c`: arithmetic, sampling, encoding) with ML-DSA-87 key generation and signing (`lib/mldsa87.c`, matching NIST's test vectors); ML-DSA-87 verification comes next. Data an attacker records today could be decrypted once large quantum computers exist
+SHAKE (FIPS 202, `lib/sha3.c`), which all three post-quantum standards are built on, are done, and so are the kernel random number generator (`kernel/random.c`) and ML-KEM-1024 key establishment (`lib/mlkem.c`, `lib/mlkem1024.c`, constant time, matching NIST's test vectors), and ML-DSA's building blocks (`lib/mldsa.c`: arithmetic, sampling, encoding) with ML-DSA-87 signatures (`lib/mldsa87.c`: key generation, signing and verification, matching NIST's test vectors; signatures are checked as untrusted input); SLH-DSA comes after Phase 8. Data an attacker records today could be decrypted once large quantum computers exist
 ("harvest now, decrypt later"), and the RSA and elliptic-curve algorithms in use today would
 fall to them. So OS-001 uses NIST's post-quantum standards (published August 2024) wherever
 public-key cryptography is needed:

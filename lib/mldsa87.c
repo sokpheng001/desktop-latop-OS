@@ -19,6 +19,10 @@
  * checks and hints) instead of being stored. The rejection checks look at every
  * coefficient and decide once per try, so their timing does not show which coefficient
  * failed; tries that are rejected reveal nothing, as FIPS 204 intends (3.6.3).
+ *
+ * Verification works on public data only. It checks the signature's encoding first
+ * (hints, z), then recomputes w1' row by row with only NTT(z) stored; it needs about
+ * 14 KiB of stack, like signing.
  */
 
 #include "lib/mldsa.h"
@@ -309,4 +313,94 @@ int mldsa87_sign(u8 sig[MLDSA87_SIG_BYTES], const u8 sk[MLDSA87_SK_BYTES], const
 	sha3_squeeze(&c, mu, MU_BYTES);
 	sha3_wipe(&c);
 	return sign_mu(sig, sk, mu, rnd);
+}
+
+/* Verify_internal (Algorithm 8) from mu = H(H(pk, 64) || M', 64). */
+static bool verify_mu(const u8 pk[MLDSA87_PK_BYTES], const u8 mu[MU_BYTES],
+		      const u8 sig[MLDSA87_SIG_BYTES])
+{
+	struct sha3_ctx c;
+	u8 w1_bytes[32 * W1_BITS], c_tilde[CT_BYTES];
+	struct mldsa_poly z_hat[L], c_hat, w, a, h;
+	const u8 *rho = pk;
+	u32 bad = 0;
+
+	/* sigDecode (Algorithm 27): a malformed hint encoding is an invalid signature */
+	if (!mldsa_hint_valid(sig + SIG_H, K, OMEGA))
+		return false;
+	for (u32 s = 0; s < L; s++) {
+		mldsa_bit_unpack(&z_hat[s], sig + SIG_Z + s * Z_BYTES, GAMMA1, Z_BITS);
+		bad |= norm_at_least(&z_hat[s], GAMMA1 - BETA);
+		mldsa_ntt(&z_hat[s]);
+	}
+	if (bad)
+		return false;
+
+	mldsa_sample_in_ball(&c_hat, sig, CT_BYTES, TAU);
+	mldsa_ntt(&c_hat);
+
+	/* w'_Approx = NTT^-1(A * NTT(z) - NTT(c) * NTT(t1 * 2^d)), w1' = UseHint(h, w'_Approx),
+	 * c~' = H(mu || w1Encode(w1'), 64), row by row */
+	shake256_init(&c);
+	sha3_absorb(&c, mu, MU_BYTES);
+	for (u8 r = 0; r < K; r++) {
+		row_times(&w, &a, rho, r, z_hat);
+		mldsa_simple_bit_unpack(&a, pk + 32 + r * T1_BYTES, T1_BITS);
+		for (u32 i = 0; i < MLDSA_N; i++)
+			a.c[i] <<= MLDSA_D; /* t1 * 2^d < 2^23 < q */
+		mldsa_ntt(&a);
+		mldsa_multiply_ntt(&a, &a, &c_hat);
+		mldsa_sub(&w, &w, &a);
+		mldsa_ntt_inverse(&w);
+		mldsa_hint_row(&h, sig + SIG_H, r, OMEGA);
+		for (u32 i = 0; i < MLDSA_N; i++)
+			a.c[i] = mldsa_use_hint(h.c[i], w.c[i], GAMMA2);
+		mldsa_simple_bit_pack(w1_bytes, &a, W1_BITS);
+		sha3_absorb(&c, w1_bytes, sizeof(w1_bytes));
+	}
+	sha3_squeeze(&c, c_tilde, CT_BYTES);
+	sha3_wipe(&c);
+
+	for (u32 i = 0; i < CT_BYTES; i++)
+		bad |= c_tilde[i] ^ sig[i];
+	return bad == 0;
+}
+
+/* mu = H(tr || pieces..., 64) with tr = H(pk, 64) */
+static void verify_message_hash(u8 mu[MU_BYTES], const u8 pk[MLDSA87_PK_BYTES], const u8 *prefix,
+				usize prefix_len, const u8 *ctx, usize ctx_len, const u8 *msg,
+				usize msg_len)
+{
+	struct sha3_ctx c;
+	u8 tr[TR_BYTES];
+
+	shake256(tr, TR_BYTES, pk, MLDSA87_PK_BYTES);
+	shake256_init(&c);
+	sha3_absorb(&c, tr, TR_BYTES);
+	sha3_absorb(&c, prefix, prefix_len);
+	sha3_absorb(&c, ctx, ctx_len);
+	sha3_absorb(&c, msg, msg_len);
+	sha3_squeeze(&c, mu, MU_BYTES);
+	sha3_wipe(&c);
+}
+
+bool mldsa87_verify_internal(const u8 pk[MLDSA87_PK_BYTES], const u8 *m_prime, usize m_len,
+			     const u8 sig[MLDSA87_SIG_BYTES])
+{
+	u8 mu[MU_BYTES];
+
+	verify_message_hash(mu, pk, NULL, 0, NULL, 0, m_prime, m_len);
+	return verify_mu(pk, mu, sig);
+}
+
+bool mldsa87_verify(const u8 pk[MLDSA87_PK_BYTES], const u8 *msg, usize msg_len, const u8 *ctx,
+		    usize ctx_len, const u8 sig[MLDSA87_SIG_BYTES])
+{
+	u8 mu[MU_BYTES], prefix[2] = {0, (u8)ctx_len};
+
+	if (ctx_len > MLDSA87_CTX_MAX)
+		return false;
+	/* M' = 0 || |ctx| || ctx || M (Algorithm 3, pure verification) */
+	verify_message_hash(mu, pk, prefix, 2, ctx, ctx_len, msg, msg_len);
+	return verify_mu(pk, mu, sig);
 }

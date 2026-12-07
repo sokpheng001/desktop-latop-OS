@@ -97,7 +97,7 @@ algorithm written from its standard and checked against independent test vectors
 - [x] ML-DSA sampling and encoding: ExpandA, ExpandS, ExpandMask, SampleInBall, bit packing of keys and signatures
 - [x] ML-DSA-87 key generation (FIPS 204, Algorithm 6), checked against NIST's test vectors
 - [x] ML-DSA-87 signing (Algorithm 7, hedged with fresh randomness), checked against NIST's test vectors
-- [ ] ML-DSA-87 verification (Algorithm 8): NIST's valid and invalid signatures, and every malformed input rejected
+- [x] ML-DSA-87 verification (Algorithm 8): NIST's valid and invalid signatures, and every malformed input rejected
 
 ## Phase 8 — Most PCs and virtual machines (v0.8.0)
 Goal: the `pc` image boots on most x86_64 PCs and PC virtual machines, not only the first test

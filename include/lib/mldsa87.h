@@ -5,7 +5,7 @@
  *
  * ML-DSA-87 digital signatures (NIST FIPS 204, parameter set ML-DSA-87: k = 8, l = 7,
  * eta = 2, tau = 60, gamma1 = 2^19, gamma2 = (q - 1) / 32, omega = 75; security
- * category 5) (lib/mldsa87.c). Verification follows in a later step.
+ * category 5) (lib/mldsa87.c): key generation, signing and verification.
  *
  * The random seed for key generation and the random value for signing must come from a
  * strong random source (the kernel's random_key_bytes); this library does not choose
@@ -43,6 +43,18 @@ int mldsa87_sign(u8 sig[MLDSA87_SIG_BYTES], const u8 sk[MLDSA87_SK_BYTES], const
 /* ML-DSA.Sign_internal (Algorithm 7) on an already formatted message M'. */
 int mldsa87_sign_internal(u8 sig[MLDSA87_SIG_BYTES], const u8 sk[MLDSA87_SK_BYTES],
 			  const u8 *m_prime, usize m_len, const u8 rnd[MLDSA87_RND_BYTES]);
+
+/*
+ * ML-DSA.Verify (Algorithm 3): true only if sig is a valid signature of msg with the
+ * context string ctx under pk. Every part of the signature is untrusted input: a wrong
+ * length context, a malformed hint encoding or z out of range makes it invalid.
+ */
+bool mldsa87_verify(const u8 pk[MLDSA87_PK_BYTES], const u8 *msg, usize msg_len, const u8 *ctx,
+		    usize ctx_len, const u8 sig[MLDSA87_SIG_BYTES]);
+
+/* ML-DSA.Verify_internal (Algorithm 8) on an already formatted message M'. */
+bool mldsa87_verify_internal(const u8 pk[MLDSA87_PK_BYTES], const u8 *m_prime, usize m_len,
+			     const u8 sig[MLDSA87_SIG_BYTES]);
 
 #endif /* !__ASSEMBLY__ */
 

@@ -276,27 +276,42 @@ void mldsa_hint_pack(u8 *y, const struct mldsa_poly *h, u32 k, u32 omega)
 	}
 }
 
-int mldsa_hint_unpack(struct mldsa_poly *h, const u8 *y, u32 k, u32 omega)
+bool mldsa_hint_valid(const u8 *y, u32 k, u32 omega)
 {
 	u32 index = 0;
 
 	for (u32 i = 0; i < k; i++) {
-		for (u32 j = 0; j < MLDSA_N; j++)
-			h[i].c[j] = 0;
 		u32 end = y[omega + i];
 
 		if (end < index || end > omega)
-			return -1;
-		for (u32 first = index; index < end; index++) {
+			return false;
+		for (u32 first = index; index < end; index++)
 			/* positions strictly increasing within one polynomial */
 			if (index > first && y[index - 1] >= y[index])
-				return -1;
-			h[i].c[y[index]] = 1;
-		}
+				return false;
 	}
 	for (; index < omega; index++)
 		if (y[index] != 0)
-			return -1;
+			return false;
+	return true;
+}
+
+void mldsa_hint_row(struct mldsa_poly *h, const u8 *y, u32 i, u32 omega)
+{
+	u32 first = i == 0 ? 0 : y[omega + i - 1];
+
+	for (u32 j = 0; j < MLDSA_N; j++)
+		h->c[j] = 0;
+	for (u32 index = first; index < y[omega + i]; index++)
+		h->c[y[index]] = 1;
+}
+
+int mldsa_hint_unpack(struct mldsa_poly *h, const u8 *y, u32 k, u32 omega)
+{
+	if (!mldsa_hint_valid(y, k, omega))
+		return -1;
+	for (u32 i = 0; i < k; i++)
+		mldsa_hint_row(&h[i], y, i, omega);
 	return 0;
 }
 
