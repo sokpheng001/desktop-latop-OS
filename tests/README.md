@@ -73,7 +73,8 @@ below q against versions written straight from Algorithms 35 and 36, including t
 ranges; UseHint(MakeHint(z, r), r) must equal HighBits(r + z) for random r and small z. The
 reduction mod q is checked on edge cases and a million random products; NTT round trips,
 multiplication in NTT form against schoolbook multiplication mod X^256 + 1. Bit packing must
-round-trip for every range ML-DSA uses; hint packing must give the layout of Algorithm 20 on a
+round-trip for every range ML-DSA uses; the norm bound check must pass a coefficient of
+magnitude bound - 1 and fail one of magnitude bound, positive or negative; hint packing must give the layout of Algorithm 20 on a
 known set, and each malformed hint encoding (non-zero padding, a decreasing count, a repeated or
 decreasing position, a count past omega) must be rejected on its own. The NTT, the samplers
 (RejNTTPoly, RejBoundedPoly, ExpandMask, SampleInBall) and BitPack are compared with a Python
@@ -91,7 +92,9 @@ another one a different signature; a context string of 255 bytes is accepted and
 refused. Verification must give NIST's verdict on 13 more cases (valid signatures, and modified
 messages, c~, z and hints). A signature made here must verify, and must not verify after any
 change: the message, the context, the key, one bit anywhere in the signature, a z coefficient at
-gamma1 - beta, non-zero hint padding or a hint count past omega.
+gamma1 - beta, non-zero hint padding or a hint count past omega. A signature of (no context,
+256 bytes || message) must not verify as (256-byte context, message), and 300 signatures of
+different messages must all verify.
 
 ## Font and console tests: `fbcon_test.sh`
 

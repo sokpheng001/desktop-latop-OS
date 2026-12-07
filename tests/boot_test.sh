@@ -275,12 +275,14 @@ for run in $RUNS; do
         ;;
     nvme)
         # pc only: an NVMe SSD (QEMU's nvme device) holding a copy of the boot disk image
-        # (make BOARD=pc image) must be reset, identified and read: its GPT checked (the
-        # partition entries span several pages, so reads cross the driver's data page)
-        # and the FAT32 volume in its partition mounted. The copy must stay unchanged:
+        # (make BOARD=pc image) must be reset, identified and read: its GPT checked and the
+        # FAT32 volume in its partition mounted. The copy must stay unchanged:
         # OVMF gets a variable store of its own (without one it keeps its variables in a
         # file on the EFI system partition, and it may boot from the SSD).
-        make_args="$make_args all image"
+        # The disk self-test kernel also reads it directly: multi-page reads must equal
+        # single-sector reads, and bad requests and writes must be refused.
+        make_args="$make_args KERNEL_TEST=disk all image"
+        build_dir="build/$board-test-disk"
         nvme_img="$LOG_DIR/nvme-$run.img"
         if [ -z "$OVMF_PAIR" ]; then
             echo "  FAIL    boot $run: no UEFI firmware with a separate variable store found"
@@ -296,7 +298,8 @@ for run in $RUNS; do
         expect=$(printf '%s\n' "$expect" "1b36:0010 NVMe" \
             "Disk:   nvme0: \"QEMU NVMe Ctrl\", 64 MiB in namespace 1, 512-byte sectors, read-only" \
             "Part:   nvme0: GPT with 1 partition" \
-            "FS:     FAT32 volume \"OS-001 BOOT\" on nvme0p1" "$(first_program_expect pc)")
+            "FS:     FAT32 volume \"OS-001 BOOT\" on nvme0p1" \
+            "Self-test: NVMe nvme0 reads OK, bad requests and writes refused")
         ;;
     image)
         # pc only: OVMF must boot the loader from the GPT disk image (make BOARD=pc image),

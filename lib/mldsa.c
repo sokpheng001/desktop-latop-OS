@@ -216,6 +216,21 @@ u32 mldsa_use_hint(u32 h, u32 r, u32 gamma2)
 	return r1;
 }
 
+u32 mldsa_norm_at_least(const struct mldsa_poly *w, u32 bound)
+{
+	u32 bad = 0;
+
+	for (u32 i = 0; i < MLDSA_N; i++) {
+		u32 x = w->c[i];
+		/* |x mod+- q|: x for x <= (q - 1) / 2, else q - x */
+		u32 big = (u32)((s32)((MLDSA_Q - 1) / 2 - x) >> 31);
+		u32 mag = (x & ~big) | ((MLDSA_Q - x) & big);
+
+		bad |= (u32)((s32)(bound - 1 - mag) >> 31);
+	}
+	return bad & 1u;
+}
+
 /* Encoding (7.1) */
 
 void mldsa_simple_bit_pack(u8 *out, const struct mldsa_poly *w, u32 bits)

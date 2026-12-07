@@ -59,6 +59,10 @@ u32 mldsa_make_hint(u32 z, u32 r, u32 gamma2);
 /* UseHint (Algorithm 40): the high bits of r corrected by the hint h (0 or 1). */
 u32 mldsa_use_hint(u32 h, u32 r, u32 gamma2);
 
+/* 1 if the infinity norm of w (coefficients taken mod+- q) is at least bound (1 <= bound
+ * <= (q - 1) / 2), looking at every coefficient without a branch (2.3). */
+u32 mldsa_norm_at_least(const struct mldsa_poly *w, u32 bound);
+
 /*
  * Encoding (FIPS 204, 7.1). Coefficients are packed least significant bit first, bits
  * per coefficient.

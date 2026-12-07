@@ -197,6 +197,36 @@ static void test_ntt(void)
 	check(poly_equal(&t, &f), "NTT round trip fails on coefficients q - 1");
 }
 
+/* The infinity norm check at its edges: a coefficient of magnitude bound - 1 passes and
+ * one of magnitude bound fails, positive or negative (q - x), at either end of the
+ * polynomial, for the bounds signing and verification use. */
+static void test_norm(void)
+{
+	static const u32 bounds[] = {
+	    1, 120, (1u << 19) - 120, (Q - 1) / 32 - 120, (Q - 1) / 32, (Q - 1) / 2};
+	struct mldsa_poly w;
+
+	for (u32 b = 0; b < sizeof(bounds) / sizeof(bounds[0]); b++) {
+		u32 bound = bounds[b];
+
+		for (int i = 0; i < MLDSA_N; i++)
+			w.c[i] = 0;
+		check(mldsa_norm_at_least(&w, bound) == 0, "norm: zero polynomial at the bound");
+		for (int pos = 0; pos < MLDSA_N; pos += MLDSA_N - 1) {
+			w.c[pos] = bound - 1;
+			check(mldsa_norm_at_least(&w, bound) == 0, "norm: bound - 1 rejected");
+			w.c[pos] = Q - (bound - 1);
+			check(bound == 1 || mldsa_norm_at_least(&w, bound) == 0,
+			      "norm: -(bound - 1) rejected");
+			w.c[pos] = bound;
+			check(mldsa_norm_at_least(&w, bound) == 1, "norm: bound accepted");
+			w.c[pos] = Q - bound;
+			check(mldsa_norm_at_least(&w, bound) == 1, "norm: -bound accepted");
+			w.c[pos] = 0;
+		}
+	}
+}
+
 static void test_packing(void)
 {
 	struct mldsa_poly w, v;
@@ -368,6 +398,7 @@ int main(int argc, char **argv)
 	test_rounding();
 	test_hints();
 	test_ntt();
+	test_norm();
 	test_packing();
 	test_hints_packing();
 	if (failures) {

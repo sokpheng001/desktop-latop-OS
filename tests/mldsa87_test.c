@@ -306,6 +306,45 @@ static void test_verification(void)
 		bad[i] = sig[i];
 	bad[H + 75 + 7] = 76;
 	check(!mldsa87_verify(pk, msg, 5, ctx, 3, bad), "a hint count past omega verifies");
+
+	/* A 256-byte context would wrap the length byte to 0: the signature of (no context,
+	 * context || message) must not verify as (256-byte context, message). */
+	static u8 long_ctx[256], joined[256 + 5];
+
+	for (int i = 0; i < 256; i++)
+		joined[i] = long_ctx[i] = (u8)i;
+	for (int i = 0; i < 5; i++)
+		joined[256 + i] = msg[i];
+	check(mldsa87_sign(sig, sk, joined, sizeof(joined), NULL, 0, rnd) == 0 &&
+		  mldsa87_verify(pk, joined, sizeof(joined), NULL, 0, sig),
+	      "signing a long message failed");
+	check(!mldsa87_verify(pk, msg, 5, long_ctx, 256, sig),
+	      "a 256-byte context wrapped around to another message");
+}
+
+/* Many signatures made here must all verify. A signing try with more than omega hints
+ * must be rejected, or its packed hints would be cut short and the signature would not
+ * verify; this is how the omega check is exercised. */
+#define MANY_SIGNATURES 300
+
+static void test_many(void)
+{
+	static u8 pk[MLDSA87_PK_BYTES], sk[MLDSA87_SK_BYTES], sig[MLDSA87_SIG_BYTES];
+	u8 xi[32] = {7}, rnd[32] = {0}, msg[8];
+	int bad = 0;
+
+	mldsa87_keygen(pk, sk, xi);
+	for (int n = 0; n < MANY_SIGNATURES; n++) {
+		for (int i = 0; i < 8; i++)
+			msg[i] = (u8)(n >> (i % 2 * 8));
+		msg[7] = (u8)n;
+		rnd[0] = (u8)n;
+		rnd[1] = (u8)(n >> 8);
+		if (mldsa87_sign(sig, sk, msg, 8, NULL, 0, rnd) != 0 ||
+		    !mldsa87_verify(pk, msg, 8, NULL, 0, sig))
+			bad++;
+	}
+	check(bad == 0, "a signature made here does not verify");
 }
 
 int main(int argc, char **argv)
@@ -313,6 +352,7 @@ int main(int argc, char **argv)
 	test_seeds();
 	test_signing();
 	test_verification();
+	test_many();
 	if (argc > 1)
 		test_vectors(argv[1]);
 	else

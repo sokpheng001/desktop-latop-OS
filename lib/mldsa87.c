@@ -157,23 +157,6 @@ static u32 from_signed(s32 x)
 	return (u32)x + (MLDSA_Q & (u32)(x >> 31));
 }
 
-/* 1 if the infinity norm of w (coefficients taken mod+- q) is at least bound, looking at
- * every coefficient without a branch. */
-static u32 norm_at_least(const struct mldsa_poly *w, u32 bound)
-{
-	u32 bad = 0;
-
-	for (u32 i = 0; i < MLDSA_N; i++) {
-		u32 x = w->c[i];
-		/* |x mod+- q|: x for x <= (q - 1) / 2, else q - x */
-		u32 big = (u32)((s32)((MLDSA_Q - 1) / 2 - x) >> 31);
-		u32 mag = (x & ~big) | ((MLDSA_Q - x) & big);
-
-		bad |= (u32)((s32)(bound - 1 - mag) >> 31);
-	}
-	return bad & 1u;
-}
-
 /* t = NTT^-1(c_hat * NTT(v)); v is transformed in place. */
 static void times_c(struct mldsa_poly *t, const struct mldsa_poly *c_hat, struct mldsa_poly *v)
 {
@@ -230,7 +213,7 @@ static int sign_mu(u8 sig[MLDSA87_SIG_BYTES], const u8 sk[MLDSA87_SK_BYTES], con
 			a = y_hat[s];
 			mldsa_ntt_inverse(&a);
 			mldsa_add(&t, &a, &t);
-			reject |= norm_at_least(&t, GAMMA1 - BETA);
+			reject |= mldsa_norm_at_least(&t, GAMMA1 - BETA);
 			mldsa_bit_pack(sig + SIG_Z + s * Z_BYTES, &t, GAMMA1, Z_BITS);
 		}
 
@@ -246,11 +229,11 @@ static int sign_mu(u8 sig[MLDSA87_SIG_BYTES], const u8 sk[MLDSA87_SK_BYTES], con
 			mldsa_sub(&w, &w, &t); /* w - cs2 */
 			for (u32 i = 0; i < MLDSA_N; i++)
 				a.c[i] = from_signed(mldsa_low_bits(w.c[i], GAMMA2));
-			reject |= norm_at_least(&a, GAMMA2 - BETA);
+			reject |= mldsa_norm_at_least(&a, GAMMA2 - BETA);
 
 			mldsa_bit_unpack(&a, sk + SK_T0 + r * T0_BYTES, T0_BOUND, MLDSA_D);
 			times_c(&t, &c_hat, &a); /* ct0 */
-			reject |= norm_at_least(&t, GAMMA2);
+			reject |= mldsa_norm_at_least(&t, GAMMA2);
 			mldsa_add(&w, &w, &t); /* w - cs2 + ct0 */
 			/* h = MakeHint(-ct0, w - cs2 + ct0); the hints become part of the
 			 * signature, so their positions are not secret */
@@ -330,7 +313,7 @@ static bool verify_mu(const u8 pk[MLDSA87_PK_BYTES], const u8 mu[MU_BYTES],
 		return false;
 	for (u32 s = 0; s < L; s++) {
 		mldsa_bit_unpack(&z_hat[s], sig + SIG_Z + s * Z_BYTES, GAMMA1, Z_BITS);
-		bad |= norm_at_least(&z_hat[s], GAMMA1 - BETA);
+		bad |= mldsa_norm_at_least(&z_hat[s], GAMMA1 - BETA);
 		mldsa_ntt(&z_hat[s]);
 	}
 	if (bad)

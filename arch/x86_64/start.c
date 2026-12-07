@@ -465,14 +465,40 @@ static void selftest_exec(void)
 }
 
 /*
- * The AHCI driver against the test disk: sector 0's signature; a read across the
- * bounce page's edge must equal the same sectors read one by one; requests outside the
- * disk or overflowing it, and every write, must be refused by the block layer and by the
- * driver itself; files must come back whole through FAT32.
+ * Reads from d: sector 0's boot signature; 20 sectors from 0 (crossing a driver's 8-sector
+ * bounce page twice; the first sectors hold the boot sector and file system or partition
+ * headers, so misplaced data shows) must equal the same sectors read one by one; the last
+ * sector. Then
+ * requests outside the disk or overflowing it, and every write, must be refused by the
+ * block layer and by the driver itself.
+ */
+static void check_reads(struct block_dev *d, bool *ok_out, bool *refused_out)
+{
+	static u8 one[512], many[20 * 512];
+	bool ok = block_read(d, 0, one, 1) == 0 && one[510] == 0x55 && one[511] == 0xaa;
+
+	ok = ok && block_read(d, 0, many, 20) == 0;
+	for (u32 s = 0; ok && s < 20; s++) {
+		ok = block_read(d, s, one, 1) == 0;
+		for (u32 b = 0; ok && b < 512; b++)
+			ok = one[b] == many[s * 512 + b];
+	}
+	*ok_out = ok && block_read(d, d->sectors - 1, one, 1) == 0;
+	*refused_out = block_read(d, d->sectors, one, 1) < 0 &&
+		       block_read(d, d->sectors - 1, many, 2) < 0 &&
+		       block_read(d, ~(u64)0, one, 2) < 0 && block_write(d, 0, one, 1) < 0 &&
+		       d->read(d->ctx, d->sectors, one, 1) < 0 &&
+		       d->read(d->ctx, d->sectors - 1, many, 2) < 0 &&
+		       d->read(d->ctx, ~(u64)0, one, 2) < 0 && d->write(d->ctx, 0, one, 1) < 0;
+}
+
+/*
+ * The AHCI driver against the test disk (check_reads), then every NVMe SSD the same way;
+ * files must come back whole through FAT32 from the test disk.
  */
 static void selftest_disk(void)
 {
-	static u8 one[512], many[20 * 512], file[4096];
+	static u8 file[4096];
 	int t = -1;
 
 	/* The test disk: the last FAT32 volume on a whole disk. */
@@ -484,28 +510,22 @@ static void selftest_disk(void)
 		return;
 	}
 	struct ahci_disk *disk = &disks[volume_disk[t]];
-	struct block_dev *d = &disk->blk;
-	bool ok = block_read(d, 0, one, 1) == 0 && one[510] == 0x55 && one[511] == 0xaa;
+	bool ok, refused;
 
-	/* 20 sectors from 5: crosses the 8-sector bounce page twice. */
-	ok = ok && block_read(d, 5, many, 20) == 0;
-	for (u32 s = 0; ok && s < 20; s++) {
-		ok = block_read(d, 5 + s, one, 1) == 0;
-		for (u32 b = 0; ok && b < 512; b++)
-			ok = one[b] == many[s * 512 + b];
-	}
-	ok = ok && block_read(d, d->sectors - 1, one, 1) == 0;
-
-	/* Refused: past the end, overflowing it, wrapping around, and any write. */
-	bool refused = block_read(d, d->sectors, one, 1) < 0 &&
-		       block_read(d, d->sectors - 1, many, 2) < 0 &&
-		       block_read(d, ~(u64)0, one, 2) < 0 && block_write(d, 0, one, 1) < 0 &&
-		       d->read(d->ctx, d->sectors, one, 1) < 0 &&
-		       d->read(d->ctx, d->sectors - 1, many, 2) < 0 &&
-		       d->read(d->ctx, ~(u64)0, one, 2) < 0 && d->write(d->ctx, 0, one, 1) < 0;
-
+	check_reads(&disk->blk, &ok, &refused);
 	kprintf("Self-test: AHCI reads %s, bad requests and writes %s\n", ok ? "OK" : "FAILED",
 		refused ? "refused" : "NOT refused");
+	/* Every NVMe SSD (the pc-nvme run puts the boot image on one) the same way. */
+	for (int i = 0; i < NVME_MAX; i++) {
+		if (!nvmes[i].blk.read)
+			continue;
+		bool n_ok, n_refused;
+
+		check_reads(&nvmes[i].blk, &n_ok, &n_refused);
+		kprintf("Self-test: NVMe %s reads %s, bad requests and writes %s\n", nvmes[i].name,
+			n_ok && !nvmes[i].failed ? "OK" : "FAILED",
+			n_refused ? "refused" : "NOT refused");
+	}
 
 	static const char *const names[] = {"HELLO.TXT", "NOTES.TXT"};
 
