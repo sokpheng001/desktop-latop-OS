@@ -95,7 +95,7 @@ algorithm written from its standard and checked against independent test vectors
 - [x] ML-KEM-1024 key establishment (FIPS 203): key generation, encapsulation and decapsulation, checked against NIST's test vectors
 - [x] ML-DSA arithmetic (FIPS 204): NTT mod q = 8380417, Power2Round, Decompose and hints, constant time
 - [x] ML-DSA sampling and encoding: ExpandA, ExpandS, ExpandMask, SampleInBall, bit packing of keys and signatures
-- [ ] ML-DSA-87 key generation (FIPS 204, Algorithm 6), checked against NIST's test vectors
+- [x] ML-DSA-87 key generation (FIPS 204, Algorithm 6), checked against NIST's test vectors
 - [ ] ML-DSA-87 signing (Algorithm 7, hedged with fresh randomness), checked against NIST's test vectors
 - [ ] ML-DSA-87 verification (Algorithm 8): NIST's valid and invalid signatures, and every malformed input rejected
 

@@ -79,6 +79,13 @@ decreasing position, a count past omega) must be rejected on its own. The NTT, t
 (RejNTTPoly, RejBoundedPoly, ExpandMask, SampleInBall) and BitPack are compared with a Python
 implementation of the same FIPS 204 algorithms.
 
+## ML-DSA-87 tests: `mldsa87_test.sh`
+
+Builds ML-DSA-87 (`lib/mldsa87.c` with `lib/mldsa.c` and SHA-3) for the development machine.
+Key generation must give exactly the public and private keys of 10 cases from NIST's ACVP test
+files (`tests/vectors/mldsa87.txt`); the private key's s1 and s2 must lie in [-2, 2], and seeds
+differing in one bit must give different keys.
+
 ## Font and console tests: `fbcon_test.sh`
 
 Builds the font (`lib/font.c`) and the text console (`kernel/fbcon.c`) for the development
