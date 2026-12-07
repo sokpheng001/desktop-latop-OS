@@ -27,7 +27,7 @@ screen and the ACPI root pointer. The kernel:
 - reads SATA disks through AHCI (read-only) and mounts the FAT32 volume on each, or in each
   partition of a disk with a GUID Partition Table (in QEMU the test disk is the second SATA
   disk);
-- resets and identifies NVMe SSDs (model, size, block size); reading from them comes next;
+- reads NVMe SSDs (read-only) and mounts their FAT32 volumes the same way;
 - can run programs in ring 3 with system calls (`SYSCALL`), if the CPU is not open to
   Meltdown (the boot report says whether programs are allowed and why);
 - starts `HELLO.BIN` (`user/x86_64/hello.S`) from the first FAT32 volume, allowed to print
@@ -54,7 +54,7 @@ the image in QEMU and checks the image is unchanged afterwards.
   its UEFI boot menu.
 - **VMware Workstation**: create a virtual machine ("Other 64-bit"), set its firmware to UEFI
   with Secure Boot off, and add `os001-pc.vmdk` as an existing disk on a **SATA** controller
-  (the kernel reads SATA disks through AHCI; it can identify NVMe SSDs but not read them yet, and SCSI is not supported). Keep `os001-pc.img`
+  (the kernel reads SATA disks through AHCI and NVMe SSDs; SCSI is not supported). Keep `os001-pc.img`
   next to the `.vmdk`. To see the boot report, add a serial port that writes to a file.
 
 The image also holds the user programs in its root folder. The kernel reads the disk's GUID

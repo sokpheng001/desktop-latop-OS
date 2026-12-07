@@ -14,8 +14,8 @@
 
 #ifndef __ASSEMBLY__
 
-/* Most block devices registered at once. */
-#define BLOCK_MAX_DEVICES 4
+/* Most block devices registered at once (disks and their partitions). */
+#define BLOCK_MAX_DEVICES 8
 
 struct block_dev {
 	const char *name;

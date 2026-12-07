@@ -3,14 +3,16 @@
  * Date: 2026-12-07
  * Authors: kwan, oda, sokpheng001
  *
- * NVMe driver, written from the NVM Express Base Specification 2.0 (section numbers
- * below) and the NVM Command Set Specification 1.0 for the namespace data. This step
- * resets the controller, sets up the admin queue pair and identifies the controller and
- * its first active namespace. One command at a time, polled: no interrupts.
+ * NVMe driver, read-only, written from the NVM Express Base Specification 2.0 (section
+ * numbers below) and the NVM Command Set Specification 1.0 (the namespace data and the
+ * Read command). It resets the controller, sets up the admin queue pair, identifies the
+ * controller and its first active namespace, and creates one I/O queue pair for reads.
+ * One command at a time, polled: no interrupts.
  *
  * As with AHCI, there is no IOMMU yet to limit the controller's own memory accesses
- * (DMA), so it is only ever given three pages: the admin submission queue, the admin
- * completion queue and one page for the data it returns. Everything it returns is checked
+ * (DMA), so it is only ever given five pages: the two admin queues, the two I/O queues
+ * and one page for the data it returns (a bounce page: reads land there and are copied
+ * to the caller, whose buffers the controller never sees). Everything it returns is checked
  * (the command identifier and status of each completion, the identify data), every wait
  * has a time limit, and a controller whose command fails is not used again.
  */
@@ -63,9 +65,15 @@
 /* Queues (4.1): 64-byte submission and 16-byte completion entries. */
 #define SQE_SIZE      64u
 #define CQE_SIZE      16u
-#define ADMIN_ENTRIES 64u /* the admin queues hold this many entries (at most a page) */
+#define QUEUE_ENTRIES 64u /* each queue holds this many entries (at most a page) */
 
-/* Admin commands (5) and Identify (5.17). */
+/* Admin commands (5): creating I/O queues (5.4, 5.5) and Identify (5.17); the NVM
+ * command set's Read (NVM Command Set 1.0, 3.2.4), whose block count is 0-based. */
+#define OP_CREATE_SQ	 0x01u
+#define OP_CREATE_CQ	 0x05u
+#define OP_READ		 0x02u
+#define QUEUE_CONTIGUOUS (1u << 0) /* CDW11 PC: the queue is one block of memory */
+#define IO_QUEUE_ID	 1u
 #define OP_IDENTIFY	 0x06u
 #define CNS_NAMESPACE	 0x00u
 #define CNS_CONTROLLER	 0x01u
@@ -136,15 +144,28 @@ static bool wait_status(const struct nvme_disk *d, u32 mask, u32 want, u32 ms)
 	}
 }
 
-/*
- * Run one admin command (cdw10 for its command dword 10) that has the controller write
- * one page into d->data; wait for its completion and check it. On any failure the
- * controller is marked failed and not used again.
- */
-static bool admin(struct nvme_disk *d, u8 opcode, u32 nsid, u32 cdw10)
+/* The doorbell registers of queue pair q (3.1.4.21 and 3.1.4.22). */
+static void ring_sq(const struct nvme_disk *d, const struct nvme_queue *q)
 {
-	u8 *sqe = d->asq + d->sq_tail * SQE_SIZE;
-	u64 data = (u64)(uptr)d->data;
+	wr(d, REG_DOORBELL + (2 * q->id) * d->doorbell_stride, q->sq_tail);
+}
+
+static void ring_cq(const struct nvme_disk *d, const struct nvme_queue *q)
+{
+	wr(d, REG_DOORBELL + (2 * q->id + 1) * d->doorbell_stride, q->cq_head);
+}
+
+/*
+ * Run one command on queue q: opcode for namespace nsid with the page prp1 as PRP entry
+ * 1 and command dwords 10 to 12. The data page is cleared first, so nothing old is
+ * mistaken for the controller's answer. Wait for the completion and check that it is for
+ * this command and succeeded. On any failure the controller is marked failed and not
+ * used again.
+ */
+static bool command(struct nvme_disk *d, struct nvme_queue *q, u8 opcode, u32 nsid, u64 prp1,
+		    u32 cdw10, u32 cdw11, u32 cdw12)
+{
+	u8 *sqe = q->sq + q->sq_tail * SQE_SIZE;
 	u16 id = d->next_id++;
 
 	if (d->failed)
@@ -154,30 +175,32 @@ static bool admin(struct nvme_disk *d, u8 opcode, u32 nsid, u32 cdw10)
 	/* dword 0: opcode, PRP data transfer (PSDT 0), command identifier (4.2) */
 	*(u32 *)(sqe + 0) = opcode | (u32)id << 16;
 	*(u32 *)(sqe + 4) = nsid;
-	*(u64 *)(sqe + 24) = data; /* PRP entry 1: the page, 4 KiB aligned */
+	*(u64 *)(sqe + 24) = prp1;
 	*(u32 *)(sqe + 40) = cdw10;
+	*(u32 *)(sqe + 44) = cdw11;
+	*(u32 *)(sqe + 48) = cdw12;
 
-	d->sq_tail = (d->sq_tail + 1) % d->queue_size;
+	q->sq_tail = (q->sq_tail + 1) % q->size;
 	mmio_barrier();
-	wr(d, REG_DOORBELL, d->sq_tail); /* admin submission queue tail */
+	ring_sq(d, q);
 
-	const u8 *cqe = d->acq + d->cq_head * CQE_SIZE;
+	const u8 *cqe = q->cq + q->cq_head * CQE_SIZE;
 	u64 start = hal_counter();
 	u64 limit = hal_counter_freq() / 1000 * COMMAND_MS;
 	u32 dw3;
 
 	/* A new completion has the expected phase tag (4.6). */
-	while ((((dw3 = mmio_read32((uptr)(cqe + 12))) >> 16) & 1u) != d->phase) {
+	while ((((dw3 = mmio_read32((uptr)(cqe + 12))) >> 16) & 1u) != q->phase) {
 		if (hal_counter() - start > limit) {
 			d->failed = true;
 			return false;
 		}
 	}
 	mmio_barrier();
-	d->cq_head = (d->cq_head + 1) % d->queue_size;
-	if (d->cq_head == 0)
-		d->phase = !d->phase;
-	wr(d, REG_DOORBELL + d->doorbell_stride, d->cq_head); /* admin completion queue head */
+	q->cq_head = (q->cq_head + 1) % q->size;
+	if (q->cq_head == 0)
+		q->phase = !q->phase;
+	ring_cq(d, q);
 
 	/* The completion must be for this command, with status 0 (4.6.1). */
 	if ((dw3 & 0xffffu) != id || (dw3 >> 17) != 0) {
@@ -185,6 +208,12 @@ static bool admin(struct nvme_disk *d, u8 opcode, u32 nsid, u32 cdw10)
 		return false;
 	}
 	return true;
+}
+
+/* An admin command that may return one page of data into d->data. */
+static bool admin(struct nvme_disk *d, u8 opcode, u32 nsid, u32 cdw10)
+{
+	return command(d, &d->admin, opcode, nsid, (u64)(uptr)d->data, cdw10, 0, 0);
 }
 
 /* Identify Controller (CNS 01h): the model number and the number of namespaces. */
@@ -245,6 +274,59 @@ static bool identify_namespace(struct nvme_disk *d, u32 namespaces, const char *
 	return true;
 }
 
+/* Create the I/O completion queue, then the submission queue that posts to it (3.5.1,
+ * 5.4, 5.5): queue id 1, physically contiguous, no interrupts. */
+static bool create_io_queues(struct nvme_disk *d)
+{
+	struct nvme_queue *q = &d->io;
+	u32 size_id = (q->size - 1) << 16 | IO_QUEUE_ID;
+
+	return command(d, &d->admin, OP_CREATE_CQ, 0, (u64)(uptr)q->cq, size_id, QUEUE_CONTIGUOUS,
+		       0) &&
+	       command(d, &d->admin, OP_CREATE_SQ, 0, (u64)(uptr)q->sq, size_id,
+		       IO_QUEUE_ID << 16 | QUEUE_CONTIGUOUS, 0);
+}
+
+/* Read count blocks from sector into buf, one page at a time through the data page. */
+static int nvme_read(void *ctx, u64 sector, void *buf, u32 count)
+{
+	struct nvme_disk *d = ctx;
+	u8 *out = buf;
+	u32 per = PMM_PAGE_SIZE / d->sector_size;
+
+	/* The block layer checks the range too; the driver does not rely on it. */
+	if (d->failed || count == 0 || sector >= d->sectors || count > d->sectors - sector)
+		return -1;
+	while (count > 0) {
+		u32 n = count < per ? count : per;
+
+		if (!command(d, &d->io, OP_READ, d->nsid, (u64)(uptr)d->data, (u32)sector,
+			     (u32)(sector >> 32), n - 1))
+			return -1;
+		memcpy(out, d->data, (usize)n * d->sector_size);
+		out += (usize)n * d->sector_size;
+		sector += n;
+		count -= n;
+	}
+	return 0;
+}
+
+static int nvme_write(void *ctx, u64 sector, const void *buf, u32 count)
+{
+	(void)ctx;
+	(void)sector;
+	(void)buf;
+	(void)count;
+	return -1; /* read-only */
+}
+
+static void free_page(u8 **p)
+{
+	if (*p)
+		pmm_free_page((uptr)*p);
+	*p = NULL;
+}
+
 /* Give back the pages of a controller that cannot be used, after disabling it so it
  * stops using them. */
 static int release(struct nvme_disk *d, bool started)
@@ -254,14 +336,28 @@ static int release(struct nvme_disk *d, bool started)
 		if (!wait_status(d, CSTS_RDY, 0, READY_MS_MAX))
 			return -1; /* still running: its pages are never handed out again */
 	}
-	if (d->asq)
-		pmm_free_page((uptr)d->asq);
-	if (d->acq)
-		pmm_free_page((uptr)d->acq);
-	if (d->data)
-		pmm_free_page((uptr)d->data);
-	d->asq = d->acq = d->data = NULL;
+	free_page(&d->admin.sq);
+	free_page(&d->admin.cq);
+	free_page(&d->io.sq);
+	free_page(&d->io.cq);
+	free_page(&d->data);
 	return -1;
+}
+
+/* A queue pair's two pages, cleared: new completions then carry phase tag 1 (4.6). */
+static bool queue_alloc(struct nvme_queue *q, u32 id, u32 size)
+{
+	q->sq = (u8 *)pmm_alloc_page();
+	q->cq = (u8 *)pmm_alloc_page();
+	if (!q->sq || !q->cq)
+		return false;
+	memset(q->sq, 0, PMM_PAGE_SIZE);
+	memset(q->cq, 0, PMM_PAGE_SIZE);
+	q->id = id;
+	q->size = size;
+	q->sq_tail = q->cq_head = 0;
+	q->phase = true;
+	return true;
 }
 
 int nvme_probe(const struct pci_dev *pci, bool (*map)(u64 addr, u64 size), struct nvme_disk *d,
@@ -289,20 +385,17 @@ int nvme_probe(const struct pci_dev *pci, bool (*map)(u64 addr, u64 size), struc
 
 	u64 cap = rd64(d, REG_CAP);
 	u32 ready_ms = CAP_TO(cap) * 500u;
+	u32 size = CAP_MQES(cap) + 1 < QUEUE_ENTRIES ? CAP_MQES(cap) + 1 : QUEUE_ENTRIES;
 
 	*why = "controller not supported";
-	if (cap == ~(u64)0 || !(cap & CAP_CSS_NVM) || CAP_MPSMIN(cap) != 0)
-		return -1; /* gone, no NVM command set, or no 4 KiB pages */
+	if (cap == ~(u64)0 || !(cap & CAP_CSS_NVM) || CAP_MPSMIN(cap) != 0 || size < 2)
+		return -1; /* gone, no NVM command set, no 4 KiB pages, or no usable queue */
 	if (ready_ms == 0 || ready_ms > READY_MS_MAX)
 		ready_ms = READY_MS_MAX;
 	d->doorbell_stride = 4u << CAP_DSTRD(cap);
-	/* The doorbells of the admin queues (and, later, one I/O queue pair). */
+	/* The doorbells of the admin and the I/O queue pairs. */
 	*why = "registers cannot be mapped";
 	if (!map(base + REG_DOORBELL, 4 * d->doorbell_stride))
-		return -1;
-	d->queue_size = CAP_MQES(cap) + 1 < ADMIN_ENTRIES ? CAP_MQES(cap) + 1 : ADMIN_ENTRIES;
-	*why = "controller not supported";
-	if (d->queue_size < 2)
 		return -1;
 
 	/* Reset (3.5.2): wait for a running controller to be ready, then disable it. */
@@ -314,19 +407,14 @@ int nvme_probe(const struct pci_dev *pci, bool (*map)(u64 addr, u64 size), struc
 		return -1;
 
 	*why = "out of memory";
-	d->asq = (u8 *)pmm_alloc_page();
-	d->acq = (u8 *)pmm_alloc_page();
 	d->data = (u8 *)pmm_alloc_page();
-	if (!d->asq || !d->acq || !d->data)
+	if (!d->data || !queue_alloc(&d->admin, 0, size) || !queue_alloc(&d->io, IO_QUEUE_ID, size))
 		return release(d, false);
-	memset(d->asq, 0, PMM_PAGE_SIZE);
-	memset(d->acq, 0, PMM_PAGE_SIZE);
-	d->phase = true; /* the queue's memory is zeroed: new entries carry phase 1 */
 
 	/* Admin queues (3.5.1): sizes (minus one), addresses; interrupts masked; enable. */
-	wr(d, REG_AQA, (d->queue_size - 1) << 16 | (d->queue_size - 1));
-	wr64(d, REG_ASQ, (u64)(uptr)d->asq);
-	wr64(d, REG_ACQ, (u64)(uptr)d->acq);
+	wr(d, REG_AQA, (size - 1) << 16 | (size - 1));
+	wr64(d, REG_ASQ, (u64)(uptr)d->admin.sq);
+	wr64(d, REG_ACQ, (u64)(uptr)d->admin.cq);
 	wr(d, REG_INTMS, 0xffffffffu);
 	wr(d, REG_CC, CC_EN | CC_CSS_NVM | CC_MPS_4K | CC_AMS_RR | CC_IOSQES | CC_IOCQES);
 	*why = "controller did not start";
@@ -338,6 +426,17 @@ int nvme_probe(const struct pci_dev *pci, bool (*map)(u64 addr, u64 size), struc
 	*why = "controller not identified";
 	if (!identify_controller(d, &namespaces) || !identify_namespace(d, namespaces, why))
 		return release(d, true);
+	*why = "I/O queues not created";
+	if (!create_io_queues(d))
+		return release(d, true);
+
 	memcpy(d->name, "nvme0", 6);
+	d->blk.name = d->name;
+	d->blk.sectors = d->sectors;
+	d->blk.sector_size = d->sector_size;
+	d->blk.read_only = true;
+	d->blk.ctx = d;
+	d->blk.read = nvme_read;
+	d->blk.write = nvme_write;
 	return 0;
 }

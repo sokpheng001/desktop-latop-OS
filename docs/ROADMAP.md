@@ -105,7 +105,7 @@ laptop. Only standard, publicly specified hardware interfaces are covered (chips
 driver per vendor, such as Wi-Fi and graphics cards, come later). Every driver treats its
 device's replies as untrusted input.
 - [x] NVMe controller (NVM Express Base Specification 2.0): reset, admin queues, Identify of the controller and its first namespace (model, size, block size)
-- [ ] NVMe reads: an I/O queue pair and a read-only block device, so the PC reads FAT32 from its own SSD
+- [x] NVMe reads: an I/O queue pair and a read-only block device, so the PC reads FAT32 from its own SSD
 - [ ] USB host controller: xHCI (eXtensible Host Controller Interface 1.2), controller start, ports and device enumeration
 - [ ] USB keyboard and mouse (USB HID 1.11, boot protocol), for PCs without PS/2 emulation
 - [ ] USB sticks: mass storage (Bulk-Only Transport, SCSI commands) as a block device

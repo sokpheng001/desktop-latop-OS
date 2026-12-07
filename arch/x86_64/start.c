@@ -253,16 +253,21 @@ static void pci_init(const struct acpi_info *acpi)
 	pci_count = n;
 }
 
-/* Disks on every AHCI controller, registered as read-only block devices; then the
- * FAT32 volumes: on a whole disk, or in the partitions of a disk with a GPT. */
-#define MAX_VOLUMES (BLOCK_MAX_DEVICES * 2)
+/* Disks on every AHCI controller, then the NVMe SSDs, registered as read-only block
+ * devices; then the FAT32 volumes: on a whole disk, or in the partitions of a disk with a
+ * GPT. */
+#define MAX_DISKS   4
+#define NVME_MAX    2
+#define MAX_VOLUMES (MAX_DISKS * 2)
 
-static struct ahci_disk disks[BLOCK_MAX_DEVICES];
-static struct gpt_part parts[BLOCK_MAX_DEVICES][GPT_MAX_PARTS];
+static struct ahci_disk disks[MAX_DISKS];
+static struct nvme_disk nvmes[NVME_MAX];
+static struct block_dev *disk_dev[MAX_DISKS]; /* every disk: AHCI first, then NVMe */
+static struct gpt_part parts[MAX_DISKS][GPT_MAX_PARTS];
 static struct fat32 volumes[MAX_VOLUMES];
-static int volume_disk[MAX_VOLUMES];   /* the AHCI disk each volume is on */
+static int volume_disk[MAX_VOLUMES];   /* the disk (in disk_dev) each volume is on */
 static bool volume_whole[MAX_VOLUMES]; /* on the whole disk, not in a partition */
-static int disk_count, volume_count;
+static int ahci_count, disk_count, volume_count;
 
 /* Mount the FAT32 volume on dev, if it holds one, as the next volume. */
 static void mount_volume(const struct block_dev *dev, int disk, bool whole)
@@ -283,13 +288,13 @@ static void mount_volume(const struct block_dev *dev, int disk, bool whole)
 static void mount_partitions(int d)
 {
 	bool backup;
-	int n = gpt_scan(&disks[d].blk, parts[d], GPT_MAX_PARTS, &backup);
+	int n = gpt_scan(disk_dev[d], parts[d], GPT_MAX_PARTS, &backup);
 
 	if (n < 0) {
-		kprintf("FS:     no FAT32 volume on %s\n", disks[d].name);
+		kprintf("FS:     no FAT32 volume on %s\n", disk_dev[d]->name);
 		return;
 	}
-	kprintf("Part:   %s: GPT with %d partition%s%s\n", disks[d].name, n, n == 1 ? "" : "s",
+	kprintf("Part:   %s: GPT with %d partition%s%s\n", disk_dev[d]->name, n, n == 1 ? "" : "s",
 		backup ? " (primary table damaged, backup used)" : "");
 	for (int k = 0; k < n; k++) {
 		block_register(&parts[d][k].blk);
@@ -297,17 +302,13 @@ static void mount_partitions(int d)
 	}
 }
 
-/* NVMe controllers, reported only when there are any (most VMs have none, and the boot
- * report must fit on one screen). Reading from them comes with the next step. */
-#define NVME_MAX 2
-
-static struct nvme_disk nvmes[NVME_MAX];
-
+/* NVMe SSDs, reported only when there are any (most VMs have none, and the boot report
+ * must fit on one screen). */
 static void nvme_init(void)
 {
 	int n = 0;
 
-	for (int i = 0; i < pci_count && n < NVME_MAX; i++) {
+	for (int i = 0; i < pci_count && n < NVME_MAX && disk_count < MAX_DISKS; i++) {
 		const struct pci_dev *p = &pci_devs[i];
 		const char *why;
 
@@ -320,10 +321,12 @@ static void nvme_init(void)
 			continue;
 		}
 		nvmes[n].name[4] = (char)('0' + n);
-		kprintf("Disk:   %s: \"%s\", %lu MiB in namespace %u, %u-byte sectors\n",
+		kprintf("Disk:   %s: \"%s\", %lu MiB in namespace %u, %u-byte sectors, read-only\n",
 			nvmes[n].name, nvmes[n].model,
 			(unsigned long)(nvmes[n].sectors / (1024 * 1024 / nvmes[n].sector_size)),
 			nvmes[n].nsid, nvmes[n].sector_size);
+		block_register(&nvmes[n].blk);
+		disk_dev[disk_count++] = &nvmes[n].blk;
 		n++;
 	}
 }
@@ -332,13 +335,13 @@ static void disks_init(void)
 {
 	int n = 0;
 
-	for (int i = 0; i < pci_count && n < BLOCK_MAX_DEVICES; i++) {
+	for (int i = 0; i < pci_count && n < MAX_DISKS; i++) {
 		const struct pci_dev *p = &pci_devs[i];
 
 		if (p->class_code != PCI_CLASS_STORAGE || p->subclass != PCI_SUBCLASS_SATA ||
 		    p->prog_if != PCI_PROGIF_AHCI)
 			continue;
-		int found = ahci_probe(p, x86_mmu_map_device, &disks[n], BLOCK_MAX_DEVICES - n);
+		int found = ahci_probe(p, x86_mmu_map_device, &disks[n], MAX_DISKS - n);
 
 		if (found < 0)
 			kprintf("Disk:   AHCI controller %02x:%02x.%u cannot be used\n", p->bus,
@@ -347,6 +350,7 @@ static void disks_init(void)
 			/* Names follow the order across controllers: ahci0, ahci1, ... */
 			disks[n].name[4] = (char)('0' + n);
 			block_register(&disks[n].blk);
+			disk_dev[n] = &disks[n].blk;
 			kprintf("Disk:   %s: \"%s\", %lu MiB, read-only\n", disks[n].name,
 				disks[n].model,
 				(unsigned long)(disks[n].blk.sectors / (1024 * 1024 / 512)));
@@ -354,13 +358,13 @@ static void disks_init(void)
 	}
 	if (n == 0)
 		kprintf("Disk:   no AHCI disks\n");
-	disk_count = n;
+	ahci_count = disk_count = n;
 	nvme_init();
-	for (int i = 0; i < n; i++) {
+	for (int i = 0; i < disk_count; i++) {
 		struct fat32 probe;
 
-		if (fat32_mount(&probe, &disks[i].blk) == 0)
-			mount_volume(&disks[i].blk, i, true);
+		if (fat32_mount(&probe, disk_dev[i]) == 0)
+			mount_volume(disk_dev[i], i, true);
 		else
 			mount_partitions(i);
 	}
@@ -475,7 +479,7 @@ static void selftest_disk(void)
 	for (int i = 0; i < volume_count; i++)
 		if (volume_whole[i])
 			t = i;
-	if (t < 0) {
+	if (t < 0 || volume_disk[t] >= ahci_count) {
 		kprintf("Self-test: AHCI disk FAILED (no FAT32 test disk)\n");
 		return;
 	}

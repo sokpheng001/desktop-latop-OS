@@ -274,15 +274,29 @@ for run in $RUNS; do
             "PCI:    01:00.0 1af4:1044 other" "PCI:    7 devices," "$(first_program_expect pc)")
         ;;
     nvme)
-        # pc only: an NVMe SSD (QEMU's nvme device, with a blank 32 MiB namespace) must be
-        # reset and identified: its model, size, namespace and block size reported.
+        # pc only: an NVMe SSD (QEMU's nvme device) holding a copy of the boot disk image
+        # (make BOARD=pc image) must be reset, identified and read: its GPT checked (the
+        # partition entries span several pages, so reads cross the driver's data page)
+        # and the FAT32 volume in its partition mounted. The copy must stay unchanged:
+        # OVMF gets a variable store of its own (without one it keeps its variables in a
+        # file on the EFI system partition, and it may boot from the SSD).
+        make_args="$make_args all image"
+        nvme_img="$LOG_DIR/nvme-$run.img"
+        if [ -z "$OVMF_PAIR" ]; then
+            echo "  FAIL    boot $run: no UEFI firmware with a separate variable store found"
+            status=1
+            continue
+        fi
         mkdir -p "$LOG_DIR"
-        dd if=/dev/zero of="$LOG_DIR/nvme.img" bs=1048576 count=32 2>/dev/null
-        pc_extra="-drive if=none,format=raw,file=$LOG_DIR/nvme.img,id=nvm0
+        cp "${OVMF_PAIR#*:}" "$LOG_DIR/vars-$run.fd"
+        pc_firmware="-drive if=pflash,format=raw,readonly=on,file=${OVMF_PAIR%%:*}
+              -drive if=pflash,format=raw,file=$LOG_DIR/vars-$run.fd"
+        pc_extra="-drive if=none,format=raw,file=$nvme_img,id=nvm0
               -device nvme,serial=OS001TEST,drive=nvm0"
         expect=$(printf '%s\n' "$expect" "1b36:0010 NVMe" \
-            "Disk:   nvme0: \"QEMU NVMe Ctrl\", 32 MiB in namespace 1, 512-byte sectors" \
-            "$(first_program_expect pc)")
+            "Disk:   nvme0: \"QEMU NVMe Ctrl\", 64 MiB in namespace 1, 512-byte sectors, read-only" \
+            "Part:   nvme0: GPT with 1 partition" \
+            "FS:     FAT32 volume \"OS-001 BOOT\" on nvme0p1" "$(first_program_expect pc)")
         ;;
     image)
         # pc only: OVMF must boot the loader from the GPT disk image (make BOARD=pc image),
@@ -580,6 +594,11 @@ for run in $RUNS; do
     [ "$board" = pc ] && [ -f "$build_dir/disk.img" ] && disk_sum=$(cksum < "$build_dir/disk.img")
     image_sum=
     [ "$variant" = image ] && image_sum=$(cksum < "$pc_boot")
+    nvme_sum=
+    if [ "$variant" = nvme ]; then
+        cp "$build_dir/os001-pc.img" "$nvme_img"
+        nvme_sum=$(cksum < "$nvme_img")
+    fi
     $qemu_cmd $qemu_args -display none -monitor none -serial "file:$log" \
         -qmp "unix:$qmp,server=on,wait=off" 2> "$LOG_DIR/qemu-$run.err" &
     pid=$!
@@ -646,6 +665,10 @@ for run in $RUNS; do
     fi
     if [ -n "$image_sum" ] && [ "$(cksum < "$pc_boot")" != "$image_sum" ]; then
         missing=$(printf '%s\n' "$missing" "$pc_boot unchanged (nothing writes the boot disk)")
+        missing=${missing#"${missing%%[![:space:]]*}"}
+    fi
+    if [ -n "$nvme_sum" ] && [ "$(cksum < "$nvme_img")" != "$nvme_sum" ]; then
+        missing=$(printf '%s\n' "$missing" "$nvme_img unchanged (the NVMe driver is read-only)")
         missing=${missing#"${missing%%[![:space:]]*}"}
     fi
     if [ "$variant" = disk ] && [ "$board" != pc ] && ! tail -c 1536 "$build_dir/disk.img" | od -An -v -tu1 |
