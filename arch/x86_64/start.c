@@ -30,6 +30,7 @@
 #include "random.h"
 #include "block.h"
 #include "drivers/ahci.h"
+#include "drivers/nvme.h"
 #include "drivers/i8042.h"
 #include "drivers/pci.h"
 #include "drivers/uart16550.h"
@@ -296,6 +297,37 @@ static void mount_partitions(int d)
 	}
 }
 
+/* NVMe controllers, reported only when there are any (most VMs have none, and the boot
+ * report must fit on one screen). Reading from them comes with the next step. */
+#define NVME_MAX 2
+
+static struct nvme_disk nvmes[NVME_MAX];
+
+static void nvme_init(void)
+{
+	int n = 0;
+
+	for (int i = 0; i < pci_count && n < NVME_MAX; i++) {
+		const struct pci_dev *p = &pci_devs[i];
+		const char *why;
+
+		if (p->class_code != PCI_CLASS_STORAGE || p->subclass != PCI_SUBCLASS_NVME ||
+		    p->prog_if != PCI_PROGIF_NVME)
+			continue;
+		if (nvme_probe(p, x86_mmu_map_device, &nvmes[n], &why) != 0) {
+			kprintf("Disk:   NVMe controller %02x:%02x.%u cannot be used (%s)\n",
+				p->bus, p->dev, p->func, why);
+			continue;
+		}
+		nvmes[n].name[4] = (char)('0' + n);
+		kprintf("Disk:   %s: \"%s\", %lu MiB in namespace %u, %u-byte sectors\n",
+			nvmes[n].name, nvmes[n].model,
+			(unsigned long)(nvmes[n].sectors / (1024 * 1024 / nvmes[n].sector_size)),
+			nvmes[n].nsid, nvmes[n].sector_size);
+		n++;
+	}
+}
+
 static void disks_init(void)
 {
 	int n = 0;
@@ -323,6 +355,7 @@ static void disks_init(void)
 	if (n == 0)
 		kprintf("Disk:   no AHCI disks\n");
 	disk_count = n;
+	nvme_init();
 	for (int i = 0; i < n; i++) {
 		struct fat32 probe;
 

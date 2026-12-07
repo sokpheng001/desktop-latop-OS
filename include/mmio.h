@@ -66,13 +66,23 @@ static inline void mmio_write64(uptr addr, u64 val)
 /* Full-system data synchronization barrier: all earlier accesses complete first. */
 static inline void mmio_barrier(void)
 {
+#if defined(__x86_64__)
+	__asm__ volatile("mfence" ::: "memory");
+#else
 	__asm__ volatile("dsb sy" ::: "memory");
+#endif
 }
 
-/* Orders earlier memory accesses before later ones, without waiting for completion. */
+/* Orders earlier memory accesses before later ones, without waiting for completion. On
+ * x86_64 the processor already keeps device accesses in program order with other loads
+ * and stores (Intel SDM vol. 3A, 8.2.2 and 11.3), so only the compiler is held back. */
 static inline void mmio_order(void)
 {
+#if defined(__x86_64__)
+	__asm__ volatile("" ::: "memory");
+#else
 	__asm__ volatile("dmb sy" ::: "memory");
+#endif
 }
 
 #endif /* !__ASSEMBLY__ */

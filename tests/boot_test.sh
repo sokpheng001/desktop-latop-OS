@@ -85,7 +85,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-image virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-nvme pc-image virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -272,6 +272,17 @@ for run in $RUNS; do
               -device virtio-rng-pci,bus=rp1"
         expect=$(printf '%s\n' "$expect" "PCI:    00:02.0 1b36:000c PCI bridge" \
             "PCI:    01:00.0 1af4:1044 other" "PCI:    7 devices," "$(first_program_expect pc)")
+        ;;
+    nvme)
+        # pc only: an NVMe SSD (QEMU's nvme device, with a blank 32 MiB namespace) must be
+        # reset and identified: its model, size, namespace and block size reported.
+        mkdir -p "$LOG_DIR"
+        dd if=/dev/zero of="$LOG_DIR/nvme.img" bs=1048576 count=32 2>/dev/null
+        pc_extra="-drive if=none,format=raw,file=$LOG_DIR/nvme.img,id=nvm0
+              -device nvme,serial=OS001TEST,drive=nvm0"
+        expect=$(printf '%s\n' "$expect" "1b36:0010 NVMe" \
+            "Disk:   nvme0: \"QEMU NVMe Ctrl\", 32 MiB in namespace 1, 512-byte sectors" \
+            "$(first_program_expect pc)")
         ;;
     image)
         # pc only: OVMF must boot the loader from the GPT disk image (make BOARD=pc image),

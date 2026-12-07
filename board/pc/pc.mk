@@ -44,7 +44,7 @@ KERNEL_SRCS := $(sort $(wildcard arch/x86_64/*.S arch/x86_64/*.c)) lib/kprintf.c
 	       kernel/selftest_pmm.c kernel/irq.c kernel/time.c kernel/thread.c kernel/heap.c \
 	       kernel/console.c kernel/fb.c kernel/fbcon.c lib/font.c \
 	       kernel/keyboard.c kernel/selftest_keyboard.c drivers/i8042/i8042.c drivers/pci/pci.c \
-	       drivers/ahci/ahci.c kernel/block.c fs/fat32.c kernel/exec.c kernel/shell.c \
+	       drivers/ahci/ahci.c drivers/nvme/nvme.c kernel/block.c fs/fat32.c kernel/exec.c kernel/shell.c \
 	       kernel/user.c kernel/ipc.c kernel/perm.c kernel/selftest_user.c \
 	       kernel/hardening.c kernel/selftest_hardening.c kernel/random.c kernel/random_seed.c
 KERNEL_OBJS := $(patsubst %,$(BUILD_DIR)/kernel/%.o,$(KERNEL_SRCS))
