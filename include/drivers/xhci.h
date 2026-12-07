@@ -4,8 +4,9 @@
  * Authors: kwan, oda, sokpheng001
  *
  * xHCI USB host controllers (drivers/xhci/xhci.c): the controller is taken from the
- * firmware, reset and started, and its ports are read. Talking to the devices on them
- * follows in later steps.
+ * firmware, reset and started; the devices on its ports are given an address and their
+ * device descriptors read. Using the devices (keyboards, mice, sticks) follows in later
+ * steps.
  */
 
 #ifndef OS001_DRIVERS_XHCI_H
@@ -21,7 +22,8 @@
 #define PCI_SUBCLASS_USB     0x03
 #define PCI_PROGIF_XHCI	     0x30
 
-#define XHCI_MAX_PORTS 255
+#define XHCI_MAX_PORTS	 255
+#define XHCI_MAX_DEVICES 8
 
 /* Port speeds (xHCI 1.2, 7.2.2.1.1: the default Protocol Speed IDs). */
 enum xhci_speed {
@@ -30,6 +32,19 @@ enum xhci_speed {
 	XHCI_SPEED_LOW = 2,   /* 1.5 Mb/s */
 	XHCI_SPEED_HIGH = 3,  /* 480 Mb/s */
 	XHCI_SPEED_SUPER = 4, /* 5 Gb/s and up */
+};
+
+/* A device on a root port, addressed, with what its device descriptor says (USB 2.0,
+ * 9.6.1). */
+struct xhci_device {
+	u32 port, slot;
+	enum xhci_speed speed;
+	u8 *in_ctx, *out_ctx; /* pages: input context, the controller's device context */
+	u8 *ep0_ring;	      /* page: transfer ring of the default control endpoint */
+	u32 ep0_index;
+	bool ep0_cycle;
+	u16 usb_version, vendor, product;
+	u8 device_class, subclass, protocol, max_packet0;
 };
 
 struct xhci {
@@ -44,6 +59,9 @@ struct xhci {
 	u32 cmd_index, event_index;
 	bool cmd_cycle, event_cycle;
 	bool failed;
+	u8 *data; /* page the controller writes device data into; copied out from there */
+	struct xhci_device devices[XHCI_MAX_DEVICES];
+	u32 device_count;
 };
 
 /*
@@ -53,6 +71,13 @@ struct xhci {
  */
 int xhci_probe(const struct pci_dev *pci, bool (*map)(u64 addr, u64 size), struct xhci *x,
 	       const char **why);
+
+/*
+ * Every port with a device: reset the port if needed (USB 2 ports), enable a device slot,
+ * address the device and read its device descriptor (checked). Fills x->devices; returns
+ * how many were set up. A device that fails is skipped and its slot given back.
+ */
+u32 xhci_enumerate(struct xhci *x);
 
 /* Port n (1 to max_ports): the speed of the device connected to it, or NONE. */
 enum xhci_speed xhci_port_speed(const struct xhci *x, u32 port);

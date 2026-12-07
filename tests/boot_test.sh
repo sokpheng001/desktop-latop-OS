@@ -274,14 +274,16 @@ for run in $RUNS; do
             "PCI:    01:00.0 1af4:1044 other" "PCI:    7 devices," "$(first_program_expect pc)")
         ;;
     usb)
-        # pc only: an xHCI USB controller (QEMU's qemu-xhci) with a keyboard and a tablet
-        # must be taken over, reset, started and answer a command; the ports with a
-        # device are reported.
+        # pc only: an xHCI USB controller (QEMU's qemu-xhci) with a keyboard, a tablet and
+        # a USB 1.1 keyboard (full speed) must be taken over, reset and started; every
+        # device must be addressed and its device descriptor read.
         pc_extra="-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
-              -device usb-tablet,bus=xhci.0"
+              -device usb-tablet,bus=xhci.0 -device usb-kbd,bus=xhci.0,usb_version=1"
         expect=$(printf '%s\n' "$expect" "1b36:000d USB" "USB:    xHCI 1." \
-            ", 8 ports, 64 slots; devices: port 5 (" " speed), port 6 (" \
-            "$(first_program_expect pc)")
+            ", 8 ports, 64 slots; 3 of 3 devices set up" \
+            "USB:    port 5, high speed: 0627:0001, USB 2.00, class 00/00/00" \
+            "USB:    port 6, high speed: 0627:0001, USB 2.00, class 00/00/00" \
+            "USB:    port 7, full speed: 0627:0001, USB 2.00" "$(first_program_expect pc)")
         ;;
     nvme)
         # pc only: an NVMe SSD (QEMU's nvme device) holding a copy of the boot disk image

@@ -371,8 +371,8 @@ static void disks_init(void)
 	}
 }
 
-/* USB host controllers (xHCI), reported only when there are any: started, with the
- * ports that have a device. Talking to the devices comes with later steps. */
+/* USB host controllers (xHCI), reported only when there are any: started, and the
+ * devices on their ports addressed and identified. Using them comes with later steps. */
 #define XHCI_MAX 2
 
 static struct xhci xhcis[XHCI_MAX];
@@ -408,21 +408,23 @@ static void usb_init(void)
 			continue;
 		}
 		struct xhci *x = &xhcis[n++];
-		u32 devices = 0;
+		u32 found = xhci_enumerate(x), connected = 0;
 
-		kprintf("USB:    xHCI %x.%x at %02x:%02x.%u, %u ports, %u slots; devices:",
+		for (u32 port = 1; port <= x->max_ports; port++)
+			connected += xhci_port_speed(x, port) != XHCI_SPEED_NONE;
+		kprintf("USB:    xHCI %x.%x at %02x:%02x.%u, %u ports, %u slots; %u of %u devices "
+			"set up\n",
 			x->version >> 8, (x->version >> 4) & 0xfu, p->bus, p->dev, p->func,
-			x->max_ports, x->max_slots);
-		for (u32 port = 1; port <= x->max_ports; port++) {
-			enum xhci_speed s = xhci_port_speed(x, port);
+			x->max_ports, x->max_slots, found, connected);
+		for (u32 k = 0; k < found; k++) {
+			const struct xhci_device *d = &x->devices[k];
 
-			if (s != XHCI_SPEED_NONE) {
-				kprintf("%s port %u (%s speed)", devices ? "," : "", port,
-					speed_name(s));
-				devices++;
-			}
+			kprintf("USB:    port %u, %s speed: %04x:%04x, USB %x.%02x, class "
+				"%02x/%02x/%02x\n",
+				d->port, speed_name(d->speed), d->vendor, d->product,
+				d->usb_version >> 8, d->usb_version & 0xffu, d->device_class,
+				d->subclass, d->protocol);
 		}
-		kprintf("%s\n", devices ? "" : " none");
 	}
 }
 
