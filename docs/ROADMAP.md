@@ -84,7 +84,7 @@ firmware (OVMF). No legacy BIOS.
 - [x] GPT partitions: the kernel finds FAT32 volumes inside partitions, so the shell sees the boot disk's files
 - [ ] Checked on VMware Workstation and on the ASUS ROG Zephyrus laptop
 
-## Post-quantum cryptography (alongside the phases)
+## Post-quantum cryptography, part 1 (alongside the phases)
 Policy in [SECURITY.md](SECURITY.md) §7: no RSA; NIST's post-quantum standards; every
 algorithm written from its standard and checked against independent test vectors.
 - [x] SHA-3 and SHAKE (FIPS 202): Keccak-f[1600], the base of ML-KEM, ML-DSA and SLH-DSA
@@ -95,11 +95,37 @@ algorithm written from its standard and checked against independent test vectors
 - [x] ML-KEM-1024 key establishment (FIPS 203): key generation, encapsulation and decapsulation, checked against NIST's test vectors
 - [x] ML-DSA arithmetic (FIPS 204): NTT mod q = 8380417, Power2Round, Decompose and hints, constant time
 - [x] ML-DSA sampling and encoding: ExpandA, ExpandS, ExpandMask, SampleInBall, bit packing of keys and signatures
-- [ ] ML-DSA-87 signatures (FIPS 204): key generation, signing and verification, checked against NIST's test vectors
+- [ ] ML-DSA-87 key generation (FIPS 204, Algorithm 6), checked against NIST's test vectors
+- [ ] ML-DSA-87 signing (Algorithm 7, hedged with fresh randomness), checked against NIST's test vectors
+- [ ] ML-DSA-87 verification (Algorithm 8): NIST's valid and invalid signatures, and every malformed input rejected
+
+## Phase 8 — Most PCs and virtual machines (v0.8.0)
+Goal: the `pc` image boots on most x86_64 PCs and PC virtual machines, not only the first test
+laptop. Only standard, publicly specified hardware interfaces are covered (chips that need a
+driver per vendor, such as Wi-Fi and graphics cards, come later). Every driver treats its
+device's replies as untrusted input.
+- [ ] NVMe SSDs (NVM Express Base Specification 2.0): read-only block device, so the PC reads FAT32 from its own SSD
+- [ ] USB host controller: xHCI (eXtensible Host Controller Interface 1.2), controller start, ports and device enumeration
+- [ ] USB keyboard and mouse (USB HID 1.11, boot protocol), for PCs without PS/2 emulation
+- [ ] USB sticks: mass storage (Bulk-Only Transport, SCSI commands) as a block device
+- [ ] virtio over PCI on the PC (Virtio 1.2): disk and keyboard on QEMU/KVM, Proxmox and similar hosts
+- [ ] Power: shut down and restart through ACPI (`poweroff` and `reboot` in the shell)
+- [ ] Device report: the boot report lists the PCI devices found and which have a driver, so testers can report missing hardware
+- [ ] VirtualBox: boot image and a checklist in `board/pc/README.md`
+- [ ] Hyper-V Generation 2: VMBus synthetic disk and keyboard (Microsoft's published Hyper-V specifications)
+- [ ] Tested hardware list in docs/HARDWARE.md, checked on VMware, VirtualBox, QEMU/KVM, Hyper-V and real PCs
+
+## Post-quantum cryptography, part 2
 - [ ] SLH-DSA signatures (FIPS 205); the loader checks the kernel's signature
 - [ ] AES-256-GCM or ChaCha20-Poly1305, and the kernel's crypto service (keys never leave the kernel)
 
-## Phase 8 and beyond
+## Phase 9 — ARM PCs and Apple Silicon virtual machines (v0.9.0)
+Split into small steps before work starts.
+- [ ] Boot through UEFI on AArch64, with hardware found through ACPI instead of a device tree
+- [ ] Virtual machines on Apple Silicon Macs (UTM, Parallels)
+- [ ] ARM laptops (for example Snapdragon X)
+
+## Phase 10 and beyond
 - [ ] SMP: use all CPU cores
 - [ ] Semantic file index and local AI service (see VISION.md)
-- [ ] Networking, USB, audio, laptop power management
+- [ ] Networking, audio, laptop power management (sleep, battery)

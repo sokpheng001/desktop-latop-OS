@@ -15,6 +15,7 @@ OS-001 is a **desktop/laptop** OS (not mobile). One codebase builds a separate k
 | 1 | Raspberry Pi 4 / 5 | AArch64 | Pi firmware | First real-hardware boot |
 | 1 | QEMU `virt` (and UTM on Apple Silicon Macs) | AArch64 | Direct / UEFI | Daily development; near-native speed on Apple Silicon |
 | 2 | x86_64 desktops and laptops | x86_64 | UEFI | Main real-world desktop target |
+| 2 | PC virtual machines (VMware, VirtualBox, QEMU/KVM, Hyper-V) | x86_64 | UEFI | Same `pc` image as real PCs |
 | 3 | ARM laptops (e.g. Snapdragon X) | AArch64 | UEFI + ACPI | Later |
 | ✗ | Apple Silicon Macs (bare metal) | AArch64 | iBoot | Not planned: undocumented hardware. Supported as a **VM guest** only |
 

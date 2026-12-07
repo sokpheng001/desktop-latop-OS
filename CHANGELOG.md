@@ -14,6 +14,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Changed
+- Roadmap: a new Phase 8 (v0.8.0) makes the `pc` image boot on most x86_64 PCs and PC virtual machines (NVMe, USB keyboards, mice and sticks, virtio, ACPI power off, VirtualBox and Hyper-V, a tested hardware list); ARM PCs and Apple Silicon virtual machines become Phase 9, and SMP and later work Phase 10. ML-DSA-87 is split into key generation, signing and verification, and the remaining post-quantum items follow Phase 8
 - Version string set to `0.7.0-dev` for Phase 7 work
 - The stack canary's source is reported on the `Random:` line instead of a `Harden:` line of its own, so the PC's boot report still fits on one screen
 
