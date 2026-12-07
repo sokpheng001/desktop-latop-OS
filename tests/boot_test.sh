@@ -85,7 +85,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-nvme pc-image virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-nvme pc-usb pc-image virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -272,6 +272,16 @@ for run in $RUNS; do
               -device virtio-rng-pci,bus=rp1"
         expect=$(printf '%s\n' "$expect" "PCI:    00:02.0 1b36:000c PCI bridge" \
             "PCI:    01:00.0 1af4:1044 other" "PCI:    7 devices," "$(first_program_expect pc)")
+        ;;
+    usb)
+        # pc only: an xHCI USB controller (QEMU's qemu-xhci) with a keyboard and a tablet
+        # must be taken over, reset, started and answer a command; the ports with a
+        # device are reported.
+        pc_extra="-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
+              -device usb-tablet,bus=xhci.0"
+        expect=$(printf '%s\n' "$expect" "1b36:000d USB" "USB:    xHCI 1." \
+            ", 8 ports, 64 slots; devices: port 5 (" " speed), port 6 (" \
+            "$(first_program_expect pc)")
         ;;
     nvme)
         # pc only: an NVMe SSD (QEMU's nvme device) holding a copy of the boot disk image

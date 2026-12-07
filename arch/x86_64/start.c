@@ -31,6 +31,7 @@
 #include "block.h"
 #include "drivers/ahci.h"
 #include "drivers/nvme.h"
+#include "drivers/xhci.h"
 #include "drivers/i8042.h"
 #include "drivers/pci.h"
 #include "drivers/uart16550.h"
@@ -370,6 +371,61 @@ static void disks_init(void)
 	}
 }
 
+/* USB host controllers (xHCI), reported only when there are any: started, with the
+ * ports that have a device. Talking to the devices comes with later steps. */
+#define XHCI_MAX 2
+
+static struct xhci xhcis[XHCI_MAX];
+
+static const char *speed_name(enum xhci_speed s)
+{
+	switch (s) {
+	case XHCI_SPEED_LOW:
+		return "low";
+	case XHCI_SPEED_FULL:
+		return "full";
+	case XHCI_SPEED_HIGH:
+		return "high";
+	default:
+		return "super";
+	}
+}
+
+static void usb_init(void)
+{
+	int n = 0;
+
+	for (int i = 0; i < pci_count && n < XHCI_MAX; i++) {
+		const struct pci_dev *p = &pci_devs[i];
+		const char *why;
+
+		if (p->class_code != PCI_CLASS_SERIAL_BUS || p->subclass != PCI_SUBCLASS_USB ||
+		    p->prog_if != PCI_PROGIF_XHCI)
+			continue;
+		if (xhci_probe(p, x86_mmu_map_device, &xhcis[n], &why) != 0) {
+			kprintf("USB:    xHCI controller %02x:%02x.%u cannot be used (%s)\n",
+				p->bus, p->dev, p->func, why);
+			continue;
+		}
+		struct xhci *x = &xhcis[n++];
+		u32 devices = 0;
+
+		kprintf("USB:    xHCI %x.%x at %02x:%02x.%u, %u ports, %u slots; devices:",
+			x->version >> 8, (x->version >> 4) & 0xfu, p->bus, p->dev, p->func,
+			x->max_ports, x->max_slots);
+		for (u32 port = 1; port <= x->max_ports; port++) {
+			enum xhci_speed s = xhci_port_speed(x, port);
+
+			if (s != XHCI_SPEED_NONE) {
+				kprintf("%s port %u (%s speed)", devices ? "," : "", port,
+					speed_name(s));
+				devices++;
+			}
+		}
+		kprintf("%s\n", devices ? "" : " none");
+	}
+}
+
 /* Normal kernels and the disk self-test load programs from the disk. */
 #if !defined(KERNEL_SELFTEST) || defined(KERNEL_TEST_DISK)
 /* The first FAT32 volume, or -1: programs are loaded from it. */
@@ -613,6 +669,7 @@ void x86_start(const struct boot_info *bi)
 	screen_init(bi);
 	interrupts_init(bi);
 	disks_init();
+	usb_init();
 	const char *why;
 	bool user_ok = arch_user_allowed(&why);
 
