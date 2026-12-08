@@ -28,6 +28,7 @@ screen and the ACPI root pointer. The kernel:
   partition of a disk with a GUID Partition Table (in QEMU the test disk is the second SATA
   disk);
 - reads NVMe SSDs (read-only) and mounts their FAT32 volumes the same way;
+- reads virtio disks over PCI (`vblk0`, `vblk1`, read-only), as QEMU/KVM and Proxmox give them;
 - starts xHCI USB controllers, addresses the devices on their ports and reads what they are;
   USB keyboards work like the PS/2 one, USB mice move the kernel's pointer, and USB sticks
   are read like disks (`usb0`, `usb1`, read-only; their FAT32 volume or GPT partitions mounted);

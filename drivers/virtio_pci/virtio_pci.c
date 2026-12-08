@@ -1,0 +1,292 @@
+/*
+ * Project: OS-001
+ * Date: 2026-12-08
+ * Authors: kwan, oda, sokpheng001
+ *
+ * virtio over PCI, the modern transport only, written from OASIS "Virtual I/O Device
+ * (VIRTIO) Version 1.2", section 4.1 (section numbers below refer to it), and the PCI
+ * Local Bus Specification 3.0 (capability list, BARs). The device describes where its
+ * register blocks are with vendor-specific PCI capabilities; every one of them is checked
+ * to lie inside its BAR before use. Requests then go through the shared block code
+ * (drivers/virtio/virtio_blk.c).
+ */
+
+#include "drivers/virtio_pci.h"
+#include "../virtio/virtio_mmio.h"
+#include "mmio.h"
+#include "pmm.h"
+
+/* PCI configuration space (PCI 3.0, 6.2, 6.7). */
+#define PCI_COMMAND		 0x04
+#define PCI_COMMAND_MEMORY	 (1u << 1)
+#define PCI_COMMAND_BUS_MASTER	 (1u << 2)
+#define PCI_COMMAND_INTX_DISABLE (1u << 10)
+#define PCI_STATUS_CAP_LIST	 (1u << 20) /* in the dword at 0x04 */
+#define PCI_CAP_PTR		 0x34
+#define PCI_BAR0		 0x10
+#define PCI_BARS		 6u
+#define PCI_CAP_VENDOR		 0x09u
+#define PCI_CAP_MAX		 48 /* most capabilities followed */
+#define CAP_FIRST		 0x40u
+#define CAP_LAST		 0xfcu
+#define BAR_IO			 1u
+#define BAR_TYPE_MASK		 0x6u
+#define BAR_TYPE_64		 0x4u
+#define BAR_ADDR_MASK		 (~(u64)0xf)
+#define BAR_SIZE_MAX		 (1ull << 30)
+
+/* Device IDs (4.1.2.1): modern 0x1040 + type; transitional block device 0x1001. */
+#define DEVICE_BLK_MODERN	0x1042u
+#define DEVICE_BLK_TRANSITIONAL 0x1001u
+
+/* virtio PCI capability (4.1.4): cfg_type, bar, offset, length; notify adds a
+ * multiplier. */
+#define VCAP_TYPE	 3
+#define VCAP_BAR	 4
+#define VCAP_OFFSET	 8
+#define VCAP_LENGTH	 12
+#define VCAP_NOTIFY_MULT 16
+#define VCAP_LEN_MIN	 16u
+#define VCAP_NOTIFY_LEN	 20u
+#define CFG_COMMON	 1u
+#define CFG_NOTIFY	 2u
+#define CFG_ISR		 3u
+#define CFG_DEVICE	 4u
+#define CFG_TYPES	 5u
+
+/* Common configuration (4.1.4.3). */
+#define COMMON_DFSELECT	    0
+#define COMMON_DF	    4
+#define COMMON_GFSELECT	    8
+#define COMMON_GF	    12
+#define COMMON_STATUS	    20
+#define COMMON_GENERATION   21
+#define COMMON_Q_SELECT	    22
+#define COMMON_Q_SIZE	    24
+#define COMMON_Q_ENABLE	    28
+#define COMMON_Q_NOTIFY_OFF 30
+#define COMMON_Q_DESC	    32
+#define COMMON_Q_DRIVER	    40
+#define COMMON_Q_DEVICE	    48
+#define COMMON_LEN	    56u
+
+/* Block device: read-only feature, capacity in its configuration (5.2.3, 5.2.4). */
+#define VIRTIO_BLK_F_RO	  5u
+#define BLK_CFG_CAPACITY  0
+#define BLK_CFG_LEN	  8u
+#define CONFIG_READ_TRIES 100
+#define RESET_POLLS	  1000000u
+
+struct region {
+	uptr base; /* mapped address of the block */
+	u32 length;
+};
+
+/* Where each register block lies, and the notify multiplier. */
+struct layout {
+	struct region r[CFG_TYPES + 1];
+	u32 notify_mult;
+};
+
+bool virtio_pci_is_blk(const struct pci_dev *pci)
+{
+	return pci->vendor == PCI_VENDOR_VIRTIO &&
+	       (pci->device == DEVICE_BLK_MODERN || pci->device == DEVICE_BLK_TRANSITIONAL);
+}
+
+static u8 cfg8(const struct pci_dev *pci, u32 off)
+{
+	return (u8)(pci_read32(pci, off & ~3u) >> (8 * (off & 3u)));
+}
+
+static u32 cfg32(const struct pci_dev *pci, u32 off)
+{
+	return pci_read32(pci, off);
+}
+
+/* Address and size of memory BAR n (PCI 3.0, 6.2.5.1), sized with decoding off; 0 size
+ * for an I/O BAR, a missing one, or the upper half of a 64-bit one. */
+static u64 bar_info(const struct pci_dev *pci, u32 n, u64 *size)
+{
+	u32 reg = PCI_BAR0 + 4 * n, lo = pci_read32(pci, reg);
+	bool bar64 = (lo & BAR_TYPE_MASK) == BAR_TYPE_64;
+
+	*size = 0;
+	if ((lo & BAR_IO) || (bar64 && n + 1 >= PCI_BARS))
+		return 0;
+	u32 hi = bar64 ? pci_read32(pci, reg + 4) : 0;
+	u32 cmd = pci_read32(pci, PCI_COMMAND) & 0xffffu;
+
+	pci_write32(pci, PCI_COMMAND, cmd & ~PCI_COMMAND_MEMORY);
+	pci_write32(pci, reg, 0xffffffffu);
+	if (bar64)
+		pci_write32(pci, reg + 4, 0xffffffffu);
+	u64 mask = pci_read32(pci, reg) & BAR_ADDR_MASK;
+
+	mask |= bar64 ? (u64)pci_read32(pci, reg + 4) << 32 : 0xffffffff00000000ull;
+	pci_write32(pci, reg, lo);
+	if (bar64)
+		pci_write32(pci, reg + 4, hi);
+	pci_write32(pci, PCI_COMMAND, cmd);
+	*size = mask ? ~mask + 1 : 0;
+	return ((u64)hi << 32 | lo) & BAR_ADDR_MASK;
+}
+
+/*
+ * Find the first virtio capability of each type (4.1.4: the driver uses the first it
+ * can) and map its block. Each must lie inside its memory BAR. Returns false if the
+ * common, notify, ISR or device block is missing or bad.
+ */
+static bool find_layout(const struct pci_dev *pci, bool (*map)(u64, u64), struct layout *l)
+{
+	u64 bar_base[PCI_BARS] = {0}, bar_size[PCI_BARS] = {0};
+	bool mapped[PCI_BARS] = {false};
+
+	*l = (struct layout){0};
+	if (!(cfg32(pci, PCI_COMMAND) & PCI_STATUS_CAP_LIST))
+		return false;
+	u32 at = cfg8(pci, PCI_CAP_PTR) & ~3u;
+
+	for (int n = 0; at && n < PCI_CAP_MAX; n++) {
+		if (at < CAP_FIRST || at > CAP_LAST - VCAP_LEN_MIN + 4)
+			return false; /* a pointer outside the capability area */
+		u32 id = cfg8(pci, at), next = cfg8(pci, at + 1) & ~3u;
+		u32 type = cfg8(pci, at + VCAP_TYPE), bar = cfg8(pci, at + VCAP_BAR);
+
+		if (id == PCI_CAP_VENDOR && cfg8(pci, at + 2) >= VCAP_LEN_MIN &&
+		    type >= CFG_COMMON && type <= CFG_DEVICE && l->r[type].base == 0 &&
+		    bar < PCI_BARS) {
+			u32 off = cfg32(pci, at + VCAP_OFFSET), len = cfg32(pci, at + VCAP_LENGTH);
+
+			if (type == CFG_NOTIFY) {
+				if (cfg8(pci, at + 2) < VCAP_NOTIFY_LEN)
+					return false;
+				l->notify_mult = cfg32(pci, at + VCAP_NOTIFY_MULT);
+			}
+			if (!mapped[bar]) {
+				bar_base[bar] = bar_info(pci, bar, &bar_size[bar]);
+				if (bar_base[bar] == 0 || bar_size[bar] < PMM_PAGE_SIZE ||
+				    bar_size[bar] > BAR_SIZE_MAX ||
+				    !map(bar_base[bar], bar_size[bar]))
+					return false;
+				mapped[bar] = true;
+			}
+			if (len == 0 || (u64)off + len > bar_size[bar])
+				return false; /* the block reaches outside its BAR */
+			l->r[type] = (struct region){(uptr)(bar_base[bar] + off), len};
+		}
+		at = next;
+	}
+	return l->r[CFG_COMMON].length >= COMMON_LEN && l->r[CFG_NOTIFY].length >= 2 &&
+	       l->r[CFG_ISR].length >= 1 && l->r[CFG_DEVICE].length >= BLK_CFG_LEN;
+}
+
+static void write64(uptr addr, u64 v)
+{
+	/* 64-bit fields may be written as two 32-bit halves, low first (4.1.3.1) */
+	mmio_write32(addr, (u32)v);
+	mmio_write32(addr + 4, (u32)(v >> 32));
+}
+
+static void set_status(uptr common, u8 bits)
+{
+	mmio_write8(common + COMMON_STATUS, mmio_read8(common + COMMON_STATUS) | bits);
+}
+
+/* The 64-bit capacity, read again until the configuration generation is the same
+ * before and after (2.5.1, 4.1.4.3); 0 if it never holds still. */
+static u64 read_capacity(uptr common, uptr device)
+{
+	for (int tries = 0; tries < CONFIG_READ_TRIES; tries++) {
+		u8 gen = mmio_read8(common + COMMON_GENERATION);
+		u64 v = mmio_read32(device + BLK_CFG_CAPACITY);
+
+		v |= (u64)mmio_read32(device + BLK_CFG_CAPACITY + 4) << 32;
+		if (gen == mmio_read8(common + COMMON_GENERATION))
+			return v;
+	}
+	return 0;
+}
+
+static int fail(uptr common, const char **why, const char *reason)
+{
+	set_status(common, VIRTIO_STATUS_FAILED);
+	*why = reason;
+	return -1;
+}
+
+int virtio_pci_blk_probe(const struct pci_dev *pci, bool (*map)(u64 addr, u64 size),
+			 struct virtio_blk *blk, const char **why)
+{
+	struct layout l;
+
+	*blk = (struct virtio_blk){0};
+	*why = "not a modern virtio device";
+	if (!virtio_pci_is_blk(pci) || !find_layout(pci, map, &l))
+		return -1;
+	u32 cmd = pci_read32(pci, PCI_COMMAND) & 0xffffu;
+
+	pci_write32(pci, PCI_COMMAND,
+		    cmd | PCI_COMMAND_MEMORY | PCI_COMMAND_BUS_MASTER | PCI_COMMAND_INTX_DISABLE);
+	uptr common = l.r[CFG_COMMON].base;
+
+	/* Initialisation (3.1.1): reset and wait for it, acknowledge, driver. */
+	*why = "device did not reset";
+	mmio_write8(common + COMMON_STATUS, 0);
+	u32 polls = 0;
+
+	while (mmio_read8(common + COMMON_STATUS) != 0 && ++polls < RESET_POLLS)
+		;
+	if (polls == RESET_POLLS)
+		return -1;
+	set_status(common, VIRTIO_STATUS_ACKNOWLEDGE);
+	set_status(common, VIRTIO_STATUS_DRIVER);
+
+	/* Features: VERSION_1 required, read-only noted (6, 5.2.3). */
+	mmio_write32(common + COMMON_DFSELECT, 1);
+	u64 offered = (u64)mmio_read32(common + COMMON_DF) << 32;
+
+	mmio_write32(common + COMMON_DFSELECT, 0);
+	offered |= mmio_read32(common + COMMON_DF);
+	if (!(offered & (1ull << VIRTIO_F_VERSION_1)))
+		return fail(common, why, "no VERSION_1 feature");
+	u64 accept = offered & (1ull << VIRTIO_F_VERSION_1 | 1ull << VIRTIO_BLK_F_RO);
+
+	mmio_write32(common + COMMON_GFSELECT, 0);
+	mmio_write32(common + COMMON_GF, (u32)accept);
+	mmio_write32(common + COMMON_GFSELECT, 1);
+	mmio_write32(common + COMMON_GF, (u32)(accept >> 32));
+	set_status(common, VIRTIO_STATUS_FEATURES_OK);
+	if (!(mmio_read8(common + COMMON_STATUS) & VIRTIO_STATUS_FEATURES_OK))
+		return fail(common, why, "features refused");
+
+	/* The request queue (4.1.5.1.3): VIRTQ_SIZE entries in one zeroed page. */
+	mmio_write16(common + COMMON_Q_SELECT, VIRTQ_BLK_REQUESTQ);
+	u16 max = mmio_read16(common + COMMON_Q_SIZE);
+	u64 notify_at = (u64)mmio_read16(common + COMMON_Q_NOTIFY_OFF) * l.notify_mult;
+
+	if (max < VIRTQ_SIZE || mmio_read16(common + COMMON_Q_ENABLE) != 0)
+		return fail(common, why, "request queue unusable");
+	if (notify_at + 2 > l.r[CFG_NOTIFY].length)
+		return fail(common, why, "notify address outside its block");
+	blk->queue = pmm_alloc_page();
+	if (!blk->queue)
+		return fail(common, why, "out of memory");
+	for (usize i = 0; i < PMM_PAGE_SIZE; i++)
+		((volatile u8 *)blk->queue)[i] = 0;
+	mmio_write16(common + COMMON_Q_SIZE, VIRTQ_SIZE);
+	write64(common + COMMON_Q_DESC, blk->queue + QUEUE_OFF_DESC);
+	write64(common + COMMON_Q_DRIVER, blk->queue + QUEUE_OFF_AVAIL);
+	write64(common + COMMON_Q_DEVICE, blk->queue + QUEUE_OFF_USED);
+	mmio_barrier();
+	mmio_write16(common + COMMON_Q_ENABLE, 1);
+
+	blk->base = common;
+	blk->pci = true;
+	blk->notify = l.r[CFG_NOTIFY].base + (uptr)notify_at;
+	blk->isr = l.r[CFG_ISR].base;
+	blk->sectors = read_capacity(common, l.r[CFG_DEVICE].base);
+	blk->read_only = (accept & (1ull << VIRTIO_BLK_F_RO)) != 0;
+	set_status(common, VIRTIO_STATUS_DRIVER_OK);
+	return 0;
+}

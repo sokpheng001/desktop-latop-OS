@@ -31,12 +31,15 @@
 #include "block.h"
 #include "drivers/ahci.h"
 #include "drivers/nvme.h"
+#include "drivers/virtio.h"
+#include "drivers/virtio_pci.h"
 #include "drivers/xhci.h"
 #include "drivers/i8042.h"
 #include "drivers/pci.h"
 #include "drivers/uart16550.h"
 #include "exec.h"
 #include "lib/kprintf.h"
+#include "lib/string.h"
 #include "perm.h"
 #include "pmm.h"
 #include "pointer.h"
@@ -265,7 +268,7 @@ static void pci_init(const struct acpi_info *acpi)
 
 static struct ahci_disk disks[MAX_DISKS];
 static struct nvme_disk nvmes[NVME_MAX];
-static struct block_dev *disk_dev[MAX_DISKS]; /* every disk: AHCI, NVMe, then USB sticks */
+static struct block_dev *disk_dev[MAX_DISKS]; /* every disk: AHCI, NVMe, virtio, USB sticks */
 static struct gpt_part parts[MAX_DISKS][GPT_MAX_PARTS];
 static struct fat32 volumes[MAX_VOLUMES];
 static int volume_disk[MAX_VOLUMES];   /* the disk (in disk_dev) each volume is on */
@@ -350,6 +353,90 @@ static void nvme_init(void)
 	}
 }
 
+/* virtio block devices over PCI (QEMU/KVM, Proxmox), read-only like the other PC disks,
+ * reported only when there are any. */
+#define VBLK_MAX 2
+
+struct vblk {
+	struct virtio_blk dev;
+	struct block_dev blk;
+	char name[6];
+	u8 *bounce; /* page the device reads into; copied out, so callers' buffers never
+		     * reach the device (as with the other PC disks) */
+};
+
+static struct vblk vblks[VBLK_MAX];
+
+static int vblk_read(void *ctx, u64 sector, void *buf, u32 count)
+{
+	struct vblk *v = ctx;
+	u8 *out = buf;
+	const u32 per = PMM_PAGE_SIZE / VIRTIO_BLK_SECTOR_SIZE;
+
+	if (sector > v->dev.sectors || count > v->dev.sectors - sector)
+		return -1;
+	while (count) {
+		u32 n = count < per ? count : per;
+
+		if (virtio_blk_rw(&v->dev, sector, v->bounce, n, false) != 0)
+			return -1;
+		memcpy(out, v->bounce, n * VIRTIO_BLK_SECTOR_SIZE);
+		out += n * VIRTIO_BLK_SECTOR_SIZE;
+		sector += n;
+		count -= n;
+	}
+	return 0;
+}
+
+static int vblk_write(void *ctx, u64 sector, const void *buf, u32 count)
+{
+	(void)ctx;
+	(void)sector;
+	(void)buf;
+	(void)count;
+	return -1; /* read-only */
+}
+
+static void virtio_disks_init(void)
+{
+	int n = 0;
+
+	for (int i = 0; i < pci_count && n < VBLK_MAX && disk_count < MAX_DISKS; i++) {
+		const struct pci_dev *p = &pci_devs[i];
+		struct vblk *v = &vblks[n];
+		const char *why;
+
+		if (!virtio_pci_is_blk(p))
+			continue;
+		if (!v->bounce)
+			v->bounce = (u8 *)pmm_alloc_page();
+		if (!v->bounce)
+			return;
+		if (virtio_pci_blk_probe(p, x86_mmu_map_device, &v->dev, &why) != 0) {
+			kprintf("Disk:   virtio disk %02x:%02x.%u cannot be used (%s)\n", p->bus,
+				p->dev, p->func, why);
+			continue;
+		}
+		v->name[0] = 'v';
+		v->name[1] = 'b';
+		v->name[2] = 'l';
+		v->name[3] = 'k';
+		v->name[4] = (char)('0' + n);
+		v->blk = (struct block_dev){.name = v->name,
+					    .sectors = v->dev.sectors,
+					    .sector_size = VIRTIO_BLK_SECTOR_SIZE,
+					    .read_only = true,
+					    .ctx = v,
+					    .read = vblk_read,
+					    .write = vblk_write};
+		kprintf("Disk:   %s: virtio at %02x:%02x.%u, %lu MiB, read-only\n", v->name, p->bus,
+			p->dev, p->func, (unsigned long)(v->dev.sectors / (1024 * 1024 / 512)));
+		block_register(&v->blk);
+		disk_dev[disk_count++] = &v->blk;
+		n++;
+	}
+}
+
 static void disks_init(void)
 {
 	int n = 0;
@@ -379,6 +466,7 @@ static void disks_init(void)
 		kprintf("Disk:   no AHCI disks\n");
 	ahci_count = disk_count = n;
 	nvme_init();
+	virtio_disks_init();
 	for (int i = 0; i < disk_count; i++)
 		mount_disk(i);
 }
@@ -648,9 +736,12 @@ static void selftest_exec(void)
  * headers, so misplaced data shows) must equal the same sectors read one by one; the last
  * sector. Then
  * requests outside the disk or overflowing it (also sector 2^32, which a driver cutting
- * sector numbers to 32 bits would read as sector 0), and every write, must be refused by
- * the block layer and by the driver itself.
+ * sector numbers to 32 bits would read as sector 0, when the disk is smaller than that),
+ * and every write, must be refused by the block layer and by the driver itself. Between
+ * them, CHECK_READS_STRESS single reads, so every ring and queue wraps around.
  */
+#define CHECK_READS_STRESS 400u
+
 static void check_reads(struct block_dev *d, bool *ok_out, bool *refused_out)
 {
 	static u8 one[512], many[20 * 512];
@@ -662,13 +753,23 @@ static void check_reads(struct block_dev *d, bool *ok_out, bool *refused_out)
 		for (u32 b = 0; ok && b < 512; b++)
 			ok = one[b] == many[s * 512 + b];
 	}
+	/* Many single reads in a row: every ring and queue of the driver wraps around at
+	 * least once (a USB stick uses three transfer TRBs per read, of 255 per ring). */
+	for (u32 i = 0; ok && i < CHECK_READS_STRESS; i++) {
+		u32 s = i % 20;
+
+		ok = block_read(d, s, one, 1) == 0;
+		for (u32 b = 0; ok && b < 512; b++)
+			ok = one[b] == many[s * 512 + b];
+	}
 	*ok_out = ok && block_read(d, d->sectors - 1, one, 1) == 0;
 	*refused_out =
 	    block_read(d, d->sectors, one, 1) < 0 && block_read(d, d->sectors - 1, many, 2) < 0 &&
 	    block_read(d, ~(u64)0, one, 2) < 0 && block_write(d, 0, one, 1) < 0 &&
 	    d->read(d->ctx, d->sectors, one, 1) < 0 &&
 	    d->read(d->ctx, d->sectors - 1, many, 2) < 0 && d->read(d->ctx, ~(u64)0, one, 2) < 0 &&
-	    d->read(d->ctx, (u64)1 << 32, one, 1) < 0 && d->write(d->ctx, 0, one, 1) < 0;
+	    (d->sectors > (u64)1 << 32 || d->read(d->ctx, (u64)1 << 32, one, 1) < 0) &&
+	    d->write(d->ctx, 0, one, 1) < 0;
 }
 
 /*
@@ -704,6 +805,18 @@ static void selftest_disk(void)
 		kprintf("Self-test: NVMe %s reads %s, bad requests and writes %s\n", nvmes[i].name,
 			n_ok && !nvmes[i].failed ? "OK" : "FAILED",
 			n_refused ? "refused" : "NOT refused");
+	}
+
+	/* Every virtio disk (the pc-virtio run puts copies of the test disk on them). */
+	for (int i = 0; i < VBLK_MAX; i++) {
+		if (!vblks[i].blk.read)
+			continue;
+		bool v_ok, v_refused;
+
+		check_reads(&vblks[i].blk, &v_ok, &v_refused);
+		kprintf("Self-test: virtio %s reads %s, bad requests and writes %s\n",
+			vblks[i].name, v_ok && !vblks[i].dev.failed ? "OK" : "FAILED",
+			v_refused ? "refused" : "NOT refused");
 	}
 
 	/* Every USB stick (the pc-usbstick run puts a copy of the test disk on one) too. */

@@ -85,7 +85,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbstick pc-usbboot pc-image virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbstick pc-usbboot pc-virtio pc-image virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -358,6 +358,40 @@ for run in $RUNS; do
             "Boot:   volume \"OS-001 BOOT\" on usb0p1, the partition the loader was read from" \
             "Exec:   starting HELLO.BIN from usb0p1" "$HELLO_BIN_LINE" \
             "Shell:  type help for the commands" "$SHELL_PROMPT")
+        ;;
+    virtio)
+        # pc only: two virtio block devices over PCI (QEMU's virtio-blk-pci, as on
+        # QEMU/KVM and Proxmox), one modern-only and one transitional (QEMU's default),
+        # each holding a copy of the test disk (the second one grown, sparse, to 3 TiB, so
+        # its capacity needs both halves of the 64-bit field): found through their virtio capabilities,
+        # set up, mounted (vblk0, vblk1), and passing the disk self-test's reads. The
+        # copies must stay unchanged: OVMF gets its own variable store (without one it
+        # writes an NvVars file to a FAT volume it finds on a virtio disk).
+        make_args="$make_args KERNEL_TEST=disk"
+        build_dir="build/$board-test-disk"
+        stick_img="$LOG_DIR/vblk0-$run.img"
+        stick2_img="$LOG_DIR/vblk1-$run.img"
+        if [ -z "$OVMF_PAIR" ]; then
+            echo "  FAIL    boot $run: no UEFI firmware with a separate variable store found"
+            status=1
+            continue
+        fi
+        mkdir -p "$LOG_DIR"
+        cp "${OVMF_PAIR#*:}" "$LOG_DIR/vars-$run.fd"
+        pc_firmware="-drive if=pflash,format=raw,readonly=on,file=${OVMF_PAIR%%:*}
+              -drive if=pflash,format=raw,file=$LOG_DIR/vars-$run.fd"
+        pc_extra="-drive if=none,id=vd0,format=raw,file=$stick_img
+              -device virtio-blk-pci,drive=vd0,disable-legacy=on
+              -drive if=none,id=vd1,format=raw,file=$stick2_img
+              -device virtio-blk-pci,drive=vd1"
+        expect=$(printf '%s\n' "$expect" "1af4:1042" "1af4:1001" \
+            "Disk:   vblk0: virtio at 00:02.0, 64 MiB, read-only" \
+            "Disk:   vblk1: virtio at 00:03.0, 3145728 MiB, read-only" \
+            "FS:     FAT32 volume \"OS-001 TEST\" on vblk0" \
+            "FS:     FAT32 volume \"OS-001 TEST\" on vblk1" \
+            "Self-test: virtio vblk0 reads OK, bad requests and writes refused" \
+            "Self-test: virtio vblk1 reads OK, bad requests and writes refused" \
+            "Self-test: AHCI disk OK")
         ;;
     usbmouse)
         # pc only: the pointer self-test kernel on a PC without PS/2 (QEMU's i8042=off)
@@ -730,13 +764,18 @@ for run in $RUNS; do
     if [ "$variant" = usbstick ]; then
         cp "$build_dir/disk.img" "$stick_img"
         cp "$build_dir/os001-pc.img" "$stick2_img"
-        stick_sum=$(cat "$stick_img" "$stick2_img" | cksum)
+        stick_sum=$(cat "$stick_img" "$stick2_img" | head -c 134217728 | cksum)
+    elif [ "$variant" = virtio ]; then
+        cp "$build_dir/disk.img" "$stick_img"
+        cp "$build_dir/disk.img" "$stick2_img"
+        $PYTHON -c 'import sys; open(sys.argv[1], "r+b").truncate(3 << 40)' "$stick2_img"
+        stick_sum=$(cat "$stick_img" "$stick2_img" | head -c 134217728 | cksum)
     elif [ "$variant" = usbboot ]; then
         cp "$build_dir/os001-pc.img" "$stick_img"
         cp "$build_dir/os001-pc.img" "$nvme_img"
         $PYTHON tests/set_part_guid.py "$nvme_img" 0123456789abcdef0123456789abcdef
         stick2_img=$nvme_img
-        stick_sum=$(cat "$stick_img" "$stick2_img" | cksum)
+        stick_sum=$(cat "$stick_img" "$stick2_img" | head -c 134217728 | cksum)
     fi
     if [ "$variant" = nvme ]; then
         cp "$build_dir/os001-pc.img" "$nvme_img"
@@ -821,8 +860,9 @@ for run in $RUNS; do
         missing=$(printf '%s\n' "$missing" "$nvme_img unchanged (the NVMe driver is read-only)")
         missing=${missing#"${missing%%[![:space:]]*}"}
     fi
-    if [ -n "$stick_sum" ] && [ "$(cat "$stick_img" "$stick2_img" | cksum)" != "$stick_sum" ]; then
-        missing=$(printf '%s\n' "$missing" "$stick_img and $stick2_img unchanged (sticks are only read)")
+    # (the first 128 MiB: the 3 TiB sparse disk of the virtio run is not read whole)
+    if [ -n "$stick_sum" ] && [ "$(cat "$stick_img" "$stick2_img" | head -c 134217728 | cksum)" != "$stick_sum" ]; then
+        missing=$(printf '%s\n' "$missing" "$stick_img and $stick2_img unchanged (these disks are only read)")
         missing=${missing#"${missing%%[![:space:]]*}"}
     fi
     if [ "$variant" = disk ] && [ "$board" != pc ] && ! tail -c 1536 "$build_dir/disk.img" | od -An -v -tu1 |

@@ -3,8 +3,9 @@
  * Date: 2026-12-01
  * Authors: kwan, oda, sokpheng001
  *
- * virtio-mmio transport internals shared by the virtio device drivers in this folder
- * (OASIS "Virtual I/O Device (VIRTIO) Version 1.2"; section numbers refer to it).
+ * virtio-mmio transport internals and the split virtqueue layout, shared by the virtio
+ * device drivers in this folder and the PCI transport (drivers/virtio_pci/) (OASIS
+ * "Virtual I/O Device (VIRTIO) Version 1.2"; section numbers refer to it).
  */
 
 #ifndef OS001_DRIVERS_VIRTIO_MMIO_H
@@ -50,6 +51,9 @@
 
 /* Feature bits: 64 bits, read and written as two 32-bit halves selected by *_SEL. */
 #define VIRTIO_F_VERSION_1 32u /* the device follows this spec, not the legacy one (6) */
+
+/* The block device's only queue, "requestq" (5.2.2). */
+#define VIRTQ_BLK_REQUESTQ 0u
 
 /* Entries in every queue these drivers set up. */
 #define VIRTQ_SIZE VIRTIO_BLK_QUEUE_SIZE

@@ -4,7 +4,8 @@
  * Authors: kwan, oda, sokpheng001
  *
  * virtio devices over the MMIO transport (OASIS "Virtual I/O Device (VIRTIO)
- * Version 1.2", section 4.2), as found on QEMU's virt board.
+ * Version 1.2", section 4.2), as found on QEMU's virt board; block devices also over PCI
+ * (include/drivers/virtio_pci.h).
  */
 
 #ifndef OS001_DRIVERS_VIRTIO_H
@@ -35,6 +36,9 @@ struct virtio_blk {
 	u16 avail_idx;	/* requests handed to the device so far (wraps) */
 	u16 used_idx;	/* requests the device has completed so far (wraps) */
 	bool failed;	/* a request was never answered: the device is not used again */
+	bool pci;	/* on the PCI transport: notified and acknowledged through... */
+	uptr notify;	/* ...the request queue's notify address (16-bit writes) */
+	uptr isr;	/* ...and the ISR status byte (read to clear) */
 };
 
 /*
