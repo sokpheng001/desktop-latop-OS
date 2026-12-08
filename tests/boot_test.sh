@@ -85,7 +85,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-image virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbstick pc-image virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -286,6 +286,20 @@ for run in $RUNS; do
             "USB:    port 5, high speed: 0627:0001, USB 2.00, class 00/00/00, keyboard" \
             "USB:    port 6, high speed: 0627:0001, USB 2.00, class 00/00/00" \
             "USB:    port 7, full speed: 0627:0001, USB 2.00, class 00/00/00, keyboard" \
+            "$(first_program_expect pc)")
+        ;;
+    usbstick)
+        # pc only: a USB stick (QEMU's usb-storage) holding a copy of the test disk must be
+        # set up over Bulk-Only Transport and identified with SCSI commands: a disk, its
+        # model and size. The copy must stay unchanged.
+        stick_img="$LOG_DIR/stick-$run.img"
+        pc_extra="-device qemu-xhci,id=xhci
+              -drive if=none,id=stick,format=raw,file=$stick_img
+              -device usb-storage,bus=xhci.0,drive=stick,removable=on"
+        expect=$(printf '%s\n' "$expect" "USB:    xHCI 1." \
+            ", 8 ports, 64 slots; 1 of 1 devices set up" \
+            ", class 00/00/00, storage" \
+            "\"QEMU QEMU HARDDISK\", 64 MiB in 512-byte blocks, removable" \
             "$(first_program_expect pc)")
         ;;
     usbmouse)
@@ -654,6 +668,11 @@ for run in $RUNS; do
     image_sum=
     [ "$variant" = image ] && image_sum=$(cksum < "$pc_boot")
     nvme_sum=
+    stick_sum=
+    if [ "$variant" = usbstick ]; then
+        cp "$build_dir/disk.img" "$stick_img"
+        stick_sum=$(cksum < "$stick_img")
+    fi
     if [ "$variant" = nvme ]; then
         cp "$build_dir/os001-pc.img" "$nvme_img"
         nvme_sum=$(cksum < "$nvme_img")
@@ -735,6 +754,10 @@ for run in $RUNS; do
     fi
     if [ -n "$nvme_sum" ] && [ "$(cksum < "$nvme_img")" != "$nvme_sum" ]; then
         missing=$(printf '%s\n' "$missing" "$nvme_img unchanged (the NVMe driver is read-only)")
+        missing=${missing#"${missing%%[![:space:]]*}"}
+    fi
+    if [ -n "$stick_sum" ] && [ "$(cksum < "$stick_img")" != "$stick_sum" ]; then
+        missing=$(printf '%s\n' "$missing" "$stick_img unchanged (sticks are only read)")
         missing=${missing#"${missing%%[![:space:]]*}"}
     fi
     if [ "$variant" = disk ] && [ "$board" != pc ] && ! tail -c 1536 "$build_dir/disk.img" | od -An -v -tu1 |

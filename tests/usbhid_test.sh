@@ -14,6 +14,6 @@ OUT=build/host
 mkdir -p "$OUT"
 
 $HOSTCC -std=c17 -O2 -Wall -Wextra -Werror -ffreestanding -fno-builtin -Iinclude \
-    tests/usbhid_test.c drivers/usb/hid.c kernel/pointer.c -o "$OUT/usbhid_test"
+    tests/usbhid_test.c drivers/usb/hid.c drivers/usb/desc.c kernel/pointer.c -o "$OUT/usbhid_test"
 
 "$OUT/usbhid_test"

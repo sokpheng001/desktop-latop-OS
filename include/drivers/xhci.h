@@ -5,14 +5,15 @@
  *
  * xHCI USB host controllers (drivers/xhci/xhci.c): the controller is taken from the
  * firmware, reset and started; the devices on its ports are given an address and their
- * device descriptors read; boot keyboards and mice are configured and polled. Sticks
- * follow in a later step.
+ * device descriptors read; boot keyboards and mice are configured and polled, and sticks
+ * (mass storage) identified; reading sticks follows in a later step.
  */
 
 #ifndef OS001_DRIVERS_XHCI_H
 #define OS001_DRIVERS_XHCI_H
 
 #include "drivers/pci.h"
+#include "drivers/usb_msc.h"
 #include "types.h"
 
 #ifndef __ASSEMBLY__
@@ -55,6 +56,17 @@ struct xhci_device {
 	bool hid_cycle;
 	u64 hid_trb; /* the TRB waiting for the next report */
 	u8 hid_state[8];
+	/* A stick (USB mass storage, Bulk-Only Transport): its bulk endpoints and what it
+	 * said it is. */
+	bool storage;
+	u32 msc_in_dci, msc_out_dci;
+	u8 *msc_in_ring, *msc_out_ring; /* pages: the endpoints' transfer rings */
+	u32 msc_in_index, msc_out_index;
+	bool msc_in_cycle, msc_out_cycle;
+	u32 msc_tag;
+	struct usb_msc_inquiry msc_id;
+	u64 msc_blocks;
+	u32 msc_block_size;
 };
 
 struct xhci {

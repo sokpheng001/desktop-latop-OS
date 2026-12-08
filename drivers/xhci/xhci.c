@@ -23,7 +23,9 @@
  * checked, every wait has a time limit, and a controller that fails is not used again.
  */
 
+#include "drivers/usb.h"
 #include "drivers/usb_hid.h"
+#include "drivers/usb_msc.h"
 #include "drivers/xhci.h"
 #include "hal.h"
 #include "keyboard.h"
@@ -138,6 +140,8 @@
 #define CTX_EP_CERR3	      (3u << 1)
 #define CTX_EP_TYPE_CONTROL   (4u << 3)
 #define CTX_EP_TYPE_INTR_IN   (7u << 3)
+#define CTX_EP_TYPE_BULK_IN   (6u << 3)
+#define CTX_EP_TYPE_BULK_OUT  (2u << 3)
 #define CTX_EP_INTERVAL(i)    ((u32)(i) << 16)
 #define CTX_EP_ESIT(m)	      ((u32)(m) << 16) /* max payload per service interval */
 #define CTX_SLOT_ENTRIES_MASK (0x1fu << 27)
@@ -162,6 +166,10 @@
 #define HID_SET_IDLE		    0x0au /* HID 1.11, 7.2.4 */
 #define HID_SET_PROTOCOL	    0x0bu /* HID 1.11, 7.2.6 */
 #define HID_PROTOCOL_BOOT	    0u
+#define MSC_CSW_AT		    64u	 /* in x->data: the CBW at 0, then the CSW */
+#define MSC_DATA_AT		    512u /* and command data */
+#define MSC_READY_TRIES		    5u
+#define MSC_READY_WAIT_MS	    100u
 #define HID_REPORT_MAX		    64u /* largest report buffer asked for */
 #define PORT_RESET_MS		    500u
 #define TRB_CODE(status)	    ((status) >> 24)
@@ -317,7 +325,7 @@ static bool next_event(struct xhci *x, u32 ev[4])
  * events (port changes). Returns its completion code (0 if none came in time) and its
  * control dword (slot and endpoint) in *control_out.
  */
-static u32 wait_event(struct xhci *x, u32 type, u64 at, u32 *control_out)
+static u32 wait_event(struct xhci *x, u32 type, u64 at, u32 *control_out, u32 *status_out)
 {
 	u64 start = hal_counter();
 	u64 limit = hal_counter_freq() / 1000 * COMMAND_MS;
@@ -331,6 +339,8 @@ static u32 wait_event(struct xhci *x, u32 type, u64 at, u32 *control_out)
 
 		if (TRB_TYPE_OF(ev[3]) == type && pointer == at) {
 			*control_out = ev[3];
+			if (status_out)
+				*status_out = ev[2];
 			return TRB_CODE(ev[2]) ? TRB_CODE(ev[2]) : 0xffu;
 		}
 	}
@@ -342,7 +352,7 @@ static u32 wait_event(struct xhci *x, u32 type, u64 at, u32 *control_out)
 static u32 run_command(struct xhci *x, u32 p0, u32 p1, u32 control, u32 *slot)
 {
 	u32 c = 0,
-	    code = wait_event(x, TRB_CMD_COMPLETION, push_command(x, p0, p1, 0, control), &c);
+	    code = wait_event(x, TRB_CMD_COMPLETION, push_command(x, p0, p1, 0, control), &c, NULL);
 
 	if (slot)
 		*slot = c >> 24;
@@ -596,7 +606,7 @@ static bool control(struct xhci *x, struct xhci_device *d, u32 type, u32 request
 
 	mmio_barrier();
 	mmio_write32(x->db + 4 * d->slot, EP0_DCI); /* the device's doorbell: endpoint 0 */
-	u32 code = wait_event(x, TRB_TRANSFER_EVENT, status, &c);
+	u32 code = wait_event(x, TRB_TRANSFER_EVENT, status, &c, NULL);
 
 	mmio_barrier();
 	return (code == CODE_SUCCESS || code == CODE_SHORT_PACKET) && (c >> 24) == d->slot;
@@ -707,6 +717,8 @@ static void device_release(struct xhci *x, struct xhci_device *d)
 	free_page(d->ep0_ring);
 	free_page(d->hid_ring);
 	free_page(d->hid_buf);
+	free_page(d->msc_in_ring);
+	free_page(d->msc_out_ring);
 	*d = (struct xhci_device){0};
 }
 
@@ -725,17 +737,12 @@ static u32 interval_of(enum xhci_speed s, u8 b)
 }
 
 /*
- * If the device has a boot keyboard interface, or else a boot mouse interface: configure
- * its interrupt IN endpoint (Configure Endpoint, 4.6.6), select the configuration and the
- * boot protocol. Returns 1 for a keyboard or mouse, 0 if it is neither, -1 if setting it
- * up failed half way.
+ * Read the device's first configuration descriptor into x->data: its first 9 bytes give
+ * its whole length (USB 2.0, 9.6.3), of which at most USB_CONFIG_MAX bytes are read.
+ * Returns how many bytes to search, or 0.
  */
-static int hid_init(struct xhci *x, struct xhci_device *d)
+static u32 read_config(struct xhci *x, struct xhci_device *d)
 {
-	bool mouse = false;
-	struct usb_hid_iface f;
-
-	/* the configuration's first 9 bytes give its whole length (USB 2.0, 9.6.3) */
 	if (!control(x, d, USB_DIR_IN_STANDARD_DEVICE, USB_GET_DESCRIPTOR, USB_DESC_CONFIG << 8, 0,
 		     USB_CONFIG_DESC_LEN))
 		return 0;
@@ -748,6 +755,52 @@ static int hid_init(struct xhci *x, struct xhci_device *d)
 	if (!control(x, d, USB_DIR_IN_STANDARD_DEVICE, USB_GET_DESCRIPTOR, USB_DESC_CONFIG << 8, 0,
 		     total))
 		return 0;
+	return total;
+}
+
+/* Start an input context for Configure Endpoint (4.6.6): the slot context as the
+ * controller has it, with entries up to last_dci, and the input control context adding
+ * the slot. Endpoints are added with ep_context. */
+static void add_contexts(struct xhci *x, struct xhci_device *d, u32 last_dci)
+{
+	u32 *icc = ctx_at(x, d->in_ctx, 0), *sc = ctx_at(x, d->in_ctx, 1);
+	const u32 *out_slot = ctx_at(x, d->out_ctx, 0);
+
+	memset(d->in_ctx, 0, PMM_PAGE_SIZE);
+	mmio_barrier();
+	icc[1] = ADD_SLOT;
+	sc[0] = (out_slot[0] & ~CTX_SLOT_ENTRIES_MASK) | CTX_SLOT_ENTRIES(last_dci);
+	sc[1] = out_slot[1];
+	sc[2] = out_slot[2];
+}
+
+/* Add endpoint dci to the input context (6.2.3): its type, packet size, interval and
+ * transfer ring; interrupt endpoints carry their payload per interval. */
+static void ep_context(struct xhci *x, struct xhci_device *d, u32 dci, u32 type, u32 mps,
+		       u32 interval, u8 *ring_page)
+{
+	u32 *ep = ctx_at(x, d->in_ctx, dci + 1);
+	u64 ring = (u64)(uptr)ring_page;
+
+	ctx_at(x, d->in_ctx, 0)[1] |= 1u << dci;
+	ep[0] = CTX_EP_INTERVAL(interval);
+	ep[1] = CTX_EP_CERR3 | type | CTX_EP_MPS(mps);
+	ep[2] = (u32)ring | CTX_EP_DCS;
+	ep[3] = (u32)(ring >> 32);
+	ep[4] = mps | (type == CTX_EP_TYPE_INTR_IN ? CTX_EP_ESIT(mps) : 0);
+}
+
+/*
+ * If the device has a boot keyboard interface, or else a boot mouse interface: configure
+ * its interrupt IN endpoint (Configure Endpoint, 4.6.6), select the configuration and the
+ * boot protocol. Returns 1 for a keyboard or mouse, 0 if it is neither, -1 if setting it
+ * up failed half way.
+ */
+static int hid_init(struct xhci *x, struct xhci_device *d, u32 total)
+{
+	bool mouse = false;
+	struct usb_hid_iface f;
+
 	if (usb_hid_find_boot(x->data, total, USB_HID_PROTOCOL_KEYBOARD, &f) != 0) {
 		if (usb_hid_find_boot(x->data, total, USB_HID_PROTOCOL_MOUSE, &f) != 0)
 			return 0;
@@ -764,24 +817,9 @@ static int hid_init(struct xhci *x, struct xhci_device *d)
 		return -1;
 	d->hid_cycle = true;
 
-	/* input context: the slot (as the controller has it, with more entries) and the
-	 * new endpoint */
-	u32 *icc = ctx_at(x, d->in_ctx, 0), *sc = ctx_at(x, d->in_ctx, 1);
-	const u32 *out_slot = ctx_at(x, d->out_ctx, 0);
-	u32 *ep = ctx_at(x, d->in_ctx, dci + 1);
-	u64 ring = (u64)(uptr)d->hid_ring;
-
-	memset(d->in_ctx, 0, PMM_PAGE_SIZE);
-	mmio_barrier();
-	icc[1] = ADD_SLOT | 1u << dci;
-	sc[0] = (out_slot[0] & ~CTX_SLOT_ENTRIES_MASK) | CTX_SLOT_ENTRIES(dci);
-	sc[1] = out_slot[1];
-	sc[2] = out_slot[2];
-	ep[0] = CTX_EP_INTERVAL(interval_of(d->speed, f.interval));
-	ep[1] = CTX_EP_CERR3 | CTX_EP_TYPE_INTR_IN | CTX_EP_MPS(mps);
-	ep[2] = (u32)ring | CTX_EP_DCS;
-	ep[3] = (u32)(ring >> 32);
-	ep[4] = mps | CTX_EP_ESIT(mps);
+	add_contexts(x, d, dci);
+	ep_context(x, d, dci, CTX_EP_TYPE_INTR_IN, mps, interval_of(d->speed, f.interval),
+		   d->hid_ring);
 	if (!context_command(x, d, TRB_CONFIGURE_EP))
 		return -1;
 
@@ -797,6 +835,120 @@ static int hid_init(struct xhci *x, struct xhci_device *d)
 	d->hid_dci = dci;
 	d->keyboard = !mouse;
 	d->mouse = mouse;
+	return 1;
+}
+
+/*
+ * A bulk transfer of len bytes between x->data + offset and the device's bulk IN or OUT
+ * endpoint (4.11.2.1): one Normal TRB and the doorbell, then its event. Only during
+ * enumeration, while the event ring is still waited on directly. *done: bytes moved.
+ */
+static bool bulk(struct xhci *x, struct xhci_device *d, bool in, u32 offset, u32 len, u32 *done)
+{
+	u64 buf = (u64)(uptr)(x->data + offset);
+	u32 c = 0, status = 0;
+	u64 trb = in ? push_trb(d->msc_in_ring, &d->msc_in_index, &d->msc_in_cycle, (u32)buf,
+				(u32)(buf >> 32), len, TRB_TYPE(TRB_NORMAL) | TRB_IOC | TRB_ISP)
+		     : push_trb(d->msc_out_ring, &d->msc_out_index, &d->msc_out_cycle, (u32)buf,
+				(u32)(buf >> 32), len, TRB_TYPE(TRB_NORMAL) | TRB_IOC);
+
+	mmio_barrier();
+	mmio_write32(x->db + 4 * d->slot, in ? d->msc_in_dci : d->msc_out_dci);
+	u32 code = wait_event(x, TRB_TRANSFER_EVENT, trb, &c, &status);
+
+	mmio_barrier();
+	if ((code != CODE_SUCCESS && code != CODE_SHORT_PACKET) || (c >> 24) != d->slot ||
+	    EVENT_RESIDUAL(status) > len)
+		return false;
+	*done = len - EVENT_RESIDUAL(status);
+	return true;
+}
+
+/*
+ * One SCSI command over Bulk-Only Transport (BOT 1.0, 5): the CBW out, data_len bytes in
+ * (into x->data + MSC_DATA_AT; *got: how many came), the CSW in. Returns the CSW status
+ * (USB_MSC_PASSED, ...), or -1 if the transport failed or the CSW is not valid.
+ */
+static int scsi(struct xhci *x, struct xhci_device *d, const u8 *cdb, u32 cdb_len, u32 data_len,
+		u32 *got)
+{
+	u32 tag = ++d->msc_tag, done = 0;
+
+	*got = 0;
+	memset(x->data, 0, MSC_DATA_AT + data_len);
+	if (!usb_msc_cbw(x->data, tag, data_len, true, cdb, cdb_len) ||
+	    !bulk(x, d, false, 0, USB_MSC_CBW_LEN, &done) || done != USB_MSC_CBW_LEN)
+		return -1;
+	if (data_len && !bulk(x, d, true, MSC_DATA_AT, data_len, got))
+		return -1;
+	if (!bulk(x, d, true, MSC_CSW_AT, USB_MSC_CSW_LEN, &done))
+		return -1;
+	return usb_msc_csw(x->data + MSC_CSW_AT, done, tag, data_len);
+}
+
+/* Wait ms milliseconds. */
+static void delay_ms(u32 ms)
+{
+	u64 start = hal_counter(), limit = hal_counter_freq() / 1000 * ms;
+
+	while (hal_counter() - start < limit)
+		;
+}
+
+/*
+ * If the device has a mass storage interface (SCSI over Bulk-Only Transport): configure
+ * its bulk endpoints, select the configuration, and ask what it is (INQUIRY: a disk),
+ * whether it is ready (TEST UNIT READY, with REQUEST SENSE to clear a pending condition
+ * such as "medium changed") and how large it is (READ CAPACITY). Returns 1 for a stick,
+ * 0 if it is not one, -1 if setting it up failed half way.
+ */
+static int msc_init(struct xhci *x, struct xhci_device *d, u32 total)
+{
+	struct usb_iface f;
+	u32 got;
+
+	if (usb_find_interface(x->data, total, USB_CLASS_MSC, USB_MSC_SUBCLASS_SCSI,
+			       USB_MSC_PROTOCOL_BOT, USB_NEED_BULK_IN | USB_NEED_BULK_OUT, &f) != 0)
+		return 0;
+	d->msc_in_dci = (f.bulk_in.address & 0x0fu) * 2 + 1;
+	d->msc_out_dci = (f.bulk_out.address & 0x0fu) * 2;
+	d->msc_in_ring = zeroed_page();
+	d->msc_out_ring = zeroed_page();
+	if (!d->msc_in_ring || !d->msc_out_ring)
+		return -1;
+	d->msc_in_cycle = d->msc_out_cycle = true;
+	add_contexts(x, d, d->msc_in_dci > d->msc_out_dci ? d->msc_in_dci : d->msc_out_dci);
+	ep_context(x, d, d->msc_in_dci, CTX_EP_TYPE_BULK_IN, f.bulk_in.max_packet, 0,
+		   d->msc_in_ring);
+	ep_context(x, d, d->msc_out_dci, CTX_EP_TYPE_BULK_OUT, f.bulk_out.max_packet, 0,
+		   d->msc_out_ring);
+	if (!context_command(x, d, TRB_CONFIGURE_EP) ||
+	    !control(x, d, USB_DIR_OUT_STANDARD_DEVICE, USB_SET_CONFIGURATION, f.config_value, 0,
+		     0))
+		return -1;
+
+	const u8 inquiry[6] = {SCSI_INQUIRY, 0, 0, 0, SCSI_INQUIRY_LEN, 0};
+	const u8 ready[6] = {SCSI_TEST_UNIT_READY};
+	const u8 sense[6] = {SCSI_REQUEST_SENSE, 0, 0, 0, SCSI_SENSE_LEN, 0};
+	const u8 capacity[10] = {SCSI_READ_CAPACITY_10};
+
+	if (scsi(x, d, inquiry, sizeof(inquiry), SCSI_INQUIRY_LEN, &got) != USB_MSC_PASSED ||
+	    !usb_msc_inquiry(x->data + MSC_DATA_AT, got, &d->msc_id))
+		return -1;
+	for (u32 tries = 0;; tries++) {
+		int st = scsi(x, d, ready, sizeof(ready), 0, &got);
+
+		if (st == USB_MSC_PASSED)
+			break;
+		if (st != USB_MSC_FAILED || tries + 1 == MSC_READY_TRIES ||
+		    scsi(x, d, sense, sizeof(sense), SCSI_SENSE_LEN, &got) != USB_MSC_PASSED)
+			return -1;
+		delay_ms(MSC_READY_WAIT_MS);
+	}
+	if (scsi(x, d, capacity, sizeof(capacity), SCSI_CAPACITY_LEN, &got) != USB_MSC_PASSED ||
+	    !usb_msc_capacity(x->data + MSC_DATA_AT, got, &d->msc_blocks, &d->msc_block_size))
+		return -1;
+	d->storage = true;
 	return 1;
 }
 
@@ -865,7 +1017,16 @@ u32 xhci_enumerate(struct xhci *x)
 
 		if (xhci_port_speed(x, port) == XHCI_SPEED_NONE)
 			continue;
-		if (device_init(x, d, port) && hid_init(x, d) >= 0)
+		int kind = -1;
+
+		if (device_init(x, d, port)) {
+			u32 total = read_config(x, d);
+
+			kind = total ? hid_init(x, d, total) : 0;
+			if (kind == 0 && total)
+				kind = msc_init(x, d, total);
+		}
+		if (kind >= 0)
 			x->device_count++;
 		else
 			device_release(x, d);

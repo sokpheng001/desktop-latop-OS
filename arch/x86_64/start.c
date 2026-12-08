@@ -434,9 +434,16 @@ static void usb_init(void)
 				d->port, speed_name(d->speed), d->vendor, d->product,
 				d->usb_version >> 8, d->usb_version & 0xffu, d->device_class,
 				d->subclass, d->protocol,
-				d->keyboard ? ", keyboard"
-				: d->mouse  ? ", mouse"
-					    : "");
+				d->keyboard  ? ", keyboard"
+				: d->mouse   ? ", mouse"
+				: d->storage ? ", storage"
+					     : "");
+			if (d->storage)
+				kprintf("USB:    port %u: \"%s %s\", %lu MiB in %u-byte blocks%s\n",
+					d->port, d->msc_id.vendor, d->msc_id.product,
+					(unsigned long)(d->msc_blocks * d->msc_block_size >> 20),
+					d->msc_block_size,
+					d->msc_id.removable ? ", removable" : "");
 		}
 	}
 	xhci_count = n;

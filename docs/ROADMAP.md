@@ -110,7 +110,8 @@ device's replies as untrusted input.
 - [x] USB devices: slots, addresses and device descriptors of the devices on the ports (enumeration)
 - [x] USB keyboard (USB HID 1.11, boot protocol), for PCs without PS/2 emulation
 - [x] USB mouse (HID boot protocol) and a pointer input layer for the kernel
-- [ ] USB sticks: mass storage (Bulk-Only Transport, SCSI commands) as a block device
+- [x] USB sticks, part 1: mass storage interface, bulk endpoints, Bulk-Only Transport, and the stick identified with SCSI commands (INQUIRY, TEST UNIT READY, READ CAPACITY)
+- [ ] USB sticks, part 2: reads (SCSI READ (10)) as a read-only block device, so files on the boot stick can be read
 - [ ] virtio over PCI on the PC (Virtio 1.2): disk and keyboard on QEMU/KVM, Proxmox and similar hosts
 - [ ] Power: shut down and restart through ACPI (`poweroff` and `reboot` in the shell)
 - [ ] Device report: the boot report lists the PCI devices found and which have a driver, so testers can report missing hardware

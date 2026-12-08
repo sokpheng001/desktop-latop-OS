@@ -4,27 +4,17 @@
  * Authors: kwan, oda, sokpheng001
  *
  * USB HID boot protocol, from the Device Class Definition for Human Interface Devices
- * (HID) 1.11 (4.2, 4.3, appendix B), the HID Usage Tables 1.12 (10, keyboard page) and
- * the USB 2.0 specification (9.6, standard descriptors). Boot devices need no report
+ * (HID) 1.11 (4.2, 4.3, appendix B) and the HID Usage Tables 1.12 (10, keyboard page);
+ * descriptors are searched by drivers/usb/desc.c. Boot devices need no report
  * descriptor parsing: their reports have a fixed layout. Everything here reads untrusted
  * bytes from a device and checks them before use.
  */
 
+#include "drivers/usb.h"
 #include "drivers/usb_hid.h"
 #include "keyboard.h"
 
-/* Standard descriptors (USB 2.0, 9.4, table 9-5; 9.6.3 to 9.6.6). */
-#define DESC_CONFIG	  2u
-#define DESC_INTERFACE	  4u
-#define DESC_ENDPOINT	  5u
-#define CONFIG_LEN	  9u
-#define INTERFACE_LEN	  9u
-#define ENDPOINT_LEN	  7u
-#define EP_DIR_IN	  0x80u
-#define EP_NUMBER(a)	  ((a) & 0x0fu)
-#define EP_TYPE(attr)	  ((attr) & 3u)
-#define EP_INTERRUPT	  3u
-#define EP_MAX_PACKET(w)  ((w) & 0x7ffu)
+/* The HID class and boot subclass (HID 1.11, 4.1, 4.2), and boot keyboard reports. */
 #define CLASS_HID	  3u
 #define SUBCLASS_BOOT	  1u
 #define KBD_ROLLOVER	  1u /* "ErrorRollOver" in every key slot: too many keys held */
@@ -159,46 +149,17 @@ u32 usb_kbd_code(u8 usage)
 
 int usb_hid_find_boot(const u8 *config, u32 len, u8 protocol, struct usb_hid_iface *out)
 {
-	if (len < CONFIG_LEN || config[0] < CONFIG_LEN || config[1] != DESC_CONFIG)
+	struct usb_iface i;
+
+	if (usb_find_interface(config, len, CLASS_HID, SUBCLASS_BOOT, protocol, USB_NEED_INTR_IN,
+			       &i) != 0)
 		return -1;
-	u32 total = (u32)config[2] | (u32)config[3] << 8; /* wTotalLength */
-
-	if (total < len)
-		len = total; /* nothing past the configuration's own length */
-	bool in_iface = false;
-
-	for (u32 at = config[0]; at + 2 <= len;) {
-		u32 dlen = config[at];
-
-		if (dlen < 2 || dlen > len - at)
-			return -1; /* would loop forever, or reach past what was read */
-		const u8 *d = config + at;
-
-		if (d[1] == DESC_INTERFACE) {
-			if (dlen < INTERFACE_LEN)
-				return -1;
-			/* bAlternateSetting 0, class HID, boot subclass, the protocol asked for */
-			in_iface = d[3] == 0 && d[5] == CLASS_HID && d[6] == SUBCLASS_BOOT &&
-				   d[7] == protocol;
-			if (in_iface)
-				out->number = d[2];
-		} else if (d[1] == DESC_ENDPOINT && in_iface) {
-			if (dlen < ENDPOINT_LEN)
-				return -1;
-			u16 mps = (u16)(d[4] | d[5] << 8);
-
-			if ((d[2] & EP_DIR_IN) && EP_NUMBER(d[2]) != 0 &&
-			    EP_TYPE(d[3]) == EP_INTERRUPT && EP_MAX_PACKET(mps) != 0) {
-				out->config_value = config[5];
-				out->endpoint = d[2] & (EP_DIR_IN | 0x0fu);
-				out->max_packet = EP_MAX_PACKET(mps);
-				out->interval = d[6];
-				return 0;
-			}
-		}
-		at += dlen;
-	}
-	return -1;
+	*out = (struct usb_hid_iface){.config_value = i.config_value,
+				      .number = i.number,
+				      .endpoint = i.intr_in.address,
+				      .interval = i.intr_in.interval,
+				      .max_packet = i.intr_in.max_packet};
+	return 0;
 }
 
 #define KBD_KEYS (USB_KBD_REPORT_LEN - KBD_KEYS_OFFSET)
