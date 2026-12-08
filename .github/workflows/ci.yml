@@ -60,5 +60,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: boot-logs
-          path: build/test/
+          # logs and screenshots only: the disk images there are large (one is a
+          # 3 TiB sparse file) and made the upload run past its time limit
+          path: |
+            build/test/*.log
+            build/test/*.err
+            build/test/*.ppm
           if-no-files-found: ignore

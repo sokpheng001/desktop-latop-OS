@@ -87,6 +87,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `mldsa_test` checks packing round trips for every range ML-DSA uses, hint packing on a known set and each malformed case on its own, and compares all samplers and BitPack with a Python implementation of the same algorithms
 
 ### Fixed
+- CI uploads only the boot logs and screenshots from `build/test/`, not the test disk images: with the 3 TiB sparse disk of `pc-virtio` the upload ran past its time limit and failed the run, although every test had passed
 - Tests: the deliberate-break checks run this week had passed their test command to the shell as a file name, so every one reported a caught failure without running. Rerun properly, they found gaps that are now closed: `mldsa_test` checks the norm bound at its edges (`mldsa_norm_at_least`, moved to `lib/mldsa.c`), `mldsa87_test` signs and verifies 300 messages (exercising the hint count limit) and shows that a 256-byte context cannot pass as another message, and the disk self-test reads 20 sectors from sector 0 (data, not zeros) and also checks every NVMe SSD, which the `pc-nvme` run now uses
 - The first program could print in the middle of the kernel's `Exec:` line on the ARM boards: the line was printed after the program was started, and a timer tick could run the program first (seen once in CI on `rpi4`). The kernel now prints `Exec:   starting HELLO.BIN from <disk>` before the program exists, as on `pc`, and the boot test checks the whole line
 
