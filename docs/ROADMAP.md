@@ -114,7 +114,7 @@ device's replies as untrusted input.
 - [x] USB sticks, part 2: reads (SCSI READ (10)) as a read-only block device, so files on the boot stick can be read
 - [x] Boot volume: the loader tells the kernel which disk and partition it was loaded from, and programs and the shell use that volume (on a PC with Windows, the SSD's own EFI partition is found first)
 - [x] virtio over PCI on the PC, part 1 (Virtio 1.2, 4.1): the modern PCI transport and virtio disks, for QEMU/KVM, Proxmox and similar hosts
-- [ ] virtio over PCI, part 2: the virtio keyboard (virtio-input over PCI)
+- [x] virtio over PCI, part 2: the virtio keyboard (virtio-input over PCI)
 - [ ] Power: shut down and restart through ACPI (`poweroff` and `reboot` in the shell)
 - [ ] Device report: the boot report lists the PCI devices found and which have a driver, so testers can report missing hardware
 - [ ] VirtualBox: boot image and a checklist in `board/pc/README.md`

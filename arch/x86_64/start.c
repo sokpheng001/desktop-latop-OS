@@ -534,10 +534,43 @@ static void stick_add(struct xhci *x, struct xhci_device *d)
 	mount_disk(disk_count++);
 }
 
-static void usb_poll(void)
+/* virtio keyboards over PCI (QEMU/KVM, Proxmox), polled like the USB ones. */
+#define VKBD_MAX 2
+
+static struct virtio_input vkbds[VKBD_MAX];
+static int vkbd_count;
+
+/* On every timer tick: USB controllers and virtio keyboards. */
+static void device_poll(void)
 {
 	for (int n = 0; n < xhci_count; n++)
 		xhci_poll(&xhcis[n]);
+	for (int n = 0; n < vkbd_count; n++)
+		virtio_input_poll(&vkbds[n]);
+}
+
+static void virtio_keyboards_init(void)
+{
+	int n = 0;
+
+	for (int i = 0; i < pci_count && n < VKBD_MAX; i++) {
+		const struct pci_dev *p = &pci_devs[i];
+		const char *why;
+
+		if (!virtio_pci_is_input(p))
+			continue;
+		if (virtio_pci_input_probe(p, x86_mmu_map_device, &vkbds[n], &why) != 0) {
+			kprintf("Keys:   virtio input %02x:%02x.%u not used (%s)\n", p->bus, p->dev,
+				p->func, why);
+			continue;
+		}
+		kprintf("Keys:   virtio keyboard \"%s\" at %02x:%02x.%u, polled\n", vkbds[n].name,
+			p->bus, p->dev, p->func);
+		n++;
+	}
+	vkbd_count = n;
+	if (n)
+		time_set_poll(device_poll);
 }
 
 static const char *speed_name(enum xhci_speed s)
@@ -602,7 +635,7 @@ static void usb_init(void)
 	}
 	xhci_count = n;
 	if (n)
-		time_set_poll(usb_poll);
+		time_set_poll(device_poll);
 	/* sticks last: reading them uses the event ring the timer tick now polls */
 	for (int c = 0; c < n; c++)
 		for (u32 k = 0; k < xhcis[c].device_count; k++)
@@ -918,6 +951,7 @@ void x86_start(const struct boot_info *bi)
 	interrupts_init(bi);
 	disks_init();
 	usb_init();
+	virtio_keyboards_init();
 	boot_volume_init(bi);
 	const char *why;
 	bool user_ok = arch_user_allowed(&why);

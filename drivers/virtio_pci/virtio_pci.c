@@ -7,8 +7,8 @@
  * (VIRTIO) Version 1.2", section 4.1 (section numbers below refer to it), and the PCI
  * Local Bus Specification 3.0 (capability list, BARs). The device describes where its
  * register blocks are with vendor-specific PCI capabilities; every one of them is checked
- * to lie inside its BAR before use. Requests then go through the shared block code
- * (drivers/virtio/virtio_blk.c).
+ * to lie inside its BAR before use. Requests then go through the shared block and input
+ * code (drivers/virtio/virtio_blk.c, virtio_input.c).
  */
 
 #include "drivers/virtio_pci.h"
@@ -35,8 +35,10 @@
 #define BAR_ADDR_MASK		 (~(u64)0xf)
 #define BAR_SIZE_MAX		 (1ull << 30)
 
-/* Device IDs (4.1.2.1): modern 0x1040 + type; transitional block device 0x1001. */
+/* Device IDs (4.1.2.1): modern 0x1040 + type; transitional block device 0x1001 (input
+ * devices have no transitional ID). */
 #define DEVICE_BLK_MODERN	0x1042u
+#define DEVICE_INPUT_MODERN	(0x1040u + VIRTIO_ID_INPUT)
 #define DEVICE_BLK_TRANSITIONAL 0x1001u
 
 /* virtio PCI capability (4.1.4): cfg_type, bar, offset, length; notify adds a
@@ -74,6 +76,7 @@
 #define VIRTIO_BLK_F_RO	  5u
 #define BLK_CFG_CAPACITY  0
 #define BLK_CFG_LEN	  8u
+#define INPUT_CFG_LEN	  136u /* select, subsel, size, reserved, 128 data bytes (5.8.4) */
 #define CONFIG_READ_TRIES 100
 #define RESET_POLLS	  1000000u
 
@@ -92,6 +95,11 @@ bool virtio_pci_is_blk(const struct pci_dev *pci)
 {
 	return pci->vendor == PCI_VENDOR_VIRTIO &&
 	       (pci->device == DEVICE_BLK_MODERN || pci->device == DEVICE_BLK_TRANSITIONAL);
+}
+
+bool virtio_pci_is_input(const struct pci_dev *pci)
+{
+	return pci->vendor == PCI_VENDOR_VIRTIO && pci->device == DEVICE_INPUT_MODERN;
 }
 
 static u8 cfg8(const struct pci_dev *pci, u32 off)
@@ -135,9 +143,11 @@ static u64 bar_info(const struct pci_dev *pci, u32 n, u64 *size)
 /*
  * Find the first virtio capability of each type (4.1.4: the driver uses the first it
  * can) and map its block. Each must lie inside its memory BAR. Returns false if the
- * common, notify, ISR or device block is missing or bad.
+ * common, notify, ISR or device block is missing or bad (the device block shorter than
+ * device_len, what the driver reads in it).
  */
-static bool find_layout(const struct pci_dev *pci, bool (*map)(u64, u64), struct layout *l)
+static bool find_layout(const struct pci_dev *pci, bool (*map)(u64, u64), u32 device_len,
+			struct layout *l)
 {
 	u64 bar_base[PCI_BARS] = {0}, bar_size[PCI_BARS] = {0};
 	bool mapped[PCI_BARS] = {false};
@@ -178,7 +188,7 @@ static bool find_layout(const struct pci_dev *pci, bool (*map)(u64, u64), struct
 		at = next;
 	}
 	return l->r[CFG_COMMON].length >= COMMON_LEN && l->r[CFG_NOTIFY].length >= 2 &&
-	       l->r[CFG_ISR].length >= 1 && l->r[CFG_DEVICE].length >= BLK_CFG_LEN;
+	       l->r[CFG_ISR].length >= 1 && l->r[CFG_DEVICE].length >= device_len;
 }
 
 static void write64(uptr addr, u64 v)
@@ -215,22 +225,25 @@ static int fail(uptr common, const char **why, const char *reason)
 	return -1;
 }
 
-int virtio_pci_blk_probe(const struct pci_dev *pci, bool (*map)(u64 addr, u64 size),
-			 struct virtio_blk *blk, const char **why)
+/*
+ * Initialisation (3.1.1) up to FEATURES_OK: the layout found (device block at least
+ * device_len bytes), memory decoding and bus mastering on with INTx off (the PC polls),
+ * the device reset, VERSION_1 required and the features in want accepted if offered
+ * (*accept). Returns false with a reason in *why.
+ */
+static bool begin(const struct pci_dev *pci, bool (*map)(u64, u64), u32 device_len, u64 want,
+		  struct layout *l, u64 *accept, const char **why)
 {
-	struct layout l;
-
-	*blk = (struct virtio_blk){0};
 	*why = "not a modern virtio device";
-	if (!virtio_pci_is_blk(pci) || !find_layout(pci, map, &l))
-		return -1;
+	if (!find_layout(pci, map, device_len, l))
+		return false;
 	u32 cmd = pci_read32(pci, PCI_COMMAND) & 0xffffu;
 
 	pci_write32(pci, PCI_COMMAND,
 		    cmd | PCI_COMMAND_MEMORY | PCI_COMMAND_BUS_MASTER | PCI_COMMAND_INTX_DISABLE);
-	uptr common = l.r[CFG_COMMON].base;
+	uptr common = l->r[CFG_COMMON].base;
 
-	/* Initialisation (3.1.1): reset and wait for it, acknowledge, driver. */
+	/* Reset and wait for it, acknowledge, driver. */
 	*why = "device did not reset";
 	mmio_write8(common + COMMON_STATUS, 0);
 	u32 polls = 0;
@@ -238,55 +251,126 @@ int virtio_pci_blk_probe(const struct pci_dev *pci, bool (*map)(u64 addr, u64 si
 	while (mmio_read8(common + COMMON_STATUS) != 0 && ++polls < RESET_POLLS)
 		;
 	if (polls == RESET_POLLS)
-		return -1;
+		return false;
 	set_status(common, VIRTIO_STATUS_ACKNOWLEDGE);
 	set_status(common, VIRTIO_STATUS_DRIVER);
 
-	/* Features: VERSION_1 required, read-only noted (6, 5.2.3). */
+	/* Features (6): VERSION_1 required. */
 	mmio_write32(common + COMMON_DFSELECT, 1);
 	u64 offered = (u64)mmio_read32(common + COMMON_DF) << 32;
 
 	mmio_write32(common + COMMON_DFSELECT, 0);
 	offered |= mmio_read32(common + COMMON_DF);
-	if (!(offered & (1ull << VIRTIO_F_VERSION_1)))
-		return fail(common, why, "no VERSION_1 feature");
-	u64 accept = offered & (1ull << VIRTIO_F_VERSION_1 | 1ull << VIRTIO_BLK_F_RO);
+	if (!(offered & (1ull << VIRTIO_F_VERSION_1))) {
+		fail(common, why, "no VERSION_1 feature");
+		return false;
+	}
+	*accept = offered & (1ull << VIRTIO_F_VERSION_1 | want);
 
 	mmio_write32(common + COMMON_GFSELECT, 0);
-	mmio_write32(common + COMMON_GF, (u32)accept);
+	mmio_write32(common + COMMON_GF, (u32)*accept);
 	mmio_write32(common + COMMON_GFSELECT, 1);
-	mmio_write32(common + COMMON_GF, (u32)(accept >> 32));
+	mmio_write32(common + COMMON_GF, (u32)(*accept >> 32));
 	set_status(common, VIRTIO_STATUS_FEATURES_OK);
-	if (!(mmio_read8(common + COMMON_STATUS) & VIRTIO_STATUS_FEATURES_OK))
-		return fail(common, why, "features refused");
+	if (!(mmio_read8(common + COMMON_STATUS) & VIRTIO_STATUS_FEATURES_OK)) {
+		fail(common, why, "features refused");
+		return false;
+	}
+	return true;
+}
 
-	/* The request queue (4.1.5.1.3): VIRTQ_SIZE entries in one zeroed page. */
-	mmio_write16(common + COMMON_Q_SELECT, VIRTQ_BLK_REQUESTQ);
+/*
+ * Set up queue index (4.1.5.1.3) with VIRTQ_SIZE entries in page (zeroed and filled by
+ * the caller); its notify address, checked to lie inside the notify block, goes to
+ * *notify. Returns false with a reason in *why (the device marked FAILED).
+ */
+static bool setup_queue(const struct layout *l, u16 index, uptr page, uptr *notify,
+			const char **why)
+{
+	uptr common = l->r[CFG_COMMON].base;
+
+	mmio_write16(common + COMMON_Q_SELECT, index);
 	u16 max = mmio_read16(common + COMMON_Q_SIZE);
-	u64 notify_at = (u64)mmio_read16(common + COMMON_Q_NOTIFY_OFF) * l.notify_mult;
+	u64 notify_at = (u64)mmio_read16(common + COMMON_Q_NOTIFY_OFF) * l->notify_mult;
 
-	if (max < VIRTQ_SIZE || mmio_read16(common + COMMON_Q_ENABLE) != 0)
-		return fail(common, why, "request queue unusable");
-	if (notify_at + 2 > l.r[CFG_NOTIFY].length)
-		return fail(common, why, "notify address outside its block");
+	if (max < VIRTQ_SIZE || mmio_read16(common + COMMON_Q_ENABLE) != 0) {
+		fail(common, why, "queue unusable");
+		return false;
+	}
+	if (notify_at + 2 > l->r[CFG_NOTIFY].length) {
+		fail(common, why, "notify address outside its block");
+		return false;
+	}
+	mmio_write16(common + COMMON_Q_SIZE, VIRTQ_SIZE);
+	write64(common + COMMON_Q_DESC, page + QUEUE_OFF_DESC);
+	write64(common + COMMON_Q_DRIVER, page + QUEUE_OFF_AVAIL);
+	write64(common + COMMON_Q_DEVICE, page + QUEUE_OFF_USED);
+	mmio_barrier();
+	mmio_write16(common + COMMON_Q_ENABLE, 1);
+	*notify = l->r[CFG_NOTIFY].base + (uptr)notify_at;
+	return true;
+}
+
+int virtio_pci_blk_probe(const struct pci_dev *pci, bool (*map)(u64 addr, u64 size),
+			 struct virtio_blk *blk, const char **why)
+{
+	struct layout l;
+	u64 accept;
+
+	*blk = (struct virtio_blk){0};
+	*why = "not a virtio block device";
+	if (!virtio_pci_is_blk(pci) ||
+	    !begin(pci, map, BLK_CFG_LEN, 1ull << VIRTIO_BLK_F_RO, &l, &accept, why))
+		return -1;
+	uptr common = l.r[CFG_COMMON].base;
+
 	blk->queue = pmm_alloc_page();
 	if (!blk->queue)
 		return fail(common, why, "out of memory");
 	for (usize i = 0; i < PMM_PAGE_SIZE; i++)
 		((volatile u8 *)blk->queue)[i] = 0;
-	mmio_write16(common + COMMON_Q_SIZE, VIRTQ_SIZE);
-	write64(common + COMMON_Q_DESC, blk->queue + QUEUE_OFF_DESC);
-	write64(common + COMMON_Q_DRIVER, blk->queue + QUEUE_OFF_AVAIL);
-	write64(common + COMMON_Q_DEVICE, blk->queue + QUEUE_OFF_USED);
-	mmio_barrier();
-	mmio_write16(common + COMMON_Q_ENABLE, 1);
-
+	if (!setup_queue(&l, VIRTQ_BLK_REQUESTQ, blk->queue, &blk->notify, why)) {
+		pmm_free_page(blk->queue);
+		blk->queue = 0;
+		return -1;
+	}
 	blk->base = common;
 	blk->pci = true;
-	blk->notify = l.r[CFG_NOTIFY].base + (uptr)notify_at;
 	blk->isr = l.r[CFG_ISR].base;
 	blk->sectors = read_capacity(common, l.r[CFG_DEVICE].base);
 	blk->read_only = (accept & (1ull << VIRTIO_BLK_F_RO)) != 0;
 	set_status(common, VIRTIO_STATUS_DRIVER_OK);
+	return 0;
+}
+
+int virtio_pci_input_probe(const struct pci_dev *pci, bool (*map)(u64 addr, u64 size),
+			   struct virtio_input *in, const char **why)
+{
+	struct layout l;
+	u64 accept;
+
+	*in = (struct virtio_input){0};
+	*why = "not a virtio input device";
+	if (!virtio_pci_is_input(pci) || !begin(pci, map, INPUT_CFG_LEN, 0, &l, &accept, why))
+		return -1;
+	uptr common = l.r[CFG_COMMON].base;
+
+	/* The configuration may be read only after FEATURES_OK (3.1.1, step 7). */
+	if (!virtio_input_identify(l.r[CFG_DEVICE].base, in)) {
+		mmio_write8(common + COMMON_STATUS, 0); /* not a keyboard: reset, left alone */
+		*why = "not a keyboard";
+		return -1;
+	}
+	if (!virtio_input_fill_queue(in))
+		return fail(common, why, "out of memory");
+	if (!setup_queue(&l, VIRTIO_INPUT_EVENTQ, in->queue, &in->notify, why)) {
+		pmm_free_page(in->queue);
+		in->queue = 0;
+		return -1;
+	}
+	in->base = common;
+	in->pci = true;
+	set_status(common, VIRTIO_STATUS_DRIVER_OK);
+	virtio_input_start(in);
 	return 0;
 }

@@ -3,7 +3,7 @@
  * Date: 2026-11-27
  * Authors: kwan, oda, sokpheng001
  *
- * virtio-mmio transport and block device setup, written from OASIS "Virtual I/O
+ * virtio-mmio transport, block and input device setup, written from OASIS "Virtual I/O
  * Device (VIRTIO) Version 1.2" (section numbers below refer to it). Only the
  * version 2 ("modern") register layout is supported. Every register is little-endian,
  * which is also the CPU's byte order on our targets.
@@ -11,6 +11,7 @@
 
 #include "arch.h"
 #include "drivers/virtio.h"
+#include "irq.h"
 #include "virtio_mmio.h"
 #include "mmio.h"
 #include "pmm.h"
@@ -164,4 +165,51 @@ int virtio_mmio_probe(uptr base, u32 irq, struct virtio_blk *blk)
 		blk->irq = irq;
 	}
 	return (int)id;
+}
+
+/* MMIO: read every event the device has written, and give each buffer back. */
+static void input_irq(u32 irq, void *ctx)
+{
+	struct virtio_input *in = ctx;
+
+	(void)irq;
+	/* Acknowledge first: an event arriving while we work raises a new interrupt. */
+	mmio_write32(in->base + VIRTIO_MMIO_INTERRUPT_ACK,
+		     mmio_read32(in->base + VIRTIO_MMIO_INTERRUPT_STATUS));
+	virtio_input_poll(in);
+}
+
+bool virtio_input_probe(uptr base, u32 irq, struct virtio_input *in)
+{
+	u64 offered;
+
+	if (mmio_read32(base + VIRTIO_MMIO_MAGIC) != VIRTIO_MMIO_MAGIC_VALUE ||
+	    mmio_read32(base + VIRTIO_MMIO_VERSION) != VIRTIO_MMIO_VERSION_2 ||
+	    mmio_read32(base + VIRTIO_MMIO_DEVICE_ID) != VIRTIO_ID_INPUT)
+		return false;
+	/* The configuration may be written (select, subsel) only after feature
+	 * negotiation (3.1.1, step 7); a device that is not a keyboard is reset again. */
+	if (!virtio_mmio_negotiate(base, 0, &offered))
+		return false;
+	*in = (struct virtio_input){0};
+	if (!virtio_input_identify(base + VIRTIO_MMIO_CONFIG, in)) {
+		mmio_write32(base + VIRTIO_MMIO_STATUS, 0);
+		return false;
+	}
+	in->base = base;
+	in->irq = irq;
+	if (!virtio_input_fill_queue(in)) {
+		mmio_write32(base + VIRTIO_MMIO_STATUS, 0);
+		return false;
+	}
+	if (!virtio_mmio_setup_queue(base, VIRTIO_INPUT_EVENTQ, in->queue) ||
+	    !irq_register(irq, input_irq, in)) {
+		pmm_free_page(in->queue);
+		in->queue = 0;
+		mmio_write32(base + VIRTIO_MMIO_STATUS, 0);
+		return false;
+	}
+	virtio_mmio_driver_ok(base);
+	virtio_input_start(in);
+	return true;
 }

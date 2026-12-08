@@ -4,7 +4,8 @@
  * Authors: kwan, oda, sokpheng001
  *
  * virtio devices over the MMIO transport (OASIS "Virtual I/O Device (VIRTIO)
- * Version 1.2", section 4.2), as found on QEMU's virt board; block devices also over PCI
+ * Version 1.2", section 4.2), as found on QEMU's virt board; block and input devices also
+ * over PCI
  * (include/drivers/virtio_pci.h).
  */
 
@@ -71,6 +72,8 @@ struct virtio_input {
 	u16 used_idx;  /* buffers the device has filled so far (wraps) */
 	char name[VIRTIO_INPUT_NAME_SIZE]; /* the device's name, e.g. "QEMU Virtio Keyboard" */
 	u64 events;			   /* key events received */
+	bool pci;    /* on the PCI transport: polled, and notified through... */
+	uptr notify; /* ...the event queue's notify address (16-bit writes) */
 };
 
 /*
@@ -80,6 +83,13 @@ struct virtio_input {
  * Returns false, leaving the device alone, if it is not a keyboard or cannot be set up.
  */
 bool virtio_input_probe(uptr base, u32 irq, struct virtio_input *in);
+
+/*
+ * Read every key event the device has written since the last call, pass each to
+ * keyboard_event, and hand the buffers back. The MMIO transport calls it from the
+ * device's interrupt; on PCI (polled) the board calls it from the timer tick.
+ */
+void virtio_input_poll(struct virtio_input *in);
 
 #endif /* !__ASSEMBLY__ */
 

@@ -85,7 +85,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbstick pc-usbboot pc-virtio pc-image virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -431,6 +431,24 @@ for run in $RUNS; do
         expect=$(printf '%s\n' "$expect" \
             "USB:    port 5, high speed: 0627:0001, USB 2.00, class 00/00/00, keyboard" \
             "USB:    port 6, full speed: 0627:0001, USB 2.00, class 00/00/00, keyboard" \
+            "Keys:   no PS/2 keyboard controller" \
+            "Self-test: keyboard ready" "Self-test: keyboard got \"$KEYS_TEXT\" (0 dropped)")
+        ;;
+    virtkbd)
+        # pc only: the keyboard self-test kernel on a PC without PS/2 (QEMU's i8042=off)
+        # with a virtio tablet (an input device without letter keys, which must be left
+        # alone) and a virtio keyboard over PCI: a typed line must come back exactly,
+        # through the event queue polled on the timer tick.
+        type_when="Self-test: keyboard ready"
+        type_text="$KEYS_TEXT\n"
+        machine_opts=",i8042=off"
+        make_args="$make_args KERNEL_TEST=keyboard"
+        build_dir="build/$board-test-keyboard"
+        pc_extra="-device virtio-tablet-pci,addr=02.0 -device virtio-keyboard-pci,addr=03.0"
+        expect=$(printf '%s\n' "$expect" | grep -vF "PS/2 keyboard (i8042)")
+        expect=$(printf '%s\n' "$expect" "1af4:1052" \
+            "Keys:   virtio input 00:02.0 not used (not a keyboard)" \
+            "Keys:   virtio keyboard \"QEMU Virtio Keyboard\" at 00:03.0, polled" \
             "Keys:   no PS/2 keyboard controller" \
             "Self-test: keyboard ready" "Self-test: keyboard got \"$KEYS_TEXT\" (0 dropped)")
         ;;

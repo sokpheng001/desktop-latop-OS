@@ -116,4 +116,19 @@ bool virtio_mmio_setup_queue(uptr base, u32 q, uptr page);
 /* Step 8: tell the device the driver is ready (DRIVER_OK). */
 void virtio_mmio_driver_ok(uptr base);
 
+/* Input devices, shared with the PCI transport (drivers/virtio/virtio_input.c). */
+
+#define VIRTIO_INPUT_EVENTQ 0u /* device to driver (5.8.2) */
+
+/* Whether the input device whose configuration block is at cfg is a keyboard (it reports
+ * letter keys); if so its name is copied into in->name. Call after FEATURES_OK. */
+bool virtio_input_identify(uptr cfg, struct virtio_input *in);
+
+/* Allocate and fill in->queue (one page) with event buffers, all given to the device.
+ * Returns false if out of memory. */
+bool virtio_input_fill_queue(struct virtio_input *in);
+
+/* Notify the device of the buffers, once the queue is set up and DRIVER_OK is set. */
+void virtio_input_start(struct virtio_input *in);
+
 #endif /* OS001_DRIVERS_VIRTIO_MMIO_H */

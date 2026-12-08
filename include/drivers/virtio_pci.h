@@ -5,7 +5,7 @@
  *
  * virtio devices over PCI (drivers/virtio_pci/virtio_pci.c): the modern transport of
  * OASIS "Virtual I/O Device (VIRTIO) Version 1.2", section 4.1, as on QEMU/KVM, Proxmox
- * and similar hosts. Block devices so far; requests go through virtio_blk_rw.
+ * and similar hosts: block devices (requests through virtio_blk_rw) and keyboards.
  */
 
 #ifndef OS001_DRIVERS_VIRTIO_PCI_H
@@ -30,6 +30,18 @@ bool virtio_pci_is_blk(const struct pci_dev *pci);
  */
 int virtio_pci_blk_probe(const struct pci_dev *pci, bool (*map)(u64 addr, u64 size),
 			 struct virtio_blk *blk, const char **why);
+
+/* Whether pci is a virtio input device (0x1052; there is no transitional one). */
+bool virtio_pci_is_input(const struct pci_dev *pci);
+
+/*
+ * Set up the virtio input device pci if it is a keyboard, like virtio_pci_blk_probe:
+ * its event queue filled with buffers. The device's interrupts stay off; the caller
+ * calls virtio_input_poll (drivers/virtio.h) from the timer tick. Returns 0, or -1 with
+ * a reason in *why ("not a keyboard" for other input devices, which are reset).
+ */
+int virtio_pci_input_probe(const struct pci_dev *pci, bool (*map)(u64 addr, u64 size),
+			   struct virtio_input *in, const char **why);
 
 #endif /* !__ASSEMBLY__ */
 
