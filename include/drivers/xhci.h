@@ -6,7 +6,7 @@
  * xHCI USB host controllers (drivers/xhci/xhci.c): the controller is taken from the
  * firmware, reset and started; the devices on its ports are given an address and their
  * device descriptors read; boot keyboards and mice are configured and polled, and sticks
- * (mass storage) identified; reading sticks follows in a later step.
+ * (mass storage) identified and read.
  */
 
 #ifndef OS001_DRIVERS_XHCI_H
@@ -67,6 +67,12 @@ struct xhci_device {
 	struct usb_msc_inquiry msc_id;
 	u64 msc_blocks;
 	u32 msc_block_size;
+	u8 *msc_buf; /* page: where the stick puts the blocks read, copied out from there */
+	bool msc_failed;
+	/* the bulk transfer being waited for, and its event's status once it ended */
+	bool msc_waiting;
+	u64 msc_wait_trb;
+	u32 msc_wait_dci, msc_event;
 };
 
 struct xhci {
@@ -112,6 +118,14 @@ u32 xhci_enumerate(struct xhci *x);
  * movements (include/pointer.h). Never waits; called from the timer tick.
  */
 void xhci_poll(struct xhci *x);
+
+/*
+ * Read count blocks from block lba of the stick d (msc_block_size bytes each) into buf,
+ * with SCSI READ (10) commands. Interrupts are held off during each command. Returns 0,
+ * or -1 for a request outside the stick or a failed read; after a transport failure the
+ * stick is not used again.
+ */
+int xhci_msc_read(struct xhci *x, struct xhci_device *d, u64 lba, void *buf, u32 count);
 
 /* Port n (1 to max_ports): the speed of the device connected to it, or NONE. */
 enum xhci_speed xhci_port_speed(const struct xhci *x, u32 port);

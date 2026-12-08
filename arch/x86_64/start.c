@@ -265,7 +265,7 @@ static void pci_init(const struct acpi_info *acpi)
 
 static struct ahci_disk disks[MAX_DISKS];
 static struct nvme_disk nvmes[NVME_MAX];
-static struct block_dev *disk_dev[MAX_DISKS]; /* every disk: AHCI first, then NVMe */
+static struct block_dev *disk_dev[MAX_DISKS]; /* every disk: AHCI, NVMe, then USB sticks */
 static struct gpt_part parts[MAX_DISKS][GPT_MAX_PARTS];
 static struct fat32 volumes[MAX_VOLUMES];
 static int volume_disk[MAX_VOLUMES];   /* the disk (in disk_dev) each volume is on */
@@ -303,6 +303,17 @@ static void mount_partitions(int d)
 		block_register(&parts[d][k].blk);
 		mount_volume(&parts[d][k].blk, d, false);
 	}
+}
+
+/* The FAT32 volume on disk i: on the whole disk, or in its GPT partitions. */
+static void mount_disk(int i)
+{
+	struct fat32 probe;
+
+	if (fat32_mount(&probe, disk_dev[i]) == 0)
+		mount_volume(disk_dev[i], i, true);
+	else
+		mount_partitions(i);
 }
 
 /* NVMe SSDs, reported only when there are any (most VMs have none, and the boot report
@@ -363,14 +374,8 @@ static void disks_init(void)
 		kprintf("Disk:   no AHCI disks\n");
 	ahci_count = disk_count = n;
 	nvme_init();
-	for (int i = 0; i < disk_count; i++) {
-		struct fat32 probe;
-
-		if (fat32_mount(&probe, disk_dev[i]) == 0)
-			mount_volume(disk_dev[i], i, true);
-		else
-			mount_partitions(i);
-	}
+	for (int i = 0; i < disk_count; i++)
+		mount_disk(i);
 }
 
 /* USB host controllers (xHCI), reported only when there are any: started, and the
@@ -380,6 +385,61 @@ static void disks_init(void)
 
 static struct xhci xhcis[XHCI_MAX];
 static int xhci_count;
+
+/* USB sticks, as read-only block devices usb0, usb1, ... */
+#define STICK_MAX 2
+
+struct usb_stick {
+	struct block_dev blk;
+	char name[5];
+	struct xhci *x;
+	struct xhci_device *d;
+};
+
+static struct usb_stick sticks[STICK_MAX];
+
+static int stick_read(void *ctx, u64 sector, void *buf, u32 count)
+{
+	struct usb_stick *s = ctx;
+
+	return xhci_msc_read(s->x, s->d, sector, buf, count);
+}
+
+static int stick_write(void *ctx, u64 sector, const void *buf, u32 count)
+{
+	(void)ctx;
+	(void)sector;
+	(void)buf;
+	(void)count;
+	return -1; /* read-only */
+}
+
+/* Register stick d as the next disk and mount its volume. */
+static void stick_add(struct xhci *x, struct xhci_device *d)
+{
+	static int count;
+
+	if (count == STICK_MAX || disk_count == MAX_DISKS)
+		return;
+	struct usb_stick *s = &sticks[count];
+
+	s->name[0] = 'u';
+	s->name[1] = 's';
+	s->name[2] = 'b';
+	s->name[3] = (char)('0' + count++);
+	s->x = x;
+	s->d = d;
+	s->blk = (struct block_dev){.name = s->name,
+				    .sectors = d->msc_blocks,
+				    .sector_size = d->msc_block_size,
+				    .read_only = true,
+				    .ctx = s,
+				    .read = stick_read,
+				    .write = stick_write};
+	block_register(&s->blk);
+	disk_dev[disk_count] = &s->blk;
+	mount_disk(disk_count++);
+}
 
 static void usb_poll(void)
 {
@@ -439,7 +499,8 @@ static void usb_init(void)
 				: d->storage ? ", storage"
 					     : "");
 			if (d->storage)
-				kprintf("USB:    port %u: \"%s %s\", %lu MiB in %u-byte blocks%s\n",
+				kprintf("USB:    port %u: \"%s %s\", %lu MiB in %u-byte blocks%s, "
+					"read-only\n",
 					d->port, d->msc_id.vendor, d->msc_id.product,
 					(unsigned long)(d->msc_blocks * d->msc_block_size >> 20),
 					d->msc_block_size,
@@ -449,6 +510,11 @@ static void usb_init(void)
 	xhci_count = n;
 	if (n)
 		time_set_poll(usb_poll);
+	/* sticks last: reading them uses the event ring the timer tick now polls */
+	for (int c = 0; c < n; c++)
+		for (u32 k = 0; k < xhcis[c].device_count; k++)
+			if (xhcis[c].devices[k].storage)
+				stick_add(&xhcis[c], &xhcis[c].devices[k]);
 }
 
 /* Normal kernels and the disk self-test load programs from the disk. */
@@ -550,8 +616,9 @@ static void selftest_exec(void)
  * bounce page twice; the first sectors hold the boot sector and file system or partition
  * headers, so misplaced data shows) must equal the same sectors read one by one; the last
  * sector. Then
- * requests outside the disk or overflowing it, and every write, must be refused by the
- * block layer and by the driver itself.
+ * requests outside the disk or overflowing it (also sector 2^32, which a driver cutting
+ * sector numbers to 32 bits would read as sector 0), and every write, must be refused by
+ * the block layer and by the driver itself.
  */
 static void check_reads(struct block_dev *d, bool *ok_out, bool *refused_out)
 {
@@ -565,12 +632,12 @@ static void check_reads(struct block_dev *d, bool *ok_out, bool *refused_out)
 			ok = one[b] == many[s * 512 + b];
 	}
 	*ok_out = ok && block_read(d, d->sectors - 1, one, 1) == 0;
-	*refused_out = block_read(d, d->sectors, one, 1) < 0 &&
-		       block_read(d, d->sectors - 1, many, 2) < 0 &&
-		       block_read(d, ~(u64)0, one, 2) < 0 && block_write(d, 0, one, 1) < 0 &&
-		       d->read(d->ctx, d->sectors, one, 1) < 0 &&
-		       d->read(d->ctx, d->sectors - 1, many, 2) < 0 &&
-		       d->read(d->ctx, ~(u64)0, one, 2) < 0 && d->write(d->ctx, 0, one, 1) < 0;
+	*refused_out =
+	    block_read(d, d->sectors, one, 1) < 0 && block_read(d, d->sectors - 1, many, 2) < 0 &&
+	    block_read(d, ~(u64)0, one, 2) < 0 && block_write(d, 0, one, 1) < 0 &&
+	    d->read(d->ctx, d->sectors, one, 1) < 0 &&
+	    d->read(d->ctx, d->sectors - 1, many, 2) < 0 && d->read(d->ctx, ~(u64)0, one, 2) < 0 &&
+	    d->read(d->ctx, (u64)1 << 32, one, 1) < 0 && d->write(d->ctx, 0, one, 1) < 0;
 }
 
 /*
@@ -582,9 +649,9 @@ static void selftest_disk(void)
 	static u8 file[4096];
 	int t = -1;
 
-	/* The test disk: the last FAT32 volume on a whole disk. */
+	/* The test disk: the last FAT32 volume on a whole AHCI disk. */
 	for (int i = 0; i < volume_count; i++)
-		if (volume_whole[i])
+		if (volume_whole[i] && volume_disk[i] < ahci_count)
 			t = i;
 	if (t < 0 || volume_disk[t] >= ahci_count) {
 		kprintf("Self-test: AHCI disk FAILED (no FAT32 test disk)\n");
@@ -606,6 +673,18 @@ static void selftest_disk(void)
 		kprintf("Self-test: NVMe %s reads %s, bad requests and writes %s\n", nvmes[i].name,
 			n_ok && !nvmes[i].failed ? "OK" : "FAILED",
 			n_refused ? "refused" : "NOT refused");
+	}
+
+	/* Every USB stick (the pc-usbstick run puts a copy of the test disk on one) too. */
+	for (int i = 0; i < STICK_MAX; i++) {
+		if (!sticks[i].blk.read || sticks[i].blk.sector_size != 512)
+			continue;
+		bool s_ok, s_refused;
+
+		check_reads(&sticks[i].blk, &s_ok, &s_refused);
+		kprintf("Self-test: USB %s reads %s, bad requests and writes %s\n", sticks[i].name,
+			s_ok && !sticks[i].d->msc_failed ? "OK" : "FAILED",
+			s_refused ? "refused" : "NOT refused");
 	}
 
 	static const char *const names[] = {"HELLO.TXT", "NOTES.TXT"};

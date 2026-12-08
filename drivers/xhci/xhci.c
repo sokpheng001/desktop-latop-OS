@@ -23,6 +23,7 @@
  * checked, every wait has a time limit, and a controller that fails is not used again.
  */
 
+#include "arch.h"
 #include "drivers/usb.h"
 #include "drivers/usb_hid.h"
 #include "drivers/usb_msc.h"
@@ -719,6 +720,7 @@ static void device_release(struct xhci *x, struct xhci_device *d)
 	free_page(d->hid_buf);
 	free_page(d->msc_in_ring);
 	free_page(d->msc_out_ring);
+	free_page(d->msc_buf);
 	*d = (struct xhci_device){0};
 }
 
@@ -839,49 +841,64 @@ static int hid_init(struct xhci *x, struct xhci_device *d, u32 total)
 }
 
 /*
- * A bulk transfer of len bytes between x->data + offset and the device's bulk IN or OUT
- * endpoint (4.11.2.1): one Normal TRB and the doorbell, then its event. Only during
- * enumeration, while the event ring is still waited on directly. *done: bytes moved.
+ * A bulk transfer of len bytes between data (in a page the device may use) and the
+ * device's bulk IN or OUT endpoint (4.11.2.1): one Normal TRB and the doorbell, then its
+ * event, taken from the event ring here. After enumeration the timer tick reads the
+ * event ring too, so callers then hold interrupts off (xhci_msc_read). *done: bytes moved.
  */
-static bool bulk(struct xhci *x, struct xhci_device *d, bool in, u32 offset, u32 len, u32 *done)
+static void handle_event(struct xhci *x, const u32 ev[4]);
+
+static bool bulk(struct xhci *x, struct xhci_device *d, bool in, u8 *data, u32 len, u32 *done)
 {
-	u64 buf = (u64)(uptr)(x->data + offset);
-	u32 c = 0, status = 0;
-	u64 trb = in ? push_trb(d->msc_in_ring, &d->msc_in_index, &d->msc_in_cycle, (u32)buf,
-				(u32)(buf >> 32), len, TRB_TYPE(TRB_NORMAL) | TRB_IOC | TRB_ISP)
-		     : push_trb(d->msc_out_ring, &d->msc_out_index, &d->msc_out_cycle, (u32)buf,
-				(u32)(buf >> 32), len, TRB_TYPE(TRB_NORMAL) | TRB_IOC);
+	u64 buf = (u64)(uptr)data;
+	u32 ev[4];
+	u64 start = hal_counter(), limit = hal_counter_freq() / 1000 * COMMAND_MS;
 
+	d->msc_wait_dci = in ? d->msc_in_dci : d->msc_out_dci;
+	d->msc_wait_trb =
+	    in ? push_trb(d->msc_in_ring, &d->msc_in_index, &d->msc_in_cycle, (u32)buf,
+			  (u32)(buf >> 32), len, TRB_TYPE(TRB_NORMAL) | TRB_IOC | TRB_ISP)
+	       : push_trb(d->msc_out_ring, &d->msc_out_index, &d->msc_out_cycle, (u32)buf,
+			  (u32)(buf >> 32), len, TRB_TYPE(TRB_NORMAL) | TRB_IOC);
+	d->msc_waiting = true;
 	mmio_barrier();
-	mmio_write32(x->db + 4 * d->slot, in ? d->msc_in_dci : d->msc_out_dci);
-	u32 code = wait_event(x, TRB_TRANSFER_EVENT, trb, &c, &status);
+	mmio_write32(x->db + 4 * d->slot, d->msc_wait_dci);
+	/* every event goes through handle_event, so keyboards keep working meanwhile */
+	while (d->msc_waiting && hal_counter() - start <= limit)
+		if (next_event(x, ev))
+			handle_event(x, ev);
+	mmio_barrier();
+	u32 code = TRB_CODE(d->msc_event), residual = EVENT_RESIDUAL(d->msc_event);
 
-	mmio_barrier();
-	if ((code != CODE_SUCCESS && code != CODE_SHORT_PACKET) || (c >> 24) != d->slot ||
-	    EVENT_RESIDUAL(status) > len)
+	if (d->msc_waiting || (code != CODE_SUCCESS && code != CODE_SHORT_PACKET) ||
+	    residual > len) {
+		d->msc_waiting = false;
 		return false;
-	*done = len - EVENT_RESIDUAL(status);
+	}
+	*done = len - residual;
 	return true;
 }
 
 /*
  * One SCSI command over Bulk-Only Transport (BOT 1.0, 5): the CBW out, data_len bytes in
- * (into x->data + MSC_DATA_AT; *got: how many came), the CSW in. Returns the CSW status
+ * (into data, a page the device may write; *got: how many came), the CSW in. Returns the CSW status
  * (USB_MSC_PASSED, ...), or -1 if the transport failed or the CSW is not valid.
  */
-static int scsi(struct xhci *x, struct xhci_device *d, const u8 *cdb, u32 cdb_len, u32 data_len,
-		u32 *got)
+static int scsi(struct xhci *x, struct xhci_device *d, const u8 *cdb, u32 cdb_len, u8 *data,
+		u32 data_len, u32 *got)
 {
 	u32 tag = ++d->msc_tag, done = 0;
 
 	*got = 0;
-	memset(x->data, 0, MSC_DATA_AT + data_len);
+	memset(x->data, 0, MSC_DATA_AT);
+	if (data_len)
+		memset(data, 0, data_len);
 	if (!usb_msc_cbw(x->data, tag, data_len, true, cdb, cdb_len) ||
-	    !bulk(x, d, false, 0, USB_MSC_CBW_LEN, &done) || done != USB_MSC_CBW_LEN)
+	    !bulk(x, d, false, x->data, USB_MSC_CBW_LEN, &done) || done != USB_MSC_CBW_LEN)
 		return -1;
-	if (data_len && !bulk(x, d, true, MSC_DATA_AT, data_len, got))
+	if (data_len && !bulk(x, d, true, data, data_len, got))
 		return -1;
-	if (!bulk(x, d, true, MSC_CSW_AT, USB_MSC_CSW_LEN, &done))
+	if (!bulk(x, d, true, x->data + MSC_CSW_AT, USB_MSC_CSW_LEN, &done))
 		return -1;
 	return usb_msc_csw(x->data + MSC_CSW_AT, done, tag, data_len);
 }
@@ -914,7 +931,8 @@ static int msc_init(struct xhci *x, struct xhci_device *d, u32 total)
 	d->msc_out_dci = (f.bulk_out.address & 0x0fu) * 2;
 	d->msc_in_ring = zeroed_page();
 	d->msc_out_ring = zeroed_page();
-	if (!d->msc_in_ring || !d->msc_out_ring)
+	d->msc_buf = zeroed_page();
+	if (!d->msc_in_ring || !d->msc_out_ring || !d->msc_buf)
 		return -1;
 	d->msc_in_cycle = d->msc_out_cycle = true;
 	add_contexts(x, d, d->msc_in_dci > d->msc_out_dci ? d->msc_in_dci : d->msc_out_dci);
@@ -932,20 +950,23 @@ static int msc_init(struct xhci *x, struct xhci_device *d, u32 total)
 	const u8 sense[6] = {SCSI_REQUEST_SENSE, 0, 0, 0, SCSI_SENSE_LEN, 0};
 	const u8 capacity[10] = {SCSI_READ_CAPACITY_10};
 
-	if (scsi(x, d, inquiry, sizeof(inquiry), SCSI_INQUIRY_LEN, &got) != USB_MSC_PASSED ||
+	if (scsi(x, d, inquiry, sizeof(inquiry), x->data + MSC_DATA_AT, SCSI_INQUIRY_LEN, &got) !=
+		USB_MSC_PASSED ||
 	    !usb_msc_inquiry(x->data + MSC_DATA_AT, got, &d->msc_id))
 		return -1;
 	for (u32 tries = 0;; tries++) {
-		int st = scsi(x, d, ready, sizeof(ready), 0, &got);
+		int st = scsi(x, d, ready, sizeof(ready), NULL, 0, &got);
 
 		if (st == USB_MSC_PASSED)
 			break;
 		if (st != USB_MSC_FAILED || tries + 1 == MSC_READY_TRIES ||
-		    scsi(x, d, sense, sizeof(sense), SCSI_SENSE_LEN, &got) != USB_MSC_PASSED)
+		    scsi(x, d, sense, sizeof(sense), x->data + MSC_DATA_AT, SCSI_SENSE_LEN, &got) !=
+			USB_MSC_PASSED)
 			return -1;
 		delay_ms(MSC_READY_WAIT_MS);
 	}
-	if (scsi(x, d, capacity, sizeof(capacity), SCSI_CAPACITY_LEN, &got) != USB_MSC_PASSED ||
+	if (scsi(x, d, capacity, sizeof(capacity), x->data + MSC_DATA_AT, SCSI_CAPACITY_LEN,
+		 &got) != USB_MSC_PASSED ||
 	    !usb_msc_capacity(x->data + MSC_DATA_AT, got, &d->msc_blocks, &d->msc_block_size))
 		return -1;
 	d->storage = true;
@@ -964,6 +985,53 @@ static void hid_queue(struct xhci *x, struct xhci_device *d)
 	mmio_write32(x->db + 4 * d->slot, d->hid_dci);
 }
 
+/*
+ * One event while the devices are in use (4.11.4.1): a report from a keyboard or mouse
+ * (handled, and the next one asked for), or the end of a stick's bulk transfer (noted for
+ * bulk(), which waits for it). Anything else is dropped.
+ */
+static void handle_event(struct xhci *x, const u32 ev[4])
+{
+	if (TRB_TYPE_OF(ev[3]) != TRB_TRANSFER_EVENT)
+		return; /* port changes: not handled yet */
+	u64 pointer = (u64)ev[0] | (u64)ev[1] << 32;
+	u32 slot = ev[3] >> 24, ep = EVENT_EP(ev[3]);
+	struct xhci_device *d = NULL;
+
+	/* every entry: the device being set up is not counted yet; empty entries have slot 0,
+	 * which no event names */
+	for (u32 k = 0; k < XHCI_MAX_DEVICES && !d; k++) {
+		struct xhci_device *c = &x->devices[k];
+
+		if (c->slot != slot)
+			continue;
+		if (c->msc_waiting && c->msc_wait_trb == pointer && ep == c->msc_wait_dci) {
+			c->msc_waiting = false;
+			c->msc_event = ev[2];
+			return;
+		}
+		if ((c->keyboard || c->mouse) && !c->hid_failed && c->hid_dci == ep &&
+		    c->hid_trb == pointer)
+			d = c;
+	}
+	if (!d)
+		return; /* not about a transfer we asked for */
+	u32 code = TRB_CODE(ev[2]), residual = EVENT_RESIDUAL(ev[2]);
+
+	if ((code != CODE_SUCCESS && code != CODE_SHORT_PACKET) || residual > d->hid_len) {
+		d->hid_failed = true; /* the endpoint halted: this device stops */
+		return;
+	}
+	mmio_barrier();
+	struct usb_mouse_move m;
+
+	if (d->keyboard)
+		usb_kbd_report(d->hid_state, d->hid_buf, d->hid_len - residual, keyboard_event);
+	else if (usb_mouse_report(d->hid_buf, d->hid_len - residual, &m))
+		pointer_event(m.dx, m.dy, m.buttons);
+	hid_queue(x, d);
+}
+
 void xhci_poll(struct xhci *x)
 {
 	u32 ev[4];
@@ -971,37 +1039,8 @@ void xhci_poll(struct xhci *x)
 	if (x->failed || !x->polling)
 		return;
 	/* at most one ring's worth per call, so a flood cannot hold the tick */
-	for (u32 n = 0; n < RING_TRBS && next_event(x, ev); n++) {
-		if (TRB_TYPE_OF(ev[3]) != TRB_TRANSFER_EVENT)
-			continue; /* port changes: not handled yet */
-		u64 pointer = (u64)ev[0] | (u64)ev[1] << 32;
-		struct xhci_device *d = NULL;
-
-		for (u32 k = 0; k < x->device_count && !d; k++) {
-			struct xhci_device *c = &x->devices[k];
-
-			if ((c->keyboard || c->mouse) && !c->hid_failed && c->slot == ev[3] >> 24 &&
-			    c->hid_dci == EVENT_EP(ev[3]) && c->hid_trb == pointer)
-				d = c;
-		}
-		if (!d)
-			continue; /* not about a report we asked for */
-		u32 code = TRB_CODE(ev[2]), residual = EVENT_RESIDUAL(ev[2]);
-
-		if ((code != CODE_SUCCESS && code != CODE_SHORT_PACKET) || residual > d->hid_len) {
-			d->hid_failed = true; /* the endpoint halted: this device stops */
-			continue;
-		}
-		mmio_barrier();
-		struct usb_mouse_move m;
-
-		if (d->keyboard)
-			usb_kbd_report(d->hid_state, d->hid_buf, d->hid_len - residual,
-				       keyboard_event);
-		else if (usb_mouse_report(d->hid_buf, d->hid_len - residual, &m))
-			pointer_event(m.dx, m.dy, m.buttons);
-		hid_queue(x, d);
-	}
+	for (u32 n = 0; n < RING_TRBS && next_event(x, ev); n++)
+		handle_event(x, ev);
 }
 
 u32 xhci_enumerate(struct xhci *x)
@@ -1037,4 +1076,43 @@ u32 xhci_enumerate(struct xhci *x)
 		if (x->devices[k].keyboard || x->devices[k].mouse)
 			hid_queue(x, &x->devices[k]);
 	return x->device_count;
+}
+
+int xhci_msc_read(struct xhci *x, struct xhci_device *d, u64 lba, void *buf, u32 count)
+{
+	u32 bs = d->msc_block_size, per = bs ? PMM_PAGE_SIZE / bs : 0;
+	u8 *out = buf;
+
+	if (x->failed || !d->storage || d->msc_failed || per == 0 || lba > d->msc_blocks ||
+	    count > d->msc_blocks - lba)
+		return -1;
+	/* READ (10) (SBC-3, 5.11) a page at a time into the stick's own page, then copied out:
+	 * the caller's buffer is never handed to the device. */
+	while (count) {
+		u32 n = count < per ? count : per, got = 0;
+		u8 cdb[10] = {SCSI_READ_10, 0, (u8)(lba >> 24), (u8)(lba >> 16), (u8)(lba >> 8),
+			      (u8)lba,	    0, (u8)(n >> 8),	(u8)n,		 0};
+		unsigned long flags = arch_irq_save(); /* the event ring is ours meanwhile */
+		int st = scsi(x, d, cdb, sizeof(cdb), d->msc_buf, n * bs, &got);
+
+		if (st == USB_MSC_FAILED) {
+			/* clear the device's error condition, then report it */
+			u32 ignored;
+			const u8 sense[6] = {SCSI_REQUEST_SENSE, 0, 0, 0, SCSI_SENSE_LEN, 0};
+
+			if (scsi(x, d, sense, sizeof(sense), x->data + MSC_DATA_AT, SCSI_SENSE_LEN,
+				 &ignored) != USB_MSC_PASSED)
+				d->msc_failed = true;
+		} else if (st != USB_MSC_PASSED) {
+			d->msc_failed = true; /* transport broken: would need a reset (BOT 5.3.4) */
+		}
+		arch_irq_restore(flags);
+		if (st != USB_MSC_PASSED || got != n * bs)
+			return -1;
+		memcpy(out, d->msc_buf, n * bs);
+		out += n * bs;
+		lba += n;
+		count -= n;
+	}
+	return 0;
 }

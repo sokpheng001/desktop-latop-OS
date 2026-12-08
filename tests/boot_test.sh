@@ -289,18 +289,42 @@ for run in $RUNS; do
             "$(first_program_expect pc)")
         ;;
     usbstick)
-        # pc only: a USB stick (QEMU's usb-storage) holding a copy of the test disk must be
-        # set up over Bulk-Only Transport and identified with SCSI commands: a disk, its
-        # model and size. The copy must stay unchanged.
+        # pc only: two USB sticks (QEMU's usb-storage), one holding a copy of the test disk
+        # and one a copy of the boot disk image (make BOARD=pc image), as when the PC
+        # boots from a stick, must be set up over Bulk-Only Transport, identified with SCSI
+        # commands (a disk, its model and size) and read: the test disk's FAT32 volume
+        # mounted as usb0, the boot stick's GPT checked and its partition mounted, and the
+        # disk self-test's reads (multi-block reads equal to single-block ones, bad
+        # requests and writes refused) passed on both. The copies must stay unchanged; as
+        # in the nvme run, OVMF gets its own variable store.
+        make_args="$make_args KERNEL_TEST=disk all image"
+        build_dir="build/$board-test-disk"
         stick_img="$LOG_DIR/stick-$run.img"
+        stick2_img="$LOG_DIR/stick2-$run.img"
+        if [ -z "$OVMF_PAIR" ]; then
+            echo "  FAIL    boot $run: no UEFI firmware with a separate variable store found"
+            status=1
+            continue
+        fi
+        mkdir -p "$LOG_DIR"
+        cp "${OVMF_PAIR#*:}" "$LOG_DIR/vars-$run.fd"
+        pc_firmware="-drive if=pflash,format=raw,readonly=on,file=${OVMF_PAIR%%:*}
+              -drive if=pflash,format=raw,file=$LOG_DIR/vars-$run.fd"
         pc_extra="-device qemu-xhci,id=xhci
               -drive if=none,id=stick,format=raw,file=$stick_img
-              -device usb-storage,bus=xhci.0,drive=stick,removable=on"
+              -device usb-storage,bus=xhci.0,drive=stick,removable=on
+              -drive if=none,id=stick2,format=raw,file=$stick2_img
+              -device usb-storage,bus=xhci.0,drive=stick2,removable=on"
         expect=$(printf '%s\n' "$expect" "USB:    xHCI 1." \
-            ", 8 ports, 64 slots; 1 of 1 devices set up" \
+            ", 8 ports, 64 slots; 2 of 2 devices set up" \
             ", class 00/00/00, storage" \
-            "\"QEMU QEMU HARDDISK\", 64 MiB in 512-byte blocks, removable" \
-            "$(first_program_expect pc)")
+            "\"QEMU QEMU HARDDISK\", 64 MiB in 512-byte blocks, removable, read-only" \
+            "FS:     FAT32 volume \"OS-001 TEST\" on usb0" \
+            "Part:   usb1: GPT with 1 partition" \
+            "FS:     FAT32 volume \"OS-001 BOOT\" on usb1p1" \
+            "Self-test: USB usb0 reads OK, bad requests and writes refused" \
+            "Self-test: USB usb1 reads OK, bad requests and writes refused" \
+            "Self-test: AHCI disk OK")
         ;;
     usbmouse)
         # pc only: the pointer self-test kernel on a PC without PS/2 (QEMU's i8042=off)
@@ -671,7 +695,8 @@ for run in $RUNS; do
     stick_sum=
     if [ "$variant" = usbstick ]; then
         cp "$build_dir/disk.img" "$stick_img"
-        stick_sum=$(cksum < "$stick_img")
+        cp "$build_dir/os001-pc.img" "$stick2_img"
+        stick_sum=$(cat "$stick_img" "$stick2_img" | cksum)
     fi
     if [ "$variant" = nvme ]; then
         cp "$build_dir/os001-pc.img" "$nvme_img"
@@ -756,8 +781,8 @@ for run in $RUNS; do
         missing=$(printf '%s\n' "$missing" "$nvme_img unchanged (the NVMe driver is read-only)")
         missing=${missing#"${missing%%[![:space:]]*}"}
     fi
-    if [ -n "$stick_sum" ] && [ "$(cksum < "$stick_img")" != "$stick_sum" ]; then
-        missing=$(printf '%s\n' "$missing" "$stick_img unchanged (sticks are only read)")
+    if [ -n "$stick_sum" ] && [ "$(cat "$stick_img" "$stick2_img" | cksum)" != "$stick_sum" ]; then
+        missing=$(printf '%s\n' "$missing" "$stick_img and $stick2_img unchanged (sticks are only read)")
         missing=${missing#"${missing%%[![:space:]]*}"}
     fi
     if [ "$variant" = disk ] && [ "$board" != pc ] && ! tail -c 1536 "$build_dir/disk.img" | od -An -v -tu1 |

@@ -35,6 +35,7 @@
 #define SCSI_REQUEST_SENSE    0x03u
 #define SCSI_INQUIRY	      0x12u
 #define SCSI_READ_CAPACITY_10 0x25u
+#define SCSI_READ_10	      0x28u
 #define SCSI_INQUIRY_LEN      36u
 #define SCSI_SENSE_LEN	      18u
 #define SCSI_CAPACITY_LEN     8u
