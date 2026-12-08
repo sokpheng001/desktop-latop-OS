@@ -1,0 +1,52 @@
+# Project: OS-001
+# Date: 2026-12-08
+# Authors: kwan, oda, sokpheng001
+#
+# Moves the mouse of a running QEMU and presses its buttons through its QMP socket
+# (QMP command "input-send-event"), one change at a time with a pause after each, so a
+# polled USB mouse sees every one.
+# Usage: send_pointer.py SOCKET STEP...   with STEP "move:DX,DY" or "click:BUTTON"
+# (BUTTON: left, right or middle).
+import json
+import socket
+import sys
+import time
+
+
+def events_for(step):
+    kind, _, arg = step.partition(":")
+    if kind == "move":
+        dx, dy = (int(v) for v in arg.split(","))
+        return [[{"type": "rel", "data": {"axis": "x", "value": dx}},
+                 {"type": "rel", "data": {"axis": "y", "value": dy}}]]
+    if kind == "click" and arg in ("left", "right", "middle"):
+        return [[{"type": "btn", "data": {"down": down, "button": arg}}]
+                for down in (True, False)]
+    sys.exit("send_pointer: bad step %r" % step)
+
+
+def main():
+    sock_path, steps = sys.argv[1], sys.argv[2:]
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(10)
+    s.connect(sock_path)
+    f = s.makefile("rw")
+    f.readline()  # greeting
+    cmds = [{"execute": "qmp_capabilities"}]
+    for step in steps:
+        for events in events_for(step):
+            cmds.append({"execute": "input-send-event", "arguments": {"events": events}})
+    for cmd in cmds:
+        f.write(json.dumps(cmd) + "\n")
+        f.flush()
+        while True:  # skip asynchronous events until the command's answer
+            reply = json.loads(f.readline())
+            if "return" in reply or "error" in reply:
+                break
+        if "error" in reply:
+            sys.exit("send_pointer: %s" % reply["error"].get("desc"))
+        time.sleep(0.1)
+    s.close()
+
+
+main()

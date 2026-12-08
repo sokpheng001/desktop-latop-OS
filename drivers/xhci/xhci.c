@@ -10,7 +10,7 @@
  * it and checks that it completes a No Op command. Then each port with a device is reset
  * if it needs it (4.3.1), a device slot enabled, the device addressed (4.3.2 to 4.3.4)
  * and its device descriptor read with a control transfer on its default endpoint (4.11.2.2,
- * USB 2.0 9.4.3). A boot keyboard (USB HID 1.11, 4.2) gets its interrupt IN endpoint
+ * USB 2.0 9.4.3). A boot keyboard or mouse (USB HID 1.11, 4.2) gets its interrupt IN endpoint
  * configured (4.3.5, 4.6.6) and is set to the boot protocol; its reports then arrive on
  * that endpoint's transfer ring (4.11.4.1). Polled: the interrupter stays off, and the
  * event ring is read from the timer tick once the devices are set up.
@@ -18,7 +18,7 @@
  * As with the disk drivers there is no IOMMU yet, so the controller only gets the pages
  * it needs: the context table (with the event ring table), the command ring, the event
  * ring, the scratchpad pages it asks for, one data page, and for each device its input
- * and device contexts and one transfer ring (a keyboard: one more ring and a report
+ * and device contexts and one transfer ring (a keyboard or mouse: one more ring and a report
  * page). Descriptors and reports are untrusted input and are checked before use. Its answers are
  * checked, every wait has a time limit, and a controller that fails is not used again.
  */
@@ -30,6 +30,7 @@
 #include "lib/string.h"
 #include "mmio.h"
 #include "pmm.h"
+#include "pointer.h"
 
 /* PCI configuration registers (PCI Local Bus Specification 3.0, 6.2). */
 #define PCI_COMMAND		 0x04
@@ -724,12 +725,14 @@ static u32 interval_of(enum xhci_speed s, u8 b)
 }
 
 /*
- * If the device has a boot keyboard interface: configure its interrupt IN endpoint
- * (Configure Endpoint, 4.6.6), select the configuration and the boot protocol. Returns 1
- * for a keyboard, 0 if it is not one, -1 if setting it up failed half way.
+ * If the device has a boot keyboard interface, or else a boot mouse interface: configure
+ * its interrupt IN endpoint (Configure Endpoint, 4.6.6), select the configuration and the
+ * boot protocol. Returns 1 for a keyboard or mouse, 0 if it is neither, -1 if setting it
+ * up failed half way.
  */
-static int keyboard_init(struct xhci *x, struct xhci_device *d)
+static int hid_init(struct xhci *x, struct xhci_device *d)
 {
+	bool mouse = false;
 	struct usb_hid_iface f;
 
 	/* the configuration's first 9 bytes give its whole length (USB 2.0, 9.6.3) */
@@ -743,9 +746,13 @@ static int keyboard_init(struct xhci *x, struct xhci_device *d)
 	if (total > USB_CONFIG_MAX)
 		total = USB_CONFIG_MAX;
 	if (!control(x, d, USB_DIR_IN_STANDARD_DEVICE, USB_GET_DESCRIPTOR, USB_DESC_CONFIG << 8, 0,
-		     total) ||
-	    usb_hid_find_boot(x->data, total, USB_HID_PROTOCOL_KEYBOARD, &f) != 0)
+		     total))
 		return 0;
+	if (usb_hid_find_boot(x->data, total, USB_HID_PROTOCOL_KEYBOARD, &f) != 0) {
+		if (usb_hid_find_boot(x->data, total, USB_HID_PROTOCOL_MOUSE, &f) != 0)
+			return 0;
+		mouse = true;
+	}
 
 	u32 dci = (f.endpoint & 0x0fu) * 2 + 1; /* an IN endpoint's context index (4.5.1) */
 	u32 mps = f.max_packet;
@@ -788,12 +795,14 @@ static int keyboard_init(struct xhci *x, struct xhci_device *d)
 	 * the last request on this endpoint */
 	(void)control(x, d, USB_DIR_OUT_CLASS_IFACE, HID_SET_IDLE, 0, f.number, 0);
 	d->hid_dci = dci;
-	d->keyboard = true;
+	d->keyboard = !mouse;
+	d->mouse = mouse;
 	return 1;
 }
 
-/* Ask a keyboard for its next report: one Normal TRB on its ring, and its doorbell. */
-static void keyboard_queue(struct xhci *x, struct xhci_device *d)
+/* Ask a keyboard or mouse for its next report: one Normal TRB on its ring, and its
+ * doorbell. */
+static void hid_queue(struct xhci *x, struct xhci_device *d)
 {
 	u64 buf = (u64)(uptr)d->hid_buf;
 
@@ -819,7 +828,7 @@ void xhci_poll(struct xhci *x)
 		for (u32 k = 0; k < x->device_count && !d; k++) {
 			struct xhci_device *c = &x->devices[k];
 
-			if (c->keyboard && !c->hid_failed && c->slot == ev[3] >> 24 &&
+			if ((c->keyboard || c->mouse) && !c->hid_failed && c->slot == ev[3] >> 24 &&
 			    c->hid_dci == EVENT_EP(ev[3]) && c->hid_trb == pointer)
 				d = c;
 		}
@@ -828,12 +837,18 @@ void xhci_poll(struct xhci *x)
 		u32 code = TRB_CODE(ev[2]), residual = EVENT_RESIDUAL(ev[2]);
 
 		if ((code != CODE_SUCCESS && code != CODE_SHORT_PACKET) || residual > d->hid_len) {
-			d->hid_failed = true; /* the endpoint halted: this keyboard stops */
+			d->hid_failed = true; /* the endpoint halted: this device stops */
 			continue;
 		}
 		mmio_barrier();
-		usb_kbd_report(d->hid_state, d->hid_buf, d->hid_len - residual, keyboard_event);
-		keyboard_queue(x, d);
+		struct usb_mouse_move m;
+
+		if (d->keyboard)
+			usb_kbd_report(d->hid_state, d->hid_buf, d->hid_len - residual,
+				       keyboard_event);
+		else if (usb_mouse_report(d->hid_buf, d->hid_len - residual, &m))
+			pointer_event(m.dx, m.dy, m.buttons);
+		hid_queue(x, d);
 	}
 }
 
@@ -850,7 +865,7 @@ u32 xhci_enumerate(struct xhci *x)
 
 		if (xhci_port_speed(x, port) == XHCI_SPEED_NONE)
 			continue;
-		if (device_init(x, d, port) && keyboard_init(x, d) >= 0)
+		if (device_init(x, d, port) && hid_init(x, d) >= 0)
 			x->device_count++;
 		else
 			device_release(x, d);
@@ -858,7 +873,7 @@ u32 xhci_enumerate(struct xhci *x)
 	/* From here the event ring belongs to xhci_poll. */
 	x->polling = true;
 	for (u32 k = 0; k < x->device_count; k++)
-		if (x->devices[k].keyboard)
-			keyboard_queue(x, &x->devices[k]);
+		if (x->devices[k].keyboard || x->devices[k].mouse)
+			hid_queue(x, &x->devices[k]);
 	return x->device_count;
 }

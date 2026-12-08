@@ -5,8 +5,8 @@
  *
  * xHCI USB host controllers (drivers/xhci/xhci.c): the controller is taken from the
  * firmware, reset and started; the devices on its ports are given an address and their
- * device descriptors read; boot keyboards are configured and polled for key presses.
- * Mice and sticks follow in later steps.
+ * device descriptors read; boot keyboards and mice are configured and polled. Sticks
+ * follow in a later step.
  */
 
 #ifndef OS001_DRIVERS_XHCI_H
@@ -45,8 +45,9 @@ struct xhci_device {
 	bool ep0_cycle;
 	u16 usb_version, vendor, product;
 	u8 device_class, subclass, protocol, max_packet0;
-	/* A boot keyboard (USB HID 1.11): its interrupt IN endpoint, polled for reports. */
-	bool keyboard, hid_failed;
+	/* A boot keyboard or mouse (USB HID 1.11): its interrupt IN endpoint, polled for
+	 * reports. */
+	bool keyboard, mouse, hid_failed;
 	u32 hid_dci, hid_len; /* device context index of the endpoint; bytes asked for */
 	u8 *hid_ring;	      /* page: the endpoint's transfer ring */
 	u8 *hid_buf;	      /* page: where the controller puts each report */
@@ -90,13 +91,13 @@ int xhci_probe(const struct pci_dev *pci, bool (*map)(u64 addr, u64 size), struc
 u32 xhci_enumerate(struct xhci *x);
 
 /*
- * Boot keyboards among the devices (USB HID 1.11, boot protocol) are configured by
- * xhci_enumerate, which then hands the event ring to xhci_poll and asks each keyboard
+ * Boot keyboards and mice among the devices (USB HID 1.11, boot protocol) are configured
+ * by xhci_enumerate, which then hands the event ring to xhci_poll and asks each one
  * for its first report; no more commands are run after that.
  *
  * xhci_poll takes every event the controller has posted and turns keyboard reports into
- * key events of the keyboard layer (include/keyboard.h). Never waits; called from the
- * timer tick.
+ * key events of the keyboard layer (include/keyboard.h), and mouse reports into pointer
+ * movements (include/pointer.h). Never waits; called from the timer tick.
  */
 void xhci_poll(struct xhci *x);
 

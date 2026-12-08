@@ -39,6 +39,7 @@
 #include "lib/kprintf.h"
 #include "perm.h"
 #include "pmm.h"
+#include "pointer.h"
 #include "selftest.h"
 #include "shell.h"
 #include "thread.h"
@@ -141,6 +142,7 @@ static void screen_init(const struct boot_info *bi)
 {
 	static struct fb screen;
 
+	pointer_init(bi->fb.width, bi->fb.height); /* the pointer moves over the screen */
 	if (bi->fb.format != BOOT_FB_XRGB8888) {
 		kprintf("Console: no screen in a supported pixel format; serial only\n");
 		return;
@@ -372,7 +374,7 @@ static void disks_init(void)
 }
 
 /* USB host controllers (xHCI), reported only when there are any: started, and the
- * devices on their ports addressed and identified; boot keyboards are polled on every
+ * devices on their ports addressed and identified; boot keyboards and mice are polled on every
  * timer tick. */
 #define XHCI_MAX 2
 
@@ -431,7 +433,10 @@ static void usb_init(void)
 				"%02x/%02x/%02x%s\n",
 				d->port, speed_name(d->speed), d->vendor, d->product,
 				d->usb_version >> 8, d->usb_version & 0xffu, d->device_class,
-				d->subclass, d->protocol, d->keyboard ? ", keyboard" : "");
+				d->subclass, d->protocol,
+				d->keyboard ? ", keyboard"
+				: d->mouse  ? ", mouse"
+					    : "");
 		}
 	}
 	xhci_count = n;
@@ -798,6 +803,8 @@ void x86_start(const struct boot_info *bi)
 			seen, isa0_seen);
 #elif defined(KERNEL_TEST_KEYBOARD)
 	selftest_keyboard();
+#elif defined(KERNEL_TEST_POINTER)
+	selftest_pointer();
 #elif defined(KERNEL_TEST_DISK)
 	selftest_disk();
 #elif defined(KERNEL_TEST_USER)

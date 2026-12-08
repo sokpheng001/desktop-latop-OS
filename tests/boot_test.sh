@@ -85,7 +85,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-nvme pc-usb pc-usbkbd pc-image virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-image virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -251,6 +251,7 @@ for run in $RUNS; do
     type_when=
     type_text=
     type_device=
+    pointer_steps=
     pc_cpu=max
     build_dir="build/$board"
     machine_opts=
@@ -286,6 +287,26 @@ for run in $RUNS; do
             "USB:    port 6, high speed: 0627:0001, USB 2.00, class 00/00/00" \
             "USB:    port 7, full speed: 0627:0001, USB 2.00, class 00/00/00, keyboard" \
             "$(first_program_expect pc)")
+        ;;
+    usbmouse)
+        # pc only: the pointer self-test kernel on a PC without PS/2 (QEMU's i8042=off)
+        # with a USB keyboard and a USB boot mouse: the pointer starts in the middle of the
+        # 1280x800 screen; two moves and a left press, then a move far past the left edge
+        # and a right press, must be seen at exactly these positions.
+        type_when="Self-test: pointer ready"
+        pointer_steps="move:100,50 move:-30,20 click:left move:-2000,0 click:right"
+        machine_opts=",i8042=off"
+        make_args="$make_args KERNEL_TEST=pointer"
+        build_dir="build/$board-test-pointer"
+        pc_extra="-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
+              -device usb-mouse,bus=xhci.0"
+        expect=$(printf '%s\n' "$expect" | grep -vF "PS/2 keyboard (i8042)")
+        expect=$(printf '%s\n' "$expect" \
+            "USB:    port 5, high speed: 0627:0001, USB 2.00, class 00/00/00, keyboard" \
+            "USB:    port 6, high speed: 0627:0001, USB 2.00, class 00/00/00, mouse" \
+            "Self-test: pointer ready at 640,400" \
+            "Self-test: pointer press 1 at 710,470, buttons 1" \
+            "Self-test: pointer press 2 at 0,470, buttons 2" "Self-test: pointer done")
         ;;
     usbkbd)
         # pc only: the keyboard self-test kernel on a PC without PS/2 (QEMU's i8042=off)
@@ -648,9 +669,15 @@ for run in $RUNS; do
         # Runs that read the keyboard: type their input once the kernel is ready for it.
         if [ -n "$type_when" ] && [ -z "$typed" ] && grep -qF -- "$type_when" "$log"; then
             typed=1
-            # shellcheck disable=SC2086 # type_device is empty or one word
-            $PYTHON tests/send_keys.py "$qmp" "$type_text" $type_device > "$LOG_DIR/keys-$run.log" 2>&1 ||
-                echo "  NOTE    boot $run: typing failed (see $LOG_DIR/keys-$run.log)"
+            if [ -n "$pointer_steps" ]; then
+                # shellcheck disable=SC2086 # pointer_steps holds several steps on purpose
+                $PYTHON tests/send_pointer.py "$qmp" $pointer_steps > "$LOG_DIR/keys-$run.log" 2>&1 ||
+                    echo "  NOTE    boot $run: the mouse failed (see $LOG_DIR/keys-$run.log)"
+            else
+                # shellcheck disable=SC2086 # type_device is empty or one word
+                $PYTHON tests/send_keys.py "$qmp" "$type_text" $type_device > "$LOG_DIR/keys-$run.log" 2>&1 ||
+                    echo "  NOTE    boot $run: typing failed (see $LOG_DIR/keys-$run.log)"
+            fi
         fi
         sleep 1
         waited=$((waited + 1))

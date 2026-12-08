@@ -3,14 +3,16 @@
  * Date: 2026-12-08
  * Authors: kwan, oda, sokpheng001
  *
- * Host test for the USB HID boot protocol code (drivers/usb/hid.c): the usage table,
- * keyboard reports turned into presses and releases, and the search for a boot
+ * Host test for the USB HID boot protocol code (drivers/usb/hid.c) and the pointer layer
+ * (kernel/pointer.c): the usage table, keyboard reports turned into presses and
+ * releases, mouse reports, the pointer kept inside the screen, and the search for a boot
  * interface in configuration descriptors, including damaged and hostile ones that must
  * be rejected without reading past what the device sent.
  */
 
 #include "drivers/usb_hid.h"
 #include "keyboard.h"
+#include "pointer.h"
 
 int printf(const char *fmt, ...);
 
@@ -250,11 +252,62 @@ static void test_find(void)
 	check(sane, "no changed byte makes the parser report a bad endpoint");
 }
 
+static void test_mouse(void)
+{
+	struct usb_mouse_move m = {.dx = 5, .dy = 6, .buttons = 7};
+	const u8 r[] = {0xf9, 0x80, 0x7f, 0x01, 0x02};
+
+	check(!usb_mouse_report(r, 2, &m) && m.dx == 5 && m.dy == 6 && m.buttons == 7,
+	      "a 2-byte mouse report is ignored and changes nothing");
+	check(usb_mouse_report(r, 3, &m) && m.buttons == 1 && m.dx == -128 && m.dy == 127,
+	      "mouse movement is signed; vendor button bits dropped");
+	check(usb_mouse_report(r, 5, &m) && m.buttons == 1 && m.dx == -128 && m.dy == 127,
+	      "bytes after the boot report are ignored");
+}
+
+static bool at(u32 x, u32 y, u32 buttons, u32 presses)
+{
+	struct pointer_state s;
+
+	pointer_get(&s);
+	return s.x == x && s.y == y && s.buttons == buttons && s.presses == presses;
+}
+
+static void test_pointer(void)
+{
+	pointer_init(100, 50);
+	check(at(50, 25, 0, 0), "the pointer starts in the middle");
+	pointer_event(10, -5, 0);
+	check(at(60, 20, 0, 0), "a move");
+	pointer_event(-1000, 1000, 0);
+	check(at(0, 49, 0, 0), "moves stop at the left and bottom edges");
+	pointer_event(1000, -1000, 0);
+	check(at(99, 0, 0, 0), "and at the right and top edges");
+	pointer_event(-2147483647 - 1, 2147483647, 0);
+	check(at(0, 49, 0, 0), "the largest moves do not overflow");
+	pointer_event(0, 0, 0xff);
+	check(at(0, 49, POINTER_BUTTONS, 3), "three buttons pressed, unknown bits dropped");
+	pointer_event(0, 0, POINTER_BUTTONS);
+	check(at(0, 49, POINTER_BUTTONS, 3), "buttons held are not pressed again");
+	pointer_event(0, 0, POINTER_RIGHT);
+	pointer_event(0, 0, POINTER_LEFT | POINTER_RIGHT);
+	check(at(0, 49, POINTER_LEFT | POINTER_RIGHT, 4), "released and pressed again: one more");
+	pointer_init(0, 0);
+	pointer_event(5, 5, 0);
+	check(at(0, 0, 0, 0), "a screen of no size keeps the pointer at 0,0");
+	pointer_init(100000, 3);
+	check(at(POINTER_MAX_SIDE / 2, 1, 0, 0), "a huge screen is cut to the largest side");
+	pointer_event(2147483647, 0, 0);
+	check(at(POINTER_MAX_SIDE - 1, 1, 0, 0), "and the pointer stays inside it");
+}
+
 int main(void)
 {
 	test_usages();
 	test_reports();
 	test_find();
+	test_mouse();
+	test_pointer();
 	if (failures) {
 		printf("usbhid_test: %d failures\n", failures);
 		return 1;

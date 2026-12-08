@@ -253,3 +253,15 @@ void usb_kbd_report(u8 state[USB_KBD_REPORT_LEN], const u8 *report, u32 len,
 	for (u32 i = 0; i < USB_KBD_REPORT_LEN; i++)
 		state[i] = report[i];
 }
+
+#define MOUSE_BUTTONS 0x07u /* left, right, middle; the rest is vendor data */
+
+bool usb_mouse_report(const u8 *report, u32 len, struct usb_mouse_move *m)
+{
+	if (len < USB_MOUSE_REPORT_MIN)
+		return false;
+	m->buttons = report[0] & MOUSE_BUTTONS;
+	m->dx = (s8)report[1];
+	m->dy = (s8)report[2];
+	return true;
+}

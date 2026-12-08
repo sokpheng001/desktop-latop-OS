@@ -4,8 +4,9 @@
  * Authors: kwan, oda, sokpheng001
  *
  * USB HID boot protocol (drivers/usb/hid.c): finding a boot keyboard or mouse in a
- * configuration descriptor, and turning boot keyboard reports into key events. Free of
- * any host controller, so it is tested on the host (tests/usbhid_test.c).
+ * configuration descriptor, turning boot keyboard reports into key events and decoding
+ * boot mouse reports. Free of any host controller, so it is tested on the host
+ * (tests/usbhid_test.c).
  */
 
 #ifndef OS001_DRIVERS_USB_HID_H
@@ -48,6 +49,19 @@ int usb_hid_find_boot(const u8 *config, u32 len, u8 protocol, struct usb_hid_ifa
  */
 void usb_kbd_report(u8 state[USB_KBD_REPORT_LEN], const u8 *report, u32 len,
 		    void (*key)(u32 code, bool pressed));
+
+/* A boot mouse report: buttons, then X and Y movement as signed bytes; more bytes may
+ * follow (a wheel, vendor data) and are ignored (HID 1.11, B.2). */
+#define USB_MOUSE_REPORT_MIN 3u
+
+struct usb_mouse_move {
+	s32 dx, dy;  /* right and down are positive */
+	u32 buttons; /* bit 0 left, 1 right, 2 middle */
+};
+
+/* Decode a boot mouse report of len bytes into *m. Returns false (and leaves *m alone)
+ * for a report too short to be one. Buttons beyond the first three are dropped. */
+bool usb_mouse_report(const u8 *report, u32 len, struct usb_mouse_move *m);
 
 /* The keyboard layer's key code for HID keyboard usage u (HID Usage Tables 1.12, 10),
  * or 0 if it has none. */

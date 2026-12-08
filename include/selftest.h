@@ -29,6 +29,10 @@ void selftest_user(void);
 /* Reads a line typed by the test harness and prints it back (kernel/selftest_keyboard.c). */
 void selftest_keyboard(void);
 
+/* Prints where the pointer is at each button press the test harness makes
+ * (kernel/selftest_pointer.c). */
+void selftest_pointer(void);
+
 #endif /* !__ASSEMBLY__ */
 
 #endif /* OS001_SELFTEST_H */

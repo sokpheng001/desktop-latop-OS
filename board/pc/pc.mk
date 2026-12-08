@@ -19,7 +19,7 @@ OVMF ?= $(firstword $(wildcard /opt/homebrew/share/qemu/edk2-x86_64-code.fd \
 	/usr/share/ovmf/OVMF.fd /usr/share/OVMF/OVMF.fd))
 
 # Self-test kernels (arch/x86_64/start.c) build into their own directory.
-PC_KERNEL_TESTS := fault stack pmm rodata nx null guard irq timer ioapic keyboard smash \
+PC_KERNEL_TESTS := fault stack pmm rodata nx null guard irq timer ioapic keyboard pointer smash \
 		   heapsmash kstack disk user
 BUILD_DIR := build/pc
 ifneq ($(KERNEL_TEST),)
@@ -43,7 +43,7 @@ KERNEL_SRCS := $(sort $(wildcard arch/x86_64/*.S arch/x86_64/*.c)) lib/kprintf.c
 	       $(sort $(wildcard board/pc/*.c)) drivers/uart16550/uart16550.c kernel/pmm.c \
 	       kernel/selftest_pmm.c kernel/irq.c kernel/time.c kernel/thread.c kernel/heap.c \
 	       kernel/console.c kernel/fb.c kernel/fbcon.c lib/font.c \
-	       kernel/keyboard.c kernel/selftest_keyboard.c drivers/i8042/i8042.c drivers/pci/pci.c \
+	       kernel/keyboard.c kernel/selftest_keyboard.c kernel/pointer.c kernel/selftest_pointer.c drivers/i8042/i8042.c drivers/pci/pci.c \
 	       drivers/ahci/ahci.c drivers/nvme/nvme.c drivers/xhci/xhci.c drivers/usb/hid.c kernel/block.c fs/fat32.c kernel/exec.c kernel/shell.c \
 	       kernel/user.c kernel/ipc.c kernel/perm.c kernel/selftest_user.c \
 	       kernel/hardening.c kernel/selftest_hardening.c kernel/random.c kernel/random_seed.c
