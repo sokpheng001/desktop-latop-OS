@@ -10,18 +10,23 @@
  * it and checks that it completes a No Op command. Then each port with a device is reset
  * if it needs it (4.3.1), a device slot enabled, the device addressed (4.3.2 to 4.3.4)
  * and its device descriptor read with a control transfer on its default endpoint (4.11.2.2,
- * USB 2.0 9.4.3). Polled: the interrupter stays off.
+ * USB 2.0 9.4.3). A boot keyboard (USB HID 1.11, 4.2) gets its interrupt IN endpoint
+ * configured (4.3.5, 4.6.6) and is set to the boot protocol; its reports then arrive on
+ * that endpoint's transfer ring (4.11.4.1). Polled: the interrupter stays off, and the
+ * event ring is read from the timer tick once the devices are set up.
  *
  * As with the disk drivers there is no IOMMU yet, so the controller only gets the pages
  * it needs: the context table (with the event ring table), the command ring, the event
  * ring, the scratchpad pages it asks for, one data page, and for each device its input
- * and device contexts and one transfer ring. Device descriptors are untrusted input and
- * are checked before use. Its answers are checked, every wait has a
- * time limit, and a controller that fails is not used again.
+ * and device contexts and one transfer ring (a keyboard: one more ring and a report
+ * page). Descriptors and reports are untrusted input and are checked before use. Its answers are
+ * checked, every wait has a time limit, and a controller that fails is not used again.
  */
 
+#include "drivers/usb_hid.h"
 #include "drivers/xhci.h"
 #include "hal.h"
+#include "keyboard.h"
 #include "lib/string.h"
 #include "mmio.h"
 #include "pmm.h"
@@ -109,6 +114,9 @@
 #define TRB_DISABLE_SLOT     10u
 #define TRB_ADDRESS_DEVICE   11u
 #define TRB_EVALUATE_CONTEXT 13u
+#define TRB_CONFIGURE_EP     12u
+#define TRB_NORMAL	     1u
+#define TRB_ISP		     (1u << 2) /* an event if the transfer comes up short */
 #define TRB_SETUP	     2u
 #define TRB_DATA	     3u
 #define TRB_STATUS	     4u
@@ -118,32 +126,48 @@
 #define TRB_TRT_IN	     (3u << 16) /* setup stage: an IN data stage follows */
 #define TRB_SLOT(s)	     ((u32)(s) << 24)
 #define CODE_SHORT_PACKET    13u
+#define EVENT_EP(c)	     (((c) >> 16) & 0x1fu) /* endpoint ID (DCI) */
+#define EVENT_RESIDUAL(s)    ((s) & 0xffffffu)	   /* bytes not transferred */
 #define EP0_DCI		     1u /* device context index of the default control endpoint */
 
 /* Contexts (6.2): input control, slot and endpoint contexts of 32 or 64 bytes. */
-#define CTX_SLOT_SPEED(s)   ((u32)(s) << 20)
-#define CTX_SLOT_ENTRIES(n) ((u32)(n) << 27)
-#define CTX_SLOT_PORT(p)    ((u32)(p) << 16)
-#define CTX_EP_CERR3	    (3u << 1)
-#define CTX_EP_TYPE_CONTROL (4u << 3)
-#define CTX_EP_MPS(m)	    ((u32)(m) << 16)
-#define CTX_EP_DCS	    (1u << 0)
-#define CTX_EP_AVG_TRB_8    8u
-#define ADD_SLOT	    (1u << 0)
-#define ADD_EP0		    (1u << 1)
+#define CTX_SLOT_SPEED(s)     ((u32)(s) << 20)
+#define CTX_SLOT_ENTRIES(n)   ((u32)(n) << 27)
+#define CTX_SLOT_PORT(p)      ((u32)(p) << 16)
+#define CTX_EP_CERR3	      (3u << 1)
+#define CTX_EP_TYPE_CONTROL   (4u << 3)
+#define CTX_EP_TYPE_INTR_IN   (7u << 3)
+#define CTX_EP_INTERVAL(i)    ((u32)(i) << 16)
+#define CTX_EP_ESIT(m)	      ((u32)(m) << 16) /* max payload per service interval */
+#define CTX_SLOT_ENTRIES_MASK (0x1fu << 27)
+#define CTX_EP_MPS(m)	      ((u32)(m) << 16)
+#define CTX_EP_DCS	      (1u << 0)
+#define CTX_EP_AVG_TRB_8      8u
+#define ADD_SLOT	      (1u << 0)
+#define ADD_EP0		      (1u << 1)
 
 /* USB requests (USB 2.0, 9.3, 9.4.3, 9.6.1). */
-#define USB_DIR_IN_STANDARD_DEVICE 0x80u
-#define USB_GET_DESCRIPTOR	   6u
-#define USB_DESC_DEVICE		   1u
-#define USB_DEVICE_DESC_LEN	   18u
-#define USB_DEVICE_DESC_FIRST	   8u /* enough for bMaxPacketSize0 */
-#define PORT_RESET_MS		   500u
-#define TRB_CODE(status)	   ((status) >> 24)
-#define CODE_SUCCESS		   1u
-#define RING_TRBS		   (PMM_PAGE_SIZE / TRB_SIZE) /* 256 per page */
-#define ERST_OFFSET		   2048u /* event ring table, after 256 context pointers */
-#define SCRATCH_MAX		   (PMM_PAGE_SIZE / 8)
+#define USB_DIR_IN_STANDARD_DEVICE  0x80u
+#define USB_GET_DESCRIPTOR	    6u
+#define USB_DESC_DEVICE		    1u
+#define USB_DEVICE_DESC_LEN	    18u
+#define USB_DEVICE_DESC_FIRST	    8u /* enough for bMaxPacketSize0 */
+#define USB_DIR_OUT_STANDARD_DEVICE 0x00u
+#define USB_DIR_OUT_CLASS_IFACE	    0x21u
+#define USB_SET_CONFIGURATION	    9u
+#define USB_DESC_CONFIG		    2u
+#define USB_CONFIG_DESC_LEN	    9u
+#define USB_CONFIG_MAX		    1024u /* most of a configuration read */
+#define HID_SET_IDLE		    0x0au /* HID 1.11, 7.2.4 */
+#define HID_SET_PROTOCOL	    0x0bu /* HID 1.11, 7.2.6 */
+#define HID_PROTOCOL_BOOT	    0u
+#define HID_REPORT_MAX		    64u /* largest report buffer asked for */
+#define PORT_RESET_MS		    500u
+#define TRB_CODE(status)	    ((status) >> 24)
+#define CODE_SUCCESS		    1u
+#define RING_TRBS		    (PMM_PAGE_SIZE / TRB_SIZE) /* 256 per page */
+#define ERST_OFFSET		    2048u /* event ring table, after 256 context pointers */
+#define SCRATCH_MAX		    (PMM_PAGE_SIZE / 8)
 
 /* Time limits: reset and halting (5.4.1: 16 ms for halting; resets are given longer), one
  * command, the firmware's handover. */
@@ -264,6 +288,29 @@ static u64 push_command(struct xhci *x, u32 p0, u32 p1, u32 status, u32 control)
 	return at;
 }
 
+/* Take the next event the controller posted into ev, if there is one, and give its place
+ * back to the controller (4.9.4). */
+static bool next_event(struct xhci *x, u32 ev[4])
+{
+	const u32 *e = (const u32 *)(x->event_ring + x->event_index * TRB_SIZE);
+	u32 control = mmio_read32((uptr)&e[3]);
+
+	if ((control & TRB_CYCLE) != (x->event_cycle ? TRB_CYCLE : 0))
+		return false;
+	mmio_barrier();
+	ev[0] = e[0];
+	ev[1] = e[1];
+	ev[2] = e[2];
+	ev[3] = control;
+	if (++x->event_index == RING_TRBS) {
+		x->event_index = 0;
+		x->event_cycle = !x->event_cycle;
+	}
+	wr64(x->rt, RT_IR0 + IR_ERDP,
+	     (u64)(uptr)(x->event_ring + x->event_index * TRB_SIZE) | ERDP_EHB);
+	return true;
+}
+
 /*
  * Wait for an event of the given type about the TRB at address at (6.4.2), skipping other
  * events (port changes). Returns its completion code (0 if none came in time) and its
@@ -274,26 +321,16 @@ static u32 wait_event(struct xhci *x, u32 type, u64 at, u32 *control_out)
 	u64 start = hal_counter();
 	u64 limit = hal_counter_freq() / 1000 * COMMAND_MS;
 
+	u32 ev[4];
+
 	while (hal_counter() - start <= limit) {
-		const u32 *ev = (const u32 *)(x->event_ring + x->event_index * TRB_SIZE);
-		u32 control = mmio_read32((uptr)&ev[3]);
-
-		if ((control & TRB_CYCLE) != (x->event_cycle ? TRB_CYCLE : 0))
+		if (!next_event(x, ev))
 			continue; /* nothing new */
-		mmio_barrier();
 		u64 pointer = (u64)ev[0] | (u64)ev[1] << 32;
-		u32 status = ev[2];
 
-		/* consume it: advance the dequeue pointer and tell the controller (4.9.4) */
-		if (++x->event_index == RING_TRBS) {
-			x->event_index = 0;
-			x->event_cycle = !x->event_cycle;
-		}
-		wr64(x->rt, RT_IR0 + IR_ERDP,
-		     (u64)(uptr)(x->event_ring + x->event_index * TRB_SIZE) | ERDP_EHB);
-		if (TRB_TYPE_OF(control) == type && pointer == at) {
-			*control_out = control;
-			return TRB_CODE(status) ? TRB_CODE(status) : 0xffu;
+		if (TRB_TYPE_OF(ev[3]) == type && pointer == at) {
+			*control_out = ev[3];
+			return TRB_CODE(ev[2]) ? TRB_CODE(ev[2]) : 0xffu;
 		}
 	}
 	return 0;
@@ -535,33 +572,44 @@ static bool context_command(struct xhci *x, struct xhci_device *d, u32 type)
 }
 
 /*
- * GET_DESCRIPTOR(DEVICE) for len bytes on the default endpoint (USB 2.0, 9.4.3): setup,
- * IN data and OUT status stages (4.11.2.2). The descriptor lands in x->data; returns how
- * many bytes of it can be used, or -1.
+ * A control transfer on the default endpoint (4.11.2.2; USB 2.0, 9.3): the setup packet
+ * (bmRequestType, bRequest, wValue, wIndex, wLength = len), an IN data stage into x->data
+ * if len is not 0, and the status stage in the other direction.
  */
-static int get_device_descriptor(struct xhci *x, struct xhci_device *d, u32 len)
+static bool control(struct xhci *x, struct xhci_device *d, u32 type, u32 request, u32 value,
+		    u32 index, u32 len)
 {
-	/* setup packet: bmRequestType, bRequest, wValue (type << 8 | index), wIndex, wLength */
-	u32 setup0 = USB_DIR_IN_STANDARD_DEVICE | USB_GET_DESCRIPTOR << 8 | USB_DESC_DEVICE << 24;
-	u32 setup1 = len << 16;
+	u32 setup0 = type | request << 8 | value << 16;
+	u32 setup1 = index | len << 16;
 	u64 data = (u64)(uptr)x->data;
-	u32 control = 0;
+	u32 c = 0;
 
 	memset(x->data, 0, PMM_PAGE_SIZE);
 	push_trb(d->ep0_ring, &d->ep0_index, &d->ep0_cycle, setup0, setup1, 8,
-		 TRB_TYPE(TRB_SETUP) | TRB_IDT | TRB_TRT_IN);
-	push_trb(d->ep0_ring, &d->ep0_index, &d->ep0_cycle, (u32)data, (u32)(data >> 32), len,
-		 TRB_TYPE(TRB_DATA) | TRB_DIR_IN);
+		 TRB_TYPE(TRB_SETUP) | TRB_IDT | (len ? TRB_TRT_IN : 0));
+	if (len)
+		push_trb(d->ep0_ring, &d->ep0_index, &d->ep0_cycle, (u32)data, (u32)(data >> 32),
+			 len, TRB_TYPE(TRB_DATA) | TRB_DIR_IN);
 	u64 status = push_trb(d->ep0_ring, &d->ep0_index, &d->ep0_cycle, 0, 0, 0,
-			      TRB_TYPE(TRB_STATUS) | TRB_IOC);
+			      TRB_TYPE(TRB_STATUS) | TRB_IOC | (len ? 0 : TRB_DIR_IN));
 
 	mmio_barrier();
 	mmio_write32(x->db + 4 * d->slot, EP0_DCI); /* the device's doorbell: endpoint 0 */
-	u32 code = wait_event(x, TRB_TRANSFER_EVENT, status, &control);
+	u32 code = wait_event(x, TRB_TRANSFER_EVENT, status, &c);
 
-	if ((code != CODE_SUCCESS && code != CODE_SHORT_PACKET) || (control >> 24) != d->slot)
-		return -1;
 	mmio_barrier();
+	return (code == CODE_SUCCESS || code == CODE_SHORT_PACKET) && (c >> 24) == d->slot;
+}
+
+/*
+ * GET_DESCRIPTOR(DEVICE) for len bytes (USB 2.0, 9.4.3). The descriptor lands in x->data;
+ * returns how many bytes of it can be used, or -1.
+ */
+static int get_device_descriptor(struct xhci *x, struct xhci_device *d, u32 len)
+{
+	if (!control(x, d, USB_DIR_IN_STANDARD_DEVICE, USB_GET_DESCRIPTOR, USB_DESC_DEVICE << 8, 0,
+		     len))
+		return -1;
 	/* bLength and bDescriptorType: a device descriptor, no longer than the standard's */
 	if (x->data[1] != USB_DESC_DEVICE || x->data[0] < USB_DEVICE_DESC_FIRST ||
 	    x->data[0] > USB_DEVICE_DESC_LEN)
@@ -656,7 +704,137 @@ static void device_release(struct xhci *x, struct xhci_device *d)
 	free_page(d->in_ctx);
 	free_page(d->out_ctx);
 	free_page(d->ep0_ring);
+	free_page(d->hid_ring);
+	free_page(d->hid_buf);
 	*d = (struct xhci_device){0};
+}
+
+/* The endpoint context's Interval (6.2.3.6): periods of 2^n * 125 us. Full and low
+ * speed give bInterval in 1 ms frames (rounded down to a power of two, 8 ms to 128 ms
+ * here), high and super speed give 2^(bInterval - 1) microframes. */
+static u32 interval_of(enum xhci_speed s, u8 b)
+{
+	if (s == XHCI_SPEED_HIGH || s == XHCI_SPEED_SUPER)
+		return b == 0 ? 0 : b > 16 ? 15 : b - 1u;
+	u32 microframes = (b ? b : 1u) * 8u, n = 3;
+
+	while (n < 10 && (2u << n) <= microframes)
+		n++;
+	return n;
+}
+
+/*
+ * If the device has a boot keyboard interface: configure its interrupt IN endpoint
+ * (Configure Endpoint, 4.6.6), select the configuration and the boot protocol. Returns 1
+ * for a keyboard, 0 if it is not one, -1 if setting it up failed half way.
+ */
+static int keyboard_init(struct xhci *x, struct xhci_device *d)
+{
+	struct usb_hid_iface f;
+
+	/* the configuration's first 9 bytes give its whole length (USB 2.0, 9.6.3) */
+	if (!control(x, d, USB_DIR_IN_STANDARD_DEVICE, USB_GET_DESCRIPTOR, USB_DESC_CONFIG << 8, 0,
+		     USB_CONFIG_DESC_LEN))
+		return 0;
+	u32 total = le16(x->data + 2);
+
+	if (total < USB_CONFIG_DESC_LEN)
+		return 0;
+	if (total > USB_CONFIG_MAX)
+		total = USB_CONFIG_MAX;
+	if (!control(x, d, USB_DIR_IN_STANDARD_DEVICE, USB_GET_DESCRIPTOR, USB_DESC_CONFIG << 8, 0,
+		     total) ||
+	    usb_hid_find_boot(x->data, total, USB_HID_PROTOCOL_KEYBOARD, &f) != 0)
+		return 0;
+
+	u32 dci = (f.endpoint & 0x0fu) * 2 + 1; /* an IN endpoint's context index (4.5.1) */
+	u32 mps = f.max_packet;
+
+	d->hid_len = mps < HID_REPORT_MAX ? mps : HID_REPORT_MAX;
+	d->hid_ring = zeroed_page();
+	d->hid_buf = zeroed_page();
+	if (!d->hid_ring || !d->hid_buf)
+		return -1;
+	d->hid_cycle = true;
+
+	/* input context: the slot (as the controller has it, with more entries) and the
+	 * new endpoint */
+	u32 *icc = ctx_at(x, d->in_ctx, 0), *sc = ctx_at(x, d->in_ctx, 1);
+	const u32 *out_slot = ctx_at(x, d->out_ctx, 0);
+	u32 *ep = ctx_at(x, d->in_ctx, dci + 1);
+	u64 ring = (u64)(uptr)d->hid_ring;
+
+	memset(d->in_ctx, 0, PMM_PAGE_SIZE);
+	mmio_barrier();
+	icc[1] = ADD_SLOT | 1u << dci;
+	sc[0] = (out_slot[0] & ~CTX_SLOT_ENTRIES_MASK) | CTX_SLOT_ENTRIES(dci);
+	sc[1] = out_slot[1];
+	sc[2] = out_slot[2];
+	ep[0] = CTX_EP_INTERVAL(interval_of(d->speed, f.interval));
+	ep[1] = CTX_EP_CERR3 | CTX_EP_TYPE_INTR_IN | CTX_EP_MPS(mps);
+	ep[2] = (u32)ring | CTX_EP_DCS;
+	ep[3] = (u32)(ring >> 32);
+	ep[4] = mps | CTX_EP_ESIT(mps);
+	if (!context_command(x, d, TRB_CONFIGURE_EP))
+		return -1;
+
+	/* then the device: its configuration, boot reports, and reports only on changes */
+	if (!control(x, d, USB_DIR_OUT_STANDARD_DEVICE, USB_SET_CONFIGURATION, f.config_value, 0,
+		     0) ||
+	    !control(x, d, USB_DIR_OUT_CLASS_IFACE, HID_SET_PROTOCOL, HID_PROTOCOL_BOOT, f.number,
+		     0))
+		return -1;
+	/* optional for the device (HID 1.11, 7.2.4): a refusal is not an error, and it is
+	 * the last request on this endpoint */
+	(void)control(x, d, USB_DIR_OUT_CLASS_IFACE, HID_SET_IDLE, 0, f.number, 0);
+	d->hid_dci = dci;
+	d->keyboard = true;
+	return 1;
+}
+
+/* Ask a keyboard for its next report: one Normal TRB on its ring, and its doorbell. */
+static void keyboard_queue(struct xhci *x, struct xhci_device *d)
+{
+	u64 buf = (u64)(uptr)d->hid_buf;
+
+	d->hid_trb = push_trb(d->hid_ring, &d->hid_index, &d->hid_cycle, (u32)buf, (u32)(buf >> 32),
+			      d->hid_len, TRB_TYPE(TRB_NORMAL) | TRB_IOC | TRB_ISP);
+	mmio_barrier();
+	mmio_write32(x->db + 4 * d->slot, d->hid_dci);
+}
+
+void xhci_poll(struct xhci *x)
+{
+	u32 ev[4];
+
+	if (x->failed || !x->polling)
+		return;
+	/* at most one ring's worth per call, so a flood cannot hold the tick */
+	for (u32 n = 0; n < RING_TRBS && next_event(x, ev); n++) {
+		if (TRB_TYPE_OF(ev[3]) != TRB_TRANSFER_EVENT)
+			continue; /* port changes: not handled yet */
+		u64 pointer = (u64)ev[0] | (u64)ev[1] << 32;
+		struct xhci_device *d = NULL;
+
+		for (u32 k = 0; k < x->device_count && !d; k++) {
+			struct xhci_device *c = &x->devices[k];
+
+			if (c->keyboard && !c->hid_failed && c->slot == ev[3] >> 24 &&
+			    c->hid_dci == EVENT_EP(ev[3]) && c->hid_trb == pointer)
+				d = c;
+		}
+		if (!d)
+			continue; /* not about a report we asked for */
+		u32 code = TRB_CODE(ev[2]), residual = EVENT_RESIDUAL(ev[2]);
+
+		if ((code != CODE_SUCCESS && code != CODE_SHORT_PACKET) || residual > d->hid_len) {
+			d->hid_failed = true; /* the endpoint halted: this keyboard stops */
+			continue;
+		}
+		mmio_barrier();
+		usb_kbd_report(d->hid_state, d->hid_buf, d->hid_len - residual, keyboard_event);
+		keyboard_queue(x, d);
+	}
 }
 
 u32 xhci_enumerate(struct xhci *x)
@@ -672,10 +850,15 @@ u32 xhci_enumerate(struct xhci *x)
 
 		if (xhci_port_speed(x, port) == XHCI_SPEED_NONE)
 			continue;
-		if (device_init(x, d, port))
+		if (device_init(x, d, port) && keyboard_init(x, d) >= 0)
 			x->device_count++;
 		else
 			device_release(x, d);
 	}
+	/* From here the event ring belongs to xhci_poll. */
+	x->polling = true;
+	for (u32 k = 0; k < x->device_count; k++)
+		if (x->devices[k].keyboard)
+			keyboard_queue(x, &x->devices[k]);
 	return x->device_count;
 }

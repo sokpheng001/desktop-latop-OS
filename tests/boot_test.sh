@@ -85,7 +85,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-nvme pc-usb pc-image virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-nvme pc-usb pc-usbkbd pc-image virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -250,6 +250,7 @@ for run in $RUNS; do
     [ "$board" = pc ] && timeout=$PC_BOOT_TIMEOUT
     type_when=
     type_text=
+    type_device=
     pc_cpu=max
     build_dir="build/$board"
     machine_opts=
@@ -281,9 +282,31 @@ for run in $RUNS; do
               -device usb-tablet,bus=xhci.0 -device usb-kbd,bus=xhci.0,usb_version=1"
         expect=$(printf '%s\n' "$expect" "1b36:000d USB" "USB:    xHCI 1." \
             ", 8 ports, 64 slots; 3 of 3 devices set up" \
-            "USB:    port 5, high speed: 0627:0001, USB 2.00, class 00/00/00" \
+            "USB:    port 5, high speed: 0627:0001, USB 2.00, class 00/00/00, keyboard" \
             "USB:    port 6, high speed: 0627:0001, USB 2.00, class 00/00/00" \
-            "USB:    port 7, full speed: 0627:0001, USB 2.00" "$(first_program_expect pc)")
+            "USB:    port 7, full speed: 0627:0001, USB 2.00, class 00/00/00, keyboard" \
+            "$(first_program_expect pc)")
+        ;;
+    usbkbd)
+        # pc only: the keyboard self-test kernel on a PC without PS/2 (QEMU's i8042=off)
+        # and with two USB keyboards (high and full speed): a typed line must come back
+        # exactly, through boot reports polled on the timer tick. QEMU sends keys to the
+        # keyboard added last, the full-speed one; typed with pauses between changes so
+        # no report is skipped.
+        type_when="Self-test: keyboard ready"
+        type_text="$KEYS_TEXT\n"
+        type_device=slow
+        machine_opts=",i8042=off"
+        make_args="$make_args KERNEL_TEST=keyboard"
+        build_dir="build/$board-test-keyboard"
+        pc_extra="-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0,id=usbkbd1
+              -device usb-kbd,bus=xhci.0,usb_version=1,id=usbkbd2"
+        expect=$(printf '%s\n' "$expect" | grep -vF "PS/2 keyboard (i8042)")
+        expect=$(printf '%s\n' "$expect" \
+            "USB:    port 5, high speed: 0627:0001, USB 2.00, class 00/00/00, keyboard" \
+            "USB:    port 6, full speed: 0627:0001, USB 2.00, class 00/00/00, keyboard" \
+            "Keys:   no PS/2 keyboard controller" \
+            "Self-test: keyboard ready" "Self-test: keyboard got \"$KEYS_TEXT\" (0 dropped)")
         ;;
     nvme)
         # pc only: an NVMe SSD (QEMU's nvme device) holding a copy of the boot disk image
@@ -574,7 +597,7 @@ for run in $RUNS; do
         # from the disk image.
         qemu_cmd=$QEMU_X86
         pc_boot=${pc_boot:-fat:rw:$build_dir/esp}
-        qemu_args="-M q35 -cpu $pc_cpu -m 1G -nic none $pc_firmware
+        qemu_args="-M q35$machine_opts -cpu $pc_cpu -m 1G -nic none $pc_firmware
               -drive format=raw,file=$pc_boot
               -drive if=none,format=raw,file=$build_dir/disk.img,id=disk1
               -device ide-hd,drive=disk1,bus=ide.1 $pc_extra" ;;
@@ -625,7 +648,8 @@ for run in $RUNS; do
         # Runs that read the keyboard: type their input once the kernel is ready for it.
         if [ -n "$type_when" ] && [ -z "$typed" ] && grep -qF -- "$type_when" "$log"; then
             typed=1
-            $PYTHON tests/send_keys.py "$qmp" "$type_text" > "$LOG_DIR/keys-$run.log" 2>&1 ||
+            # shellcheck disable=SC2086 # type_device is empty or one word
+            $PYTHON tests/send_keys.py "$qmp" "$type_text" $type_device > "$LOG_DIR/keys-$run.log" 2>&1 ||
                 echo "  NOTE    boot $run: typing failed (see $LOG_DIR/keys-$run.log)"
         fi
         sleep 1

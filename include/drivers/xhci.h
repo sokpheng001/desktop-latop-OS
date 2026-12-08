@@ -5,8 +5,8 @@
  *
  * xHCI USB host controllers (drivers/xhci/xhci.c): the controller is taken from the
  * firmware, reset and started; the devices on its ports are given an address and their
- * device descriptors read. Using the devices (keyboards, mice, sticks) follows in later
- * steps.
+ * device descriptors read; boot keyboards are configured and polled for key presses.
+ * Mice and sticks follow in later steps.
  */
 
 #ifndef OS001_DRIVERS_XHCI_H
@@ -45,6 +45,15 @@ struct xhci_device {
 	bool ep0_cycle;
 	u16 usb_version, vendor, product;
 	u8 device_class, subclass, protocol, max_packet0;
+	/* A boot keyboard (USB HID 1.11): its interrupt IN endpoint, polled for reports. */
+	bool keyboard, hid_failed;
+	u32 hid_dci, hid_len; /* device context index of the endpoint; bytes asked for */
+	u8 *hid_ring;	      /* page: the endpoint's transfer ring */
+	u8 *hid_buf;	      /* page: where the controller puts each report */
+	u32 hid_index;
+	bool hid_cycle;
+	u64 hid_trb; /* the TRB waiting for the next report */
+	u8 hid_state[8];
 };
 
 struct xhci {
@@ -62,6 +71,7 @@ struct xhci {
 	u8 *data; /* page the controller writes device data into; copied out from there */
 	struct xhci_device devices[XHCI_MAX_DEVICES];
 	u32 device_count;
+	bool polling; /* xhci_poll owns the event ring: no more commands */
 };
 
 /*
@@ -78,6 +88,17 @@ int xhci_probe(const struct pci_dev *pci, bool (*map)(u64 addr, u64 size), struc
  * how many were set up. A device that fails is skipped and its slot given back.
  */
 u32 xhci_enumerate(struct xhci *x);
+
+/*
+ * Boot keyboards among the devices (USB HID 1.11, boot protocol) are configured by
+ * xhci_enumerate, which then hands the event ring to xhci_poll and asks each keyboard
+ * for its first report; no more commands are run after that.
+ *
+ * xhci_poll takes every event the controller has posted and turns keyboard reports into
+ * key events of the keyboard layer (include/keyboard.h). Never waits; called from the
+ * timer tick.
+ */
+void xhci_poll(struct xhci *x);
 
 /* Port n (1 to max_ports): the speed of the device connected to it, or NONE. */
 enum xhci_speed xhci_port_speed(const struct xhci *x, u32 port);

@@ -372,10 +372,18 @@ static void disks_init(void)
 }
 
 /* USB host controllers (xHCI), reported only when there are any: started, and the
- * devices on their ports addressed and identified. Using them comes with later steps. */
+ * devices on their ports addressed and identified; boot keyboards are polled on every
+ * timer tick. */
 #define XHCI_MAX 2
 
 static struct xhci xhcis[XHCI_MAX];
+static int xhci_count;
+
+static void usb_poll(void)
+{
+	for (int n = 0; n < xhci_count; n++)
+		xhci_poll(&xhcis[n]);
+}
 
 static const char *speed_name(enum xhci_speed s)
 {
@@ -420,12 +428,15 @@ static void usb_init(void)
 			const struct xhci_device *d = &x->devices[k];
 
 			kprintf("USB:    port %u, %s speed: %04x:%04x, USB %x.%02x, class "
-				"%02x/%02x/%02x\n",
+				"%02x/%02x/%02x%s\n",
 				d->port, speed_name(d->speed), d->vendor, d->product,
 				d->usb_version >> 8, d->usb_version & 0xffu, d->device_class,
-				d->subclass, d->protocol);
+				d->subclass, d->protocol, d->keyboard ? ", keyboard" : "");
 		}
 	}
+	xhci_count = n;
+	if (n)
+		time_set_poll(usb_poll);
 }
 
 /* Normal kernels and the disk self-test load programs from the disk. */

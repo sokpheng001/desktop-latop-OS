@@ -28,8 +28,8 @@ screen and the ACPI root pointer. The kernel:
   partition of a disk with a GUID Partition Table (in QEMU the test disk is the second SATA
   disk);
 - reads NVMe SSDs (read-only) and mounts their FAT32 volumes the same way;
-- starts xHCI USB controllers, addresses the devices on their ports and reads what they are
-  (USB devices are not used yet);
+- starts xHCI USB controllers, addresses the devices on their ports and reads what they are;
+  USB keyboards work like the PS/2 one (other USB devices are not used yet);
 - can run programs in ring 3 with system calls (`SYSCALL`), if the CPU is not open to
   Meltdown (the boot report says whether programs are allowed and why);
 - starts `HELLO.BIN` (`user/x86_64/hello.S`) from the first FAT32 volume, allowed to print

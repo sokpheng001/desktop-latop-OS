@@ -1,0 +1,18 @@
+#!/bin/sh
+# Project: OS-001
+# Date: 2026-12-08
+# Authors: kwan, oda, sokpheng001
+#
+# Builds the USB HID boot protocol code (drivers/usb/hid.c) for the host and runs
+# tests/usbhid_test.c: key usages, keyboard reports and configuration descriptors.
+
+set -eu
+
+HOSTCC=${HOSTCC:-cc}
+OUT=build/host
+mkdir -p "$OUT"
+
+$HOSTCC -std=c17 -O2 -Wall -Wextra -Werror -ffreestanding -fno-builtin -Iinclude \
+    tests/usbhid_test.c drivers/usb/hid.c -o "$OUT/usbhid_test"
+
+"$OUT/usbhid_test"

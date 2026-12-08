@@ -108,7 +108,8 @@ device's replies as untrusted input.
 - [x] NVMe reads: an I/O queue pair and a read-only block device, so the PC reads FAT32 from its own SSD
 - [x] USB host controller: xHCI (eXtensible Host Controller Interface 1.2) taken from the firmware, reset and started, with its command and event rings; ports read
 - [x] USB devices: slots, addresses and device descriptors of the devices on the ports (enumeration)
-- [ ] USB keyboard and mouse (USB HID 1.11, boot protocol), for PCs without PS/2 emulation
+- [x] USB keyboard (USB HID 1.11, boot protocol), for PCs without PS/2 emulation
+- [ ] USB mouse (HID boot protocol) and a pointer input layer for the kernel
 - [ ] USB sticks: mass storage (Bulk-Only Transport, SCSI commands) as a block device
 - [ ] virtio over PCI on the PC (Virtio 1.2): disk and keyboard on QEMU/KVM, Proxmox and similar hosts
 - [ ] Power: shut down and restart through ACPI (`poweroff` and `reboot` in the shell)

@@ -14,6 +14,7 @@
 #define MS_PER_S 1000u
 
 static volatile u64 tick_count;
+static void (*volatile tick_poll)(void);
 
 static void time_tick(u32 irq, void *ctx)
 {
@@ -21,6 +22,10 @@ static void time_tick(u32 irq, void *ctx)
 	(void)ctx;
 	tick_count++;
 	hal_timer_ack();
+	void (*poll)(void) = tick_poll;
+
+	if (poll)
+		poll();
 	thread_tick();
 }
 
@@ -28,6 +33,11 @@ void time_init(void)
 {
 	irq_register(hal_timer_irq(), time_tick, NULL);
 	hal_timer_start(TIME_TICK_HZ);
+}
+
+void time_set_poll(void (*poll)(void))
+{
+	tick_poll = poll;
 }
 
 u64 time_ticks(void)

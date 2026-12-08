@@ -19,6 +19,10 @@
 /* Start the periodic tick. Needs the interrupt controller (hal_init) first. */
 void time_init(void);
 
+/* Call poll on every tick, in the tick's interrupt, before the scheduler (one function:
+ * drivers of polled devices such as USB keyboards). NULL stops it. */
+void time_set_poll(void (*poll)(void));
+
 /* Ticks since time_init(). */
 u64 time_ticks(void);
 
