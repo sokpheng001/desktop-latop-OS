@@ -270,11 +270,15 @@ static struct gpt_part parts[MAX_DISKS][GPT_MAX_PARTS];
 static struct fat32 volumes[MAX_VOLUMES];
 static int volume_disk[MAX_VOLUMES];   /* the disk (in disk_dev) each volume is on */
 static bool volume_whole[MAX_VOLUMES]; /* on the whole disk, not in a partition */
+static const struct gpt_part *volume_part[MAX_VOLUMES]; /* its partition, if in one */
+static int boot_volume = -1; /* the volume the loader was read from, if known */
 static int ahci_count, disk_count, volume_count;
 
 /* Mount the FAT32 volume on dev, if it holds one, as the next volume. */
-static void mount_volume(const struct block_dev *dev, int disk, bool whole)
+static void mount_volume(const struct block_dev *dev, int disk, const struct gpt_part *part)
 {
+	bool whole = part == NULL;
+
 	if (volume_count == MAX_VOLUMES)
 		return;
 	if (fat32_mount(&volumes[volume_count], dev) != 0) {
@@ -284,6 +288,7 @@ static void mount_volume(const struct block_dev *dev, int disk, bool whole)
 	kprintf("FS:     FAT32 volume \"%s\" on %s\n", volumes[volume_count].label, dev->name);
 	volume_disk[volume_count] = disk;
 	volume_whole[volume_count] = whole;
+	volume_part[volume_count] = part;
 	volume_count++;
 }
 
@@ -301,7 +306,7 @@ static void mount_partitions(int d)
 		backup ? " (primary table damaged, backup used)" : "");
 	for (int k = 0; k < n; k++) {
 		block_register(&parts[d][k].blk);
-		mount_volume(&parts[d][k].blk, d, false);
+		mount_volume(&parts[d][k].blk, d, &parts[d][k]);
 	}
 }
 
@@ -311,7 +316,7 @@ static void mount_disk(int i)
 	struct fat32 probe;
 
 	if (fat32_mount(&probe, disk_dev[i]) == 0)
-		mount_volume(disk_dev[i], i, true);
+		mount_volume(disk_dev[i], i, NULL);
 	else
 		mount_partitions(i);
 }
@@ -517,12 +522,38 @@ static void usb_init(void)
 				stick_add(&xhcis[c], &xhcis[c].devices[k]);
 }
 
+/*
+ * The volume the loader was read from, by its partition's unique GUID (the loader reads
+ * it from the firmware's device path): programs and the shell use it. On a PC with
+ * Windows, the SSD's own EFI system partition is mounted before a boot stick. Without a
+ * known partition (a boot disk without a GPT), the first volume is used.
+ */
+static void boot_volume_init(const struct boot_info *bi)
+{
+	if (!bi->boot_part_known)
+		return;
+	for (int v = 0; v < volume_count && boot_volume < 0; v++) {
+		const struct gpt_part *p = volume_part[v];
+		bool same = p != NULL;
+
+		for (u32 b = 0; same && b < GPT_GUID_LEN; b++)
+			same = p->guid[b] == bi->boot_part_guid[b];
+		if (same)
+			boot_volume = v;
+	}
+	if (boot_volume >= 0)
+		kprintf("Boot:   volume \"%s\" on %s, the partition the loader was read from\n",
+			volumes[boot_volume].label, volumes[boot_volume].dev->name);
+	else
+		kprintf("Boot:   the partition the loader was read from is not mounted\n");
+}
+
 /* Normal kernels and the disk self-test load programs from the disk. */
 #if !defined(KERNEL_SELFTEST) || defined(KERNEL_TEST_DISK)
 /* The first FAT32 volume, or -1: programs are loaded from it. */
 static int program_volume(void)
 {
-	return volume_count > 0 ? 0 : -1;
+	return boot_volume >= 0 ? boot_volume : volume_count > 0 ? 0 : -1;
 }
 
 /* Yields to wait for a program to end before giving up on it. */
@@ -774,6 +805,7 @@ void x86_start(const struct boot_info *bi)
 	interrupts_init(bi);
 	disks_init();
 	usb_init();
+	boot_volume_init(bi);
 	const char *why;
 	bool user_ok = arch_user_allowed(&why);
 

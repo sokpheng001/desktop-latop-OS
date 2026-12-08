@@ -57,6 +57,11 @@ struct boot_info {
 		u32 format; /* enum boot_fb_format */
 	} fb;
 	u64 acpi_rsdp; /* physical address of the ACPI root pointer, 0 if none */
+	/* The GPT partition the loader was read from (its unique partition GUID, as stored in
+	 * the table), if boot_part_known: the kernel uses that volume. */
+	u8 boot_part_guid[16];
+	u32 boot_part_known;
+	u32 reserved2;
 };
 
 #endif /* !__ASSEMBLY__ */

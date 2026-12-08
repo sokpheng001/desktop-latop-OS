@@ -61,5 +61,8 @@ the image in QEMU and checks the image is unchanged afterwards.
   next to the `.vmdk`. To see the boot report, add a serial port that writes to a file.
 
 The image also holds the user programs in its root folder. The kernel reads the disk's GUID
-Partition Table, mounts the EFI system partition as `ahci0p1` and starts `HELLO.BIN` from it,
-so the shell's `ls` and `run` work on the boot disk itself.
+Partition Table, mounts the EFI system partition (`ahci0p1` on a SATA disk, `usb0p1` on a USB
+stick) and starts `HELLO.BIN` from it, so the shell's `ls` and `run` work on the boot disk
+itself. The loader tells the kernel which partition it was read from (`Boot:` in the boot
+report), so on a PC whose own SSD has an EFI system partition the stick's volume is still the
+one used.

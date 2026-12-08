@@ -33,9 +33,10 @@
 #define HDR_ENTRIES_CRC	 88
 
 /* Entry fields (5.3.3, table 5.6). */
-#define ENT_TYPE_GUID 0
-#define ENT_FIRST_LBA 32
-#define ENT_LAST_LBA  40
+#define ENT_TYPE_GUID	0
+#define ENT_UNIQUE_GUID 16
+#define ENT_FIRST_LBA	32
+#define ENT_LAST_LBA	40
 
 static u32 get32(const u8 *p)
 {
@@ -190,6 +191,8 @@ static int read_entries(const struct block_dev *disk, const struct gpt_header *h
 			p->disk = disk;
 			p->first = first;
 			p->entry = index + 1;
+			for (u32 b = 0; b < GPT_GUID_LEN; b++)
+				p->guid[b] = e[ENT_UNIQUE_GUID + b];
 			name_part(p);
 			p->blk.name = p->name;
 			p->blk.sectors = last - first + 1;

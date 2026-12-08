@@ -20,12 +20,15 @@
 /* Most partition entries a table may have (UEFI's minimum array holds 128). */
 #define GPT_MAX_ENTRIES 256u
 
+#define GPT_GUID_LEN 16u
+
 struct gpt_part {
 	struct block_dev blk; /* the partition as a block device (sector 0 = its first) */
 	const struct block_dev *disk;
-	u64 first;     /* its first sector on the disk */
-	u32 entry;     /* its entry number in the table, from 1 */
-	char name[16]; /* the disk's name, "p" and the entry number: "ahci0p1" */
+	u64 first;	       /* its first sector on the disk */
+	u32 entry;	       /* its entry number in the table, from 1 */
+	char name[16];	       /* the disk's name, "p" and the entry number: "ahci0p1" */
+	u8 guid[GPT_GUID_LEN]; /* its unique partition GUID, as stored on the disk */
 };
 
 /*

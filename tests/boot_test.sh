@@ -85,7 +85,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbstick pc-image virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbstick pc-usbboot pc-image virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -326,6 +326,39 @@ for run in $RUNS; do
             "Self-test: USB usb1 reads OK, bad requests and writes refused" \
             "Self-test: AHCI disk OK")
         ;;
+    usbboot)
+        # pc only: the normal kernel booted by OVMF from a USB stick holding a copy of the
+        # boot disk image, as on a real PC. The test disk's volume is mounted first, and an
+        # NVMe SSD holds another copy whose partition has a different GUID (as a PC's own
+        # EFI system partition), mounted before the stick: the kernel must pick the stick's
+        # partition by the GUID the loader passed, and start HELLO.BIN and the shell from
+        # it. The copies must stay unchanged.
+        make_args="$make_args all image"
+        stick_img="$LOG_DIR/stick-$run.img"
+        if [ -z "$OVMF_PAIR" ]; then
+            echo "  FAIL    boot $run: no UEFI firmware with a separate variable store found"
+            status=1
+            continue
+        fi
+        mkdir -p "$LOG_DIR"
+        cp "${OVMF_PAIR#*:}" "$LOG_DIR/vars-$run.fd"
+        pc_firmware="-drive if=pflash,format=raw,readonly=on,file=${OVMF_PAIR%%:*}
+              -drive if=pflash,format=raw,file=$LOG_DIR/vars-$run.fd"
+        nvme_img="$LOG_DIR/nvme-$run.img"
+        pc_extra="-device qemu-xhci,id=xhci
+              -drive if=none,id=stick,format=raw,file=$stick_img
+              -device usb-storage,bus=xhci.0,drive=stick,removable=on
+              -drive if=none,format=raw,file=$nvme_img,id=nvm0
+              -device nvme,serial=OS001TEST,drive=nvm0"
+        expect=$(printf '%s\n' "$expect" "Loader: booted from GPT partition" \
+            "FS:     FAT32 volume \"OS-001 TEST\" on ahci1" \
+            "FS:     FAT32 volume \"OS-001 BOOT\" on nvme0p1" \
+            "Part:   usb0: GPT with 1 partition" \
+            "FS:     FAT32 volume \"OS-001 BOOT\" on usb0p1" \
+            "Boot:   volume \"OS-001 BOOT\" on usb0p1, the partition the loader was read from" \
+            "Exec:   starting HELLO.BIN from usb0p1" "$HELLO_BIN_LINE" \
+            "Shell:  type help for the commands" "$SHELL_PROMPT")
+        ;;
     usbmouse)
         # pc only: the pointer self-test kernel on a PC without PS/2 (QEMU's i8042=off)
         # with a USB keyboard and a USB boot mouse: the pointer starts in the middle of the
@@ -413,6 +446,7 @@ for run in $RUNS; do
         # start HELLO.BIN from it.
         expect=$(printf '%s\n' "$expect" "Part:   ahci0: GPT with 1 partition" \
             "FS:     FAT32 volume \"OS-001 BOOT\" on ahci0p1" \
+            "Boot:   volume \"OS-001 BOOT\" on ahci0p1, the partition the loader was read from" \
             "Exec:   starting HELLO.BIN from ahci0p1" "$HELLO_BIN_LINE" \
             "Shell:  type help for the commands" "$SHELL_PROMPT")
         ;;
@@ -696,6 +730,12 @@ for run in $RUNS; do
     if [ "$variant" = usbstick ]; then
         cp "$build_dir/disk.img" "$stick_img"
         cp "$build_dir/os001-pc.img" "$stick2_img"
+        stick_sum=$(cat "$stick_img" "$stick2_img" | cksum)
+    elif [ "$variant" = usbboot ]; then
+        cp "$build_dir/os001-pc.img" "$stick_img"
+        cp "$build_dir/os001-pc.img" "$nvme_img"
+        $PYTHON tests/set_part_guid.py "$nvme_img" 0123456789abcdef0123456789abcdef
+        stick2_img=$nvme_img
         stick_sum=$(cat "$stick_img" "$stick2_img" | cksum)
     fi
     if [ "$variant" = nvme ]; then
