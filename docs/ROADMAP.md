@@ -118,7 +118,11 @@ device's replies as untrusted input.
 - [x] Power: shut down and restart through ACPI (`poweroff` and `reboot` in the shell)
 - [x] Device report: the boot report lists the PCI devices found and which have a driver, so testers can report missing hardware
 - [x] VirtualBox: boot image and a checklist in `board/pc/README.md`
-- [ ] Hyper-V Generation 2: VMBus synthetic disk and keyboard (Microsoft's published Hyper-V specifications)
+- [x] Hypervisor in the boot report: `VM:` names the hypervisor from its CPUID signature (Hyper-V, KVM, VMware, VirtualBox, QEMU, Xen, ...) or says none is reported, so test reports say where they ran
+- [ ] Hyper-V Generation 2, part 1: hypercall page and SynIC, and the VMBus connection (version negotiation, channel offers listed in the boot report), from Microsoft's Hyper-V Top Level Functional Specification
+- [ ] Hyper-V Generation 2, part 2: synthetic SCSI disk (storvsc) over VMBus, read-only
+- [ ] Hyper-V Generation 2, part 3: synthetic keyboard over VMBus
+  - Note: QEMU on macOS has no Hyper-V emulation (VMBus needs KVM's), so these parts need a Linux CI job with KVM or checks on a real Hyper-V host
 - [ ] Tested hardware list in docs/HARDWARE.md, checked on VMware, VirtualBox, QEMU/KVM, Hyper-V and real PCs
 
 ## Post-quantum cryptography, part 2

@@ -17,7 +17,8 @@ boots that folder as a FAT disk in QEMU with OVMF; output appears on the serial 
 The loader loads the kernel, leaves the firmware and starts it with the memory map, the
 screen and the ACPI root pointer. The kernel:
 
-- loads its own GDT, TSS and IDT and reports what it was handed;
+- loads its own GDT, TSS and IDT and reports what it was handed, and names the hypervisor it
+  runs under (`VM:` line), if any;
 - starts the page allocator over the usable RAM and switches to its own least-privilege page
   tables, with the CPU's protections on (NX, SMEP, SMAP, UMIP where available);
 - shows its console on the UEFI framebuffer (and COM1);

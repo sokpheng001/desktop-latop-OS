@@ -38,6 +38,7 @@
 #include "drivers/pci.h"
 #include "drivers/uart16550.h"
 #include "exec.h"
+#include "lib/hypervisor.h"
 #include "lib/kprintf.h"
 #include "lib/string.h"
 #include "perm.h"
@@ -165,6 +166,43 @@ static void screen_init(const struct boot_info *bi)
 /* Local APIC and its timer, the I/O APICs from the ACPI tables, and the 100 Hz tick
  * through the portable kernel's time code. */
 static void pci_init(const struct acpi_info *acpi);
+
+/*
+ * Which hypervisor, if any, the PC runs under, so testers' reports say where they ran.
+ * Leaf 1 ECX bit 31 is reserved for hypervisors to set (Intel SDM Vol. 2A, CPUID: "not
+ * used", always 0 on real processors); leaf 0x40000000 then gives the highest hypervisor
+ * leaf in EAX and the vendor signature in EBX, ECX, EDX.
+ */
+#define CPUID1_ECX_HYPERVISOR (1u << 31)
+#define CPUID_HYPERVISOR      0x40000000u
+
+static void hypervisor_report(void)
+{
+	u32 a = 1, b, c = 0, d;
+
+	__asm__ volatile("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
+	if (!(c & CPUID1_ECX_HYPERVISOR)) {
+		kprintf("VM:     no hypervisor reported (a real PC, or a hidden hypervisor)\n");
+		return;
+	}
+	a = CPUID_HYPERVISOR;
+	c = 0;
+	__asm__ volatile("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
+	if (a < CPUID_HYPERVISOR) {
+		kprintf("VM:     in a virtual machine; the hypervisor gives no name\n");
+		return;
+	}
+	u8 sig[HYPERVISOR_SIG_LEN];
+	char shown[HYPERVISOR_SIG_LEN + 1];
+	const u32 regs[3] = {b, c, d};
+
+	for (int r = 0; r < 3; r++)
+		for (int i = 0; i < 4; i++)
+			sig[r * 4 + i] = (u8)(regs[r] >> (8 * i));
+	const char *name = hypervisor_name(sig, shown);
+
+	kprintf("VM:     %s (signature \"%s\")\n", name ? name : "unknown hypervisor", shown);
+}
 
 /* How poweroff and reboot will work here, so testers can report machines without it. */
 static void power_report(const struct acpi_power *pw)
@@ -990,6 +1028,7 @@ void x86_start(const struct boot_info *bi)
 	kprintf("Board:  pc (x86_64, UEFI)\n");
 	x86_cpu_init();
 	kprintf("CPU:    own GDT, TSS and IDT loaded; CPU exceptions are reported\n");
+	hypervisor_report();
 	x86_syscall_init();
 
 	if (!bi || bi->magic != BOOT_INFO_MAGIC || bi->nregions > BOOT_INFO_MAX_REGIONS) {

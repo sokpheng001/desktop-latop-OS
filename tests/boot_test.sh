@@ -41,7 +41,8 @@
 #          IDT (pc-fault: an invalid opcode is reported with our GDT's selectors)
 #          pc-pmm runs the pmm self-test below over the memory from UEFI; the allocator
 #          must hold 900 MiB or more, and only pages the kernel can write
-#   basecpu (pc only) the normal kernel on QEMU's basic CPU: the newer protections must
+#   basecpu (pc only) the normal kernel on QEMU's basic CPU, with the hypervisor bit
+#          cleared (no hypervisor may be named): the newer protections must
 #          be reported unsupported (the other pc runs use -cpu max, where they are on)
 #   pci    (pc only) the normal kernel with a device behind a PCI Express root port:
 #          the scan must follow the bridge and find the device on its secondary bus
@@ -105,6 +106,8 @@ OVMF_PAIR=$(for d in /opt/homebrew/share/qemu/edk2-x86_64-code.fd:/opt/homebrew/
     /usr/share/OVMF/OVMF_CODE_4M.fd:/usr/share/OVMF/OVMF_VARS_4M.fd; do
     [ -f "${d%%:*}" ] && [ -f "${d#*:}" ] && echo "$d" && break; done)
 PYTHON=${PYTHON:-python3}
+# pc: QEMU without KVM names itself through the hypervisor CPUID leaf.
+PC_VM_LINE='VM:     QEMU (TCG emulation) (signature "TCGTCGTCGTCG")'
 
 # What the keyboard run types: capitals and shifted symbols exercise Shift.
 KEYS_TEXT='Hello, OS-001! a+b=(c) "ok"? [x]_y'
@@ -169,6 +172,7 @@ common_expect() {
             "UEFI:   2." ", firmware " "EDK II" 'Loader: kernel \OS001\KERNEL.ELF, ' \
             ", entry 0x0000000000200000" "Loader: left UEFI, starting the kernel" "$BANNER" \
             "Board:  pc (x86_64, UEFI)" "CPU:    own GDT, TSS and IDT loaded" \
+            "$PC_VM_LINE" \
             "Kernel: 0x0000000000200000 - " " MiB usable in " \
             "Screen: " " pixels at 0x" "(from UEFI)" "Pages:  " "kept for now: " \
             "MMU:    own 4-level page tables" " firmware pages released; " \
@@ -561,8 +565,10 @@ for run in $RUNS; do
         ;;
     basecpu)
         # pc only: QEMU's basic x86_64 CPU has NX but none of the newer protections.
-        pc_cpu=qemu64
-        expect=$(printf '%s\n' "$expect" "NX on, SMEP unsupported, SMAP unsupported, UMIP unsupported" \
+        # Its hypervisor bit is cleared, as on a real PC: no hypervisor may be named.
+        pc_cpu=qemu64,-hypervisor
+        expect=$(printf '%s\n' "$expect" | grep -vF "$PC_VM_LINE")
+        expect=$(printf '%s\n' "$expect" "VM:     no hypervisor reported" "NX on, SMEP unsupported, SMAP unsupported, UMIP unsupported" \
             "Random: no strong source, keys refused" "$(first_program_expect pc)")
         ;;
     el2)

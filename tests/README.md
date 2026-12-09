@@ -12,7 +12,7 @@ QEMU and a host C compiler. CI runs the same command.
 ## Host unit tests: `lib_test.sh`
 
 Builds `lib/` and the page allocator for the development machine and checks `memset`, `memcpy`,
-`strlen`, CRC-32 (the standard check value, and the same value computed in pieces), the `kprintf` formatter (every conversion, width, padding, 64-bit limits), the Device
+`strlen`, CRC-32 (the standard check value, and the same value computed in pieces), the `kprintf` formatter (every conversion, width, padding, 64-bit limits), hypervisor names from CPUID signatures (known ones named, a changed or unknown one not, unprintable bytes replaced, trailing padding dropped), the Device
 Tree reader against `fdt_test.dts` (64-bit cells, several memory nodes and ranges, nested `reg`
 properties, `/memreserve/` entries, a damaged header), `kernel/pmm.c` and `kernel/heap.c` on fake RAM (two ranges
 with a gap, unaligned and out-of-range reservations, every page handed out exactly once,

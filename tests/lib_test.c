@@ -12,6 +12,7 @@
 
 #include "lib/crc32.h"
 #include "lib/fdt.h"
+#include "lib/hypervisor.h"
 #include "lib/kprintf.h"
 #include "lib/string.h"
 #include "heap.h"
@@ -395,10 +396,43 @@ static void test_crc32(void)
 	      "FAIL crc32: pieces differ from the whole");
 }
 
+/*
+ * Hypervisor names: known signatures named, the KVM one with its NUL padding; an unknown
+ * one, and one byte changed in a known one, not named; the printable copy with bytes
+ * outside ASCII replaced and trailing NULs and spaces dropped, always terminated.
+ */
+static void test_hypervisor(void)
+{
+	char shown[HYPERVISOR_SIG_LEN + 1];
+	static const u8 hv[] = "Microsoft Hv", kvm[] = "KVMKVMKVM\0\0\0", tcg[] = "TCGTCGTCGTCG",
+			vbox[] = "VBoxVBoxVBox", near[] = "Microsoft Hw",
+			odd[] = {'A', 0x01, 'B', 0x7f, 0xff, 'C', 0, 'D', ' ', 0, 0, 0},
+			blank[HYPERVISOR_SIG_LEN] = {0};
+	const char *n;
+
+	n = hypervisor_name(hv, shown);
+	check(n && str_eq(n, "Hyper-V") && str_eq(shown, "Microsoft Hv"),
+	      "FAIL hypervisor: Hyper-V not named");
+	n = hypervisor_name(kvm, shown);
+	check(n && str_eq(n, "KVM") && str_eq(shown, "KVMKVMKVM"),
+	      "FAIL hypervisor: KVM not named");
+	n = hypervisor_name(tcg, shown);
+	check(n && str_eq(n, "QEMU (TCG emulation)"), "FAIL hypervisor: QEMU TCG not named");
+	n = hypervisor_name(vbox, shown);
+	check(n && str_eq(n, "VirtualBox"), "FAIL hypervisor: VirtualBox not named");
+	check(hypervisor_name(near, shown) == NULL && str_eq(shown, "Microsoft Hw"),
+	      "FAIL hypervisor: a changed signature was named");
+	check(hypervisor_name(odd, shown) == NULL && str_eq(shown, "A?B??C?D"),
+	      "FAIL hypervisor: unprintable bytes not replaced or trailing ones not dropped");
+	check(hypervisor_name(blank, shown) == NULL && shown[0] == '\0',
+	      "FAIL hypervisor: an empty signature not shown as empty");
+}
+
 int main(int argc, char **argv)
 {
 	test_string();
 	test_crc32();
+	test_hypervisor();
 	test_kprintf();
 	test_pmm();
 	test_heap();

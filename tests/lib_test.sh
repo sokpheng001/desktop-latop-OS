@@ -16,7 +16,7 @@ mkdir -p "$OUT"
 $HOSTCC -std=c17 -O2 -Wall -Wextra -Werror -ffreestanding -fno-builtin \
     -Dmemset=lib_memset -Dmemcpy=lib_memcpy -Dstrlen=lib_strlen \
     -Iinclude \
-    tests/lib_test.c lib/string.c lib/crc32.c lib/kprintf.c lib/fdt.c kernel/pmm.c kernel/heap.c -o "$OUT/lib_test"
+    tests/lib_test.c lib/string.c lib/crc32.c lib/kprintf.c lib/fdt.c lib/hypervisor.c kernel/pmm.c kernel/heap.c -o "$OUT/lib_test"
 
 $DTC -q -I dts -O dtb -o "$OUT/fdt_test.dtb" tests/fdt_test.dts
 
