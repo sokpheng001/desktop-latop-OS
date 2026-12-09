@@ -122,11 +122,14 @@ device's replies as untrusted input.
 - [ ] Hyper-V Generation 2, part 1: hypercall page and SynIC, and the VMBus connection (version negotiation, channel offers listed in the boot report), from Microsoft's Hyper-V Top Level Functional Specification
 - [ ] Hyper-V Generation 2, part 2: synthetic SCSI disk (storvsc) over VMBus, read-only
 - [ ] Hyper-V Generation 2, part 3: synthetic keyboard over VMBus
-  - Note: QEMU on macOS has no Hyper-V emulation (VMBus needs KVM's), so these parts need a Linux CI job with KVM or checks on a real Hyper-V host
+  - Note: QEMU on macOS has no Hyper-V emulation (VMBus needs KVM's), so these parts need a Linux CI job with KVM or checks on a real Hyper-V host. Waiting for the owner's decision on how to test them; work continues with the next independent items meanwhile
 - [ ] Tested hardware list in docs/HARDWARE.md, checked on VMware, VirtualBox, QEMU/KVM, Hyper-V and real PCs
 
 ## Post-quantum cryptography, part 2
-- [ ] SLH-DSA signatures (FIPS 205); the loader checks the kernel's signature
+- [x] SLH-DSA, part 1 (FIPS 205, SLH-DSA-SHAKE-256s): addresses, the SHAKE hash functions and the WOTS+ one-time signature
+- [ ] SLH-DSA, part 2: XMSS trees and the hypertree (Algorithms 9-13)
+- [ ] SLH-DSA, part 3: FORS, key generation, signing and verification (Algorithms 14-24), checked against NIST's test vectors
+- [ ] SLH-DSA, part 4: the build signs the kernel and the loader checks the signature before starting it
 - [ ] AES-256-GCM or ChaCha20-Poly1305, and the kernel's crypto service (keys never leave the kernel)
 
 ## Phase 9 — ARM PCs and Apple Silicon virtual machines (v0.9.0)

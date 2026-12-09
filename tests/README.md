@@ -75,6 +75,17 @@ of valid and modified ciphertexts (implicit rejection), and both key checks, whe
 key must also make the operation fail. A key pair made by the test must agree on the secret,
 and a changed ciphertext must not give it.
 
+## SLH-DSA tests: `slhdsa_test.sh`
+
+Builds the SLH-DSA building blocks (`lib/slhdsa.c`, FIPS 205, SLH-DSA-SHAKE-256s) for the
+development machine. The address layout is checked byte by byte (and that setting the type
+clears exactly the last three words), base_2b with 4-, 6- and 12-bit digits, and chains (3 then
+4 steps equal 7; 0 steps change nothing; the step position matters). The WOTS+ public key
+computed back from a signature must equal the generated key, and a changed message, signature
+byte, key pair address or public seed must give a different key. Then PRF, F, H, a chain, a
+WOTS+ public key and a WOTS+ signature are compared with a Python implementation of the same
+FIPS 205 algorithms (hashlib's SHAKE-256).
+
 ## ML-DSA tests: `mldsa_test.sh`
 
 Builds the ML-DSA arithmetic (`lib/mldsa.c`) for the development machine. Power2Round and
