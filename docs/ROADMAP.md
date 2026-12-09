@@ -127,7 +127,7 @@ device's replies as untrusted input.
 
 ## Post-quantum cryptography, part 2
 - [x] SLH-DSA, part 1 (FIPS 205, SLH-DSA-SHAKE-256s): addresses, the SHAKE hash functions and the WOTS+ one-time signature
-- [ ] SLH-DSA, part 2: XMSS trees and the hypertree (Algorithms 9-13)
+- [x] SLH-DSA, part 2: XMSS trees and the hypertree (Algorithms 9-13)
 - [ ] SLH-DSA, part 3: FORS, key generation, signing and verification (Algorithms 14-24), checked against NIST's test vectors
 - [ ] SLH-DSA, part 4: the build signs the kernel and the loader checks the signature before starting it
 - [ ] AES-256-GCM or ChaCha20-Poly1305, and the kernel's crypto service (keys never leave the kernel)

@@ -5,8 +5,9 @@
  *
  * SLH-DSA (NIST FIPS 205) building blocks (lib/slhdsa.c) for the parameter set
  * SLH-DSA-SHAKE-256s, the boot chain's signature: addresses (section 4.2), the SHAKE hash
- * functions (section 11.1) and the WOTS+ one-time signature (section 5). The hypertree,
- * FORS and the signature scheme are built on these.
+ * functions (section 11.1), the WOTS+ one-time signature (section 5), XMSS trees
+ * (section 6) and the hypertree (section 7). FORS and the signature scheme are built on
+ * these.
  */
 
 #ifndef OS001_LIB_SLHDSA_H
@@ -17,13 +18,18 @@
 #ifndef __ASSEMBLY__
 
 /* SLH-DSA-SHAKE-256s (FIPS 205, table 2). */
-#define SLHDSA_N	  32 /* security parameter: bytes per hash value */
-#define SLHDSA_LG_W	  4  /* bits per WOTS+ digit */
-#define SLHDSA_W	  16 /* 2^lg_w */
-#define SLHDSA_LEN1	  64 /* 8n / lg_w message digits */
-#define SLHDSA_LEN2	  3  /* checksum digits: floor(log2(len1 (w - 1)) / lg_w) + 1 */
-#define SLHDSA_LEN	  (SLHDSA_LEN1 + SLHDSA_LEN2) /* WOTS+ chains */
-#define SLHDSA_ADRS_BYTES 32
+#define SLHDSA_N	      32 /* security parameter: bytes per hash value */
+#define SLHDSA_LG_W	      4	 /* bits per WOTS+ digit */
+#define SLHDSA_W	      16 /* 2^lg_w */
+#define SLHDSA_LEN1	      64 /* 8n / lg_w message digits */
+#define SLHDSA_LEN2	      3	 /* checksum digits: floor(log2(len1 (w - 1)) / lg_w) + 1 */
+#define SLHDSA_LEN	      (SLHDSA_LEN1 + SLHDSA_LEN2) /* WOTS+ chains */
+#define SLHDSA_ADRS_BYTES     32
+#define SLHDSA_HP	      8 /* h': height of each XMSS tree */
+#define SLHDSA_D	      8 /* layers of the hypertree */
+#define SLHDSA_WOTS_SIG_BYTES (SLHDSA_LEN * SLHDSA_N)
+#define SLHDSA_XMSS_SIG_BYTES ((SLHDSA_LEN + SLHDSA_HP) * SLHDSA_N) /* WOTS+ sig, path */
+#define SLHDSA_HT_SIG_BYTES   (SLHDSA_D * SLHDSA_XMSS_SIG_BYTES)
 
 /* Address types (FIPS 205, section 4.2). */
 #define SLHDSA_WOTS_HASH  0
@@ -73,6 +79,33 @@ void slhdsa_wots_sign(u8 sig[SLHDSA_LEN * SLHDSA_N], const u8 m[SLHDSA_N],
 void slhdsa_wots_pk_from_sig(u8 pk[SLHDSA_N], const u8 sig[SLHDSA_LEN * SLHDSA_N],
 			     const u8 m[SLHDSA_N], const u8 pk_seed[SLHDSA_N],
 			     struct slhdsa_adrs *a);
+
+/*
+ * Algorithms 9-11: an XMSS tree of height h' over 2^h' WOTS+ keys. xmss_node gives node i
+ * at height z; xmss_sign signs an n-byte message with leaf idx (WOTS+ signature, then the
+ * authentication path); xmss_pk_from_sig computes the tree's root back from a signature.
+ * a gives the layer and tree.
+ */
+void slhdsa_xmss_node(u8 out[SLHDSA_N], const u8 sk_seed[SLHDSA_N], u32 i, u32 z,
+		      const u8 pk_seed[SLHDSA_N], struct slhdsa_adrs *a);
+void slhdsa_xmss_sign(u8 sig[SLHDSA_XMSS_SIG_BYTES], const u8 m[SLHDSA_N],
+		      const u8 sk_seed[SLHDSA_N], u32 idx, const u8 pk_seed[SLHDSA_N],
+		      struct slhdsa_adrs *a);
+void slhdsa_xmss_pk_from_sig(u8 root[SLHDSA_N], u32 idx, const u8 sig[SLHDSA_XMSS_SIG_BYTES],
+			     const u8 m[SLHDSA_N], const u8 pk_seed[SLHDSA_N],
+			     struct slhdsa_adrs *a);
+
+/*
+ * Algorithms 12-13: the hypertree of d layers of XMSS trees. The message is signed by
+ * leaf idx_leaf of tree idx_tree on layer 0; each layer's root is signed by the layer
+ * above. ht_verify returns whether the signature leads to pk_root (idx_leaf must be
+ * below 2^h', idx_tree below 2^(h - h')).
+ */
+void slhdsa_ht_sign(u8 sig[SLHDSA_HT_SIG_BYTES], const u8 m[SLHDSA_N], const u8 sk_seed[SLHDSA_N],
+		    const u8 pk_seed[SLHDSA_N], u64 idx_tree, u32 idx_leaf);
+bool slhdsa_ht_verify(const u8 m[SLHDSA_N], const u8 sig[SLHDSA_HT_SIG_BYTES],
+		      const u8 pk_seed[SLHDSA_N], u64 idx_tree, u32 idx_leaf,
+		      const u8 pk_root[SLHDSA_N]);
 
 #endif /* !__ASSEMBLY__ */
 

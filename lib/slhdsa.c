@@ -225,3 +225,113 @@ void slhdsa_wots_pk_from_sig(u8 pk[SLHDSA_N], const u8 sig[SLHDSA_LEN * SLHDSA_N
 	}
 	wots_compress(pk, ends, pk_seed, a);
 }
+
+/* Algorithm 9: node i at height z, from its two children (recursion depth h'). */
+void slhdsa_xmss_node(u8 out[SLHDSA_N], const u8 sk_seed[SLHDSA_N], u32 i, u32 z,
+		      const u8 pk_seed[SLHDSA_N], struct slhdsa_adrs *a)
+{
+	u8 children[2 * SLHDSA_N];
+
+	if (z == 0) {
+		slhdsa_adrs_set_type_and_clear(a, SLHDSA_WOTS_HASH);
+		slhdsa_adrs_set_key_pair(a, i);
+		slhdsa_wots_pkgen(out, sk_seed, pk_seed, a);
+		return;
+	}
+	slhdsa_xmss_node(children, sk_seed, 2 * i, z - 1, pk_seed, a);
+	slhdsa_xmss_node(children + SLHDSA_N, sk_seed, 2 * i + 1, z - 1, pk_seed, a);
+	slhdsa_adrs_set_type_and_clear(a, SLHDSA_TREE);
+	slhdsa_adrs_set_chain(a, z); /* tree height */
+	slhdsa_adrs_set_hash(a, i);  /* tree index */
+	slhdsa_t(out, pk_seed, a, children, 2);
+}
+
+/* Algorithm 10. */
+void slhdsa_xmss_sign(u8 sig[SLHDSA_XMSS_SIG_BYTES], const u8 m[SLHDSA_N],
+		      const u8 sk_seed[SLHDSA_N], u32 idx, const u8 pk_seed[SLHDSA_N],
+		      struct slhdsa_adrs *a)
+{
+	u8 *auth = sig + SLHDSA_WOTS_SIG_BYTES;
+
+	/* The authentication path: the sibling of each node on the way to the root. */
+	for (u32 j = 0; j < SLHDSA_HP; j++)
+		slhdsa_xmss_node(auth + j * SLHDSA_N, sk_seed, (idx >> j) ^ 1, j, pk_seed, a);
+	slhdsa_adrs_set_type_and_clear(a, SLHDSA_WOTS_HASH);
+	slhdsa_adrs_set_key_pair(a, idx);
+	slhdsa_wots_sign(sig, m, sk_seed, pk_seed, a);
+}
+
+/* Algorithm 11. */
+void slhdsa_xmss_pk_from_sig(u8 root[SLHDSA_N], u32 idx, const u8 sig[SLHDSA_XMSS_SIG_BYTES],
+			     const u8 m[SLHDSA_N], const u8 pk_seed[SLHDSA_N],
+			     struct slhdsa_adrs *a)
+{
+	const u8 *auth = sig + SLHDSA_WOTS_SIG_BYTES;
+	u8 pair[2 * SLHDSA_N];
+	u32 index = idx;
+
+	slhdsa_adrs_set_type_and_clear(a, SLHDSA_WOTS_HASH);
+	slhdsa_adrs_set_key_pair(a, idx);
+	slhdsa_wots_pk_from_sig(root, sig, m, pk_seed, a);
+	slhdsa_adrs_set_type_and_clear(a, SLHDSA_TREE);
+	for (u32 k = 0; k < SLHDSA_HP; k++) {
+		slhdsa_adrs_set_chain(a, k + 1); /* tree height */
+		/* idx's bit k says whether the node so far is a left or a right child. */
+		bool right = (idx >> k) & 1;
+
+		index >>= 1;
+		slhdsa_adrs_set_hash(a, index); /* tree index */
+		memcpy(pair + (right ? SLHDSA_N : 0), root, SLHDSA_N);
+		memcpy(pair + (right ? 0 : SLHDSA_N), auth + k * SLHDSA_N, SLHDSA_N);
+		slhdsa_t(root, pk_seed, a, pair, 2);
+	}
+}
+
+#define HP_MASK ((1u << SLHDSA_HP) - 1)
+
+/* Algorithm 12. */
+void slhdsa_ht_sign(u8 sig[SLHDSA_HT_SIG_BYTES], const u8 m[SLHDSA_N], const u8 sk_seed[SLHDSA_N],
+		    const u8 pk_seed[SLHDSA_N], u64 idx_tree, u32 idx_leaf)
+{
+	struct slhdsa_adrs a = {{0}};
+	u8 root[SLHDSA_N];
+
+	slhdsa_adrs_set_tree(&a, idx_tree);
+	slhdsa_xmss_sign(sig, m, sk_seed, idx_leaf, pk_seed, &a);
+	slhdsa_xmss_pk_from_sig(root, idx_leaf, sig, m, pk_seed, &a);
+	for (u32 j = 1; j < SLHDSA_D; j++) {
+		u8 *layer = sig + j * SLHDSA_XMSS_SIG_BYTES;
+
+		idx_leaf = (u32)idx_tree & HP_MASK;
+		idx_tree >>= SLHDSA_HP;
+		slhdsa_adrs_set_layer(&a, j);
+		slhdsa_adrs_set_tree(&a, idx_tree);
+		slhdsa_xmss_sign(layer, root, sk_seed, idx_leaf, pk_seed, &a);
+		if (j < SLHDSA_D - 1)
+			slhdsa_xmss_pk_from_sig(root, idx_leaf, layer, root, pk_seed, &a);
+	}
+}
+
+/* Algorithm 13. The signature is untrusted, but every part of it only feeds hashes; the
+ * indexes come from the verifier's own message digest. */
+bool slhdsa_ht_verify(const u8 m[SLHDSA_N], const u8 sig[SLHDSA_HT_SIG_BYTES],
+		      const u8 pk_seed[SLHDSA_N], u64 idx_tree, u32 idx_leaf,
+		      const u8 pk_root[SLHDSA_N])
+{
+	struct slhdsa_adrs a = {{0}};
+	u8 node[SLHDSA_N], diff = 0;
+
+	slhdsa_adrs_set_tree(&a, idx_tree);
+	slhdsa_xmss_pk_from_sig(node, idx_leaf & HP_MASK, sig, m, pk_seed, &a);
+	for (u32 j = 1; j < SLHDSA_D; j++) {
+		idx_leaf = (u32)idx_tree & HP_MASK;
+		idx_tree >>= SLHDSA_HP;
+		slhdsa_adrs_set_layer(&a, j);
+		slhdsa_adrs_set_tree(&a, idx_tree);
+		slhdsa_xmss_pk_from_sig(node, idx_leaf, sig + j * SLHDSA_XMSS_SIG_BYTES, node,
+					pk_seed, &a);
+	}
+	for (u32 i = 0; i < SLHDSA_N; i++)
+		diff |= node[i] ^ pk_root[i];
+	return diff == 0;
+}

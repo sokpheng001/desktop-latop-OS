@@ -84,7 +84,11 @@ clears exactly the last three words), base_2b with 4-, 6- and 12-bit digits, and
 computed back from a signature must equal the generated key, and a changed message, signature
 byte, key pair address or public seed must give a different key. Then PRF, F, H, a chain, a
 WOTS+ public key and a WOTS+ signature are compared with a Python implementation of the same
-FIPS 205 algorithms (hashlib's SHAKE-256).
+FIPS 205 algorithms (hashlib's SHAKE-256). The hypertree: a signature must verify against the top
+tree's root, and another leaf, tree, message or root (one differing only in its last byte), and
+a changed byte in each of the 8 layers, must be rejected. The Python side also rebuilds an XMSS
+tree and the top tree, compares the XMSS root and signature, and verifies the C hypertree
+signature with its own implementation of Algorithm 13.
 
 ## ML-DSA tests: `mldsa_test.sh`
 
