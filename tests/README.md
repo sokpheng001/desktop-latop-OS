@@ -90,6 +90,17 @@ a changed byte in each of the 8 layers, must be rejected. The Python side also r
 tree and the top tree, compares the XMSS root and signature, and verifies the C hypertree
 signature with its own implementation of Algorithm 13.
 
+## SLH-DSA-SHAKE-256s tests: `slhdsa256s_test.sh`
+
+Runs SLH-DSA (`lib/slhdsa.c`) against NIST's ACVP test vectors for FIPS 205
+(`tests/vectors/slhdsa256s.txt`, taken unchanged from the ACVP server's files; the header names
+the vector set and test groups). Key generation from NIST's seeds, and deterministic and hedged
+signing (pure with a context, and internal), must give NIST's keys and signatures byte for byte.
+NIST's verification cases must come out as NIST says: valid signatures accepted; a changed
+message, R, FORS part or hypertree part, and signatures one byte too short or too long,
+rejected. Our own signatures must verify, not with another context or message, and a context
+of 256 bytes must be refused.
+
 ## ML-DSA tests: `mldsa_test.sh`
 
 Builds the ML-DSA arithmetic (`lib/mldsa.c`) for the development machine. Power2Round and

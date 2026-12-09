@@ -6,8 +6,8 @@
  * SLH-DSA (NIST FIPS 205) building blocks (lib/slhdsa.c) for the parameter set
  * SLH-DSA-SHAKE-256s, the boot chain's signature: addresses (section 4.2), the SHAKE hash
  * functions (section 11.1), the WOTS+ one-time signature (section 5), XMSS trees
- * (section 6) and the hypertree (section 7). FORS and the signature scheme are built on
- * these.
+ * (section 6), the hypertree (section 7), FORS (section 8) and the signature scheme
+ * (sections 9 and 10, pure SLH-DSA; the pre-hash variant is not implemented).
  */
 
 #ifndef OS001_LIB_SLHDSA_H
@@ -30,6 +30,15 @@
 #define SLHDSA_WOTS_SIG_BYTES (SLHDSA_LEN * SLHDSA_N)
 #define SLHDSA_XMSS_SIG_BYTES ((SLHDSA_LEN + SLHDSA_HP) * SLHDSA_N) /* WOTS+ sig, path */
 #define SLHDSA_HT_SIG_BYTES   (SLHDSA_D * SLHDSA_XMSS_SIG_BYTES)
+#define SLHDSA_H	      64 /* total hypertree height */
+#define SLHDSA_A	      14 /* FORS tree height */
+#define SLHDSA_K	      22 /* FORS trees */
+#define SLHDSA_M	      47 /* message digest bytes */
+#define SLHDSA_FORS_SIG_BYTES (SLHDSA_K * (1 + SLHDSA_A) * SLHDSA_N)
+#define SLHDSA_SIG_BYTES      (SLHDSA_N + SLHDSA_FORS_SIG_BYTES + SLHDSA_HT_SIG_BYTES) /* 29792 */
+#define SLHDSA_PK_BYTES	      (2 * SLHDSA_N) /* PK.seed, PK.root */
+#define SLHDSA_SK_BYTES	      (4 * SLHDSA_N) /* SK.seed, SK.prf, PK.seed, PK.root */
+#define SLHDSA_CTX_MAX	      255
 
 /* Address types (FIPS 205, section 4.2). */
 #define SLHDSA_WOTS_HASH  0
@@ -106,6 +115,41 @@ void slhdsa_ht_sign(u8 sig[SLHDSA_HT_SIG_BYTES], const u8 m[SLHDSA_N], const u8 
 bool slhdsa_ht_verify(const u8 m[SLHDSA_N], const u8 sig[SLHDSA_HT_SIG_BYTES],
 		      const u8 pk_seed[SLHDSA_N], u64 idx_tree, u32 idx_leaf,
 		      const u8 pk_root[SLHDSA_N]);
+
+/*
+ * Algorithms 16-17: the FORS few-time signature of a k a-bit digest md (k secret values
+ * and their authentication paths), and the FORS public key computed back from one. a is
+ * a FORS_TREE address with the key pair set.
+ */
+void slhdsa_fors_sign(u8 sig[SLHDSA_FORS_SIG_BYTES], const u8 *md, const u8 sk_seed[SLHDSA_N],
+		      const u8 pk_seed[SLHDSA_N], struct slhdsa_adrs *a);
+void slhdsa_fors_pk_from_sig(u8 pk[SLHDSA_N], const u8 sig[SLHDSA_FORS_SIG_BYTES], const u8 *md,
+			     const u8 pk_seed[SLHDSA_N], struct slhdsa_adrs *a);
+
+/* Algorithm 18: the key pair from three n-byte seeds (from a strong random source). */
+void slhdsa_keygen_internal(u8 pk[SLHDSA_PK_BYTES], u8 sk[SLHDSA_SK_BYTES],
+			    const u8 sk_seed[SLHDSA_N], const u8 sk_prf[SLHDSA_N],
+			    const u8 pk_seed[SLHDSA_N]);
+
+/*
+ * Algorithms 19-20: signing and verifying a message as it is. addrnd is n random bytes
+ * (hedged signing) or NULL (deterministic). Verification takes the signature as untrusted
+ * input of any length.
+ */
+void slhdsa_sign_internal(u8 sig[SLHDSA_SIG_BYTES], const u8 *m, usize m_len,
+			  const u8 sk[SLHDSA_SK_BYTES], const u8 *addrnd);
+bool slhdsa_verify_internal(const u8 *m, usize m_len, const u8 *sig, usize sig_len,
+			    const u8 pk[SLHDSA_PK_BYTES]);
+
+/*
+ * Algorithms 22 and 24 (pure SLH-DSA): the message is signed with a context string of at
+ * most 255 bytes (domain separation: 0, the context's length, the context, the message).
+ * slhdsa_sign returns 0, or -1 for a context that is too long.
+ */
+int slhdsa_sign(u8 sig[SLHDSA_SIG_BYTES], const u8 *m, usize m_len, const u8 *ctx, usize ctx_len,
+		const u8 sk[SLHDSA_SK_BYTES], const u8 *addrnd);
+bool slhdsa_verify(const u8 *m, usize m_len, const u8 *sig, usize sig_len, const u8 *ctx,
+		   usize ctx_len, const u8 pk[SLHDSA_PK_BYTES]);
 
 #endif /* !__ASSEMBLY__ */
 

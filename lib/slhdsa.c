@@ -5,7 +5,8 @@
  *
  * SLH-DSA (NIST FIPS 205, "Stateless Hash-Based Digital Signature Standard", 2024)
  * building blocks for SLH-DSA-SHAKE-256s: addresses (section 4.2), the SHAKE tweakable
- * hash functions (section 11.1), base_2b and the WOTS+ one-time signature (Algorithms 4-8).
+ * hash functions (section 11.1), base_2b and the WOTS+ one-time signature (Algorithms 4-8),
+ * XMSS and the hypertree (9-13), FORS (14-17), and pure SLH-DSA (18-20, 22, 24).
  * The design is SPHINCS+ (Bernstein, Hulsing, Kolbl, Niederhagen, Rijneveld and
  * Schwabe, "The SPHINCS+ Signature Framework", ACM CCS 2019).
  *
@@ -334,4 +335,255 @@ bool slhdsa_ht_verify(const u8 m[SLHDSA_N], const u8 sig[SLHDSA_HT_SIG_BYTES],
 	for (u32 i = 0; i < SLHDSA_N; i++)
 		diff |= node[i] ^ pk_root[i];
 	return diff == 0;
+}
+
+#define A_MASK	   ((1u << SLHDSA_A) - 1)
+#define MD_BYTES   ((SLHDSA_K * SLHDSA_A + 7) / 8)	      /* 39 */
+#define TREE_BYTES ((SLHDSA_H - SLHDSA_H / SLHDSA_D + 7) / 8) /* 7 */
+#define LEAF_BYTES ((SLHDSA_H / SLHDSA_D + 7) / 8)	      /* 1 */
+#define TREE_BITS  (SLHDSA_H - SLHDSA_H / SLHDSA_D)	      /* 56 */
+
+/* Algorithm 14: the FORS secret value with index idx (over all k trees). */
+static void fors_sk(u8 out[SLHDSA_N], const u8 sk_seed[SLHDSA_N], const u8 pk_seed[SLHDSA_N],
+		    const struct slhdsa_adrs *a, u32 idx)
+{
+	struct slhdsa_adrs sk_adrs = *a;
+
+	slhdsa_adrs_set_type_and_clear(&sk_adrs, SLHDSA_FORS_PRF);
+	slhdsa_adrs_set_key_pair(&sk_adrs, slhdsa_adrs_get_key_pair(a));
+	slhdsa_adrs_set_hash(&sk_adrs, idx); /* tree index */
+	slhdsa_prf(out, pk_seed, sk_seed, &sk_adrs);
+}
+
+/* Algorithm 15: node i at height z of the FORS trees (recursion depth a). */
+static void fors_node(u8 out[SLHDSA_N], const u8 sk_seed[SLHDSA_N], u32 i, u32 z,
+		      const u8 pk_seed[SLHDSA_N], struct slhdsa_adrs *a)
+{
+	u8 children[2 * SLHDSA_N];
+
+	if (z == 0) {
+		u8 sk[SLHDSA_N];
+
+		fors_sk(sk, sk_seed, pk_seed, a, i);
+		slhdsa_adrs_set_chain(a, 0); /* tree height */
+		slhdsa_adrs_set_hash(a, i);  /* tree index */
+		slhdsa_t(out, pk_seed, a, sk, 1);
+		wipe(sk, sizeof(sk));
+		return;
+	}
+	fors_node(children, sk_seed, 2 * i, z - 1, pk_seed, a);
+	fors_node(children + SLHDSA_N, sk_seed, 2 * i + 1, z - 1, pk_seed, a);
+	slhdsa_adrs_set_chain(a, z);
+	slhdsa_adrs_set_hash(a, i);
+	slhdsa_t(out, pk_seed, a, children, 2);
+}
+
+/* Algorithm 16. */
+void slhdsa_fors_sign(u8 sig[SLHDSA_FORS_SIG_BYTES], const u8 *md, const u8 sk_seed[SLHDSA_N],
+		      const u8 pk_seed[SLHDSA_N], struct slhdsa_adrs *a)
+{
+	u32 indices[SLHDSA_K];
+
+	slhdsa_base_2b(indices, md, SLHDSA_A, SLHDSA_K);
+	for (u32 i = 0; i < SLHDSA_K; i++) {
+		u8 *part = sig + i * (1 + SLHDSA_A) * SLHDSA_N;
+
+		fors_sk(part, sk_seed, pk_seed, a, (i << SLHDSA_A) + indices[i]);
+		for (u32 j = 0; j < SLHDSA_A; j++) {
+			u32 s = (indices[i] >> j) ^ 1;
+
+			fors_node(part + (1 + j) * SLHDSA_N, sk_seed, (i << (SLHDSA_A - j)) + s, j,
+				  pk_seed, a);
+		}
+	}
+}
+
+/* Algorithm 17. */
+void slhdsa_fors_pk_from_sig(u8 pk[SLHDSA_N], const u8 sig[SLHDSA_FORS_SIG_BYTES], const u8 *md,
+			     const u8 pk_seed[SLHDSA_N], struct slhdsa_adrs *a)
+{
+	u32 indices[SLHDSA_K];
+	u8 roots[SLHDSA_K * SLHDSA_N], pair[2 * SLHDSA_N];
+	struct slhdsa_adrs pk_adrs = *a;
+
+	slhdsa_base_2b(indices, md, SLHDSA_A, SLHDSA_K);
+	for (u32 i = 0; i < SLHDSA_K; i++) {
+		const u8 *part = sig + i * (1 + SLHDSA_A) * SLHDSA_N;
+		u8 *node = roots + i * SLHDSA_N;
+		u32 index = (i << SLHDSA_A) + indices[i];
+
+		slhdsa_adrs_set_chain(a, 0);
+		slhdsa_adrs_set_hash(a, index);
+		slhdsa_t(node, pk_seed, a, part, 1);
+		for (u32 j = 0; j < SLHDSA_A; j++) {
+			bool right = (indices[i] >> j) & 1;
+
+			index >>= 1;
+			slhdsa_adrs_set_chain(a, j + 1);
+			slhdsa_adrs_set_hash(a, index);
+			memcpy(pair + (right ? SLHDSA_N : 0), node, SLHDSA_N);
+			memcpy(pair + (right ? 0 : SLHDSA_N), part + (1 + j) * SLHDSA_N, SLHDSA_N);
+			slhdsa_t(node, pk_seed, a, pair, 2);
+		}
+	}
+	slhdsa_adrs_set_type_and_clear(&pk_adrs, SLHDSA_FORS_ROOTS);
+	slhdsa_adrs_set_key_pair(&pk_adrs, slhdsa_adrs_get_key_pair(a));
+	slhdsa_t(pk, pk_seed, &pk_adrs, roots, SLHDSA_K);
+}
+
+/* Algorithm 18. */
+void slhdsa_keygen_internal(u8 pk[SLHDSA_PK_BYTES], u8 sk[SLHDSA_SK_BYTES],
+			    const u8 sk_seed[SLHDSA_N], const u8 sk_prf[SLHDSA_N],
+			    const u8 pk_seed[SLHDSA_N])
+{
+	struct slhdsa_adrs a = {{0}};
+
+	slhdsa_adrs_set_layer(&a, SLHDSA_D - 1);
+	memcpy(sk, sk_seed, SLHDSA_N);
+	memcpy(sk + SLHDSA_N, sk_prf, SLHDSA_N);
+	memcpy(sk + 2 * SLHDSA_N, pk_seed, SLHDSA_N);
+	slhdsa_xmss_node(sk + 3 * SLHDSA_N, sk_seed, 0, SLHDSA_HP, pk_seed, &a);
+	memcpy(pk, sk + 2 * SLHDSA_N, 2 * SLHDSA_N);
+}
+
+/*
+ * The message as signed: an optional prefix (pure SLH-DSA's 0, context length, context),
+ * then the message. Absorbed in pieces, so the message is never copied.
+ */
+struct msg {
+	const u8 *ctx, *m;
+	usize ctx_len, m_len;
+	u8 head[2];
+	bool external;
+};
+
+static void absorb_msg(struct sha3_ctx *c, const struct msg *msg)
+{
+	if (msg->external) {
+		sha3_absorb(c, msg->head, sizeof(msg->head));
+		sha3_absorb(c, msg->ctx, msg->ctx_len);
+	}
+	sha3_absorb(c, msg->m, msg->m_len);
+}
+
+/* H_msg (section 11.1): the digest, split into md, the tree index and the leaf index. */
+static void digest(u8 md[MD_BYTES], u64 *idx_tree, u32 *idx_leaf, const u8 r[SLHDSA_N],
+		   const u8 pk[SLHDSA_PK_BYTES], const struct msg *msg)
+{
+	struct sha3_ctx c;
+	u8 d[SLHDSA_M];
+	u64 tree = 0;
+	u32 leaf = 0;
+
+	shake256_init(&c);
+	sha3_absorb(&c, r, SLHDSA_N);
+	sha3_absorb(&c, pk, SLHDSA_PK_BYTES);
+	absorb_msg(&c, msg);
+	sha3_squeeze(&c, d, sizeof(d));
+	sha3_wipe(&c);
+	memcpy(md, d, MD_BYTES);
+	for (u32 i = 0; i < TREE_BYTES; i++)
+		tree = tree << 8 | d[MD_BYTES + i];
+	for (u32 i = 0; i < LEAF_BYTES; i++)
+		leaf = leaf << 8 | d[MD_BYTES + TREE_BYTES + i];
+	*idx_tree = TREE_BITS < 64 ? tree & ((1ull << TREE_BITS) - 1) : tree;
+	*idx_leaf = leaf & ((1u << (SLHDSA_H / SLHDSA_D)) - 1);
+}
+
+static void sign_msg(u8 sig[SLHDSA_SIG_BYTES], const struct msg *msg, const u8 sk[SLHDSA_SK_BYTES],
+		     const u8 *addrnd)
+{
+	const u8 *sk_seed = sk, *sk_prf = sk + SLHDSA_N, *pk = sk + 2 * SLHDSA_N;
+	u8 *fors = sig + SLHDSA_N, *ht = fors + SLHDSA_FORS_SIG_BYTES;
+	struct slhdsa_adrs a = {{0}};
+	struct sha3_ctx c;
+	u8 md[MD_BYTES], pk_fors[SLHDSA_N];
+	u64 idx_tree;
+	u32 idx_leaf;
+
+	/* R = PRF_msg(SK.prf, opt_rand, M); opt_rand is PK.seed when deterministic. */
+	shake256_init(&c);
+	sha3_absorb(&c, sk_prf, SLHDSA_N);
+	sha3_absorb(&c, addrnd ? addrnd : pk, SLHDSA_N);
+	absorb_msg(&c, msg);
+	sha3_squeeze(&c, sig, SLHDSA_N);
+	sha3_wipe(&c);
+
+	digest(md, &idx_tree, &idx_leaf, sig, pk, msg);
+	slhdsa_adrs_set_tree(&a, idx_tree);
+	slhdsa_adrs_set_type_and_clear(&a, SLHDSA_FORS_TREE);
+	slhdsa_adrs_set_key_pair(&a, idx_leaf);
+	slhdsa_fors_sign(fors, md, sk_seed, pk, &a);
+	slhdsa_fors_pk_from_sig(pk_fors, fors, md, pk, &a);
+	slhdsa_ht_sign(ht, pk_fors, sk_seed, pk, idx_tree, idx_leaf);
+}
+
+static bool verify_msg(const struct msg *msg, const u8 *sig, usize sig_len,
+		       const u8 pk[SLHDSA_PK_BYTES])
+{
+	const u8 *fors = sig + SLHDSA_N, *ht = fors + SLHDSA_FORS_SIG_BYTES;
+	struct slhdsa_adrs a = {{0}};
+	u8 md[MD_BYTES], pk_fors[SLHDSA_N];
+	u64 idx_tree;
+	u32 idx_leaf;
+
+	if (sig_len != SLHDSA_SIG_BYTES)
+		return false;
+	digest(md, &idx_tree, &idx_leaf, sig, pk, msg);
+	slhdsa_adrs_set_tree(&a, idx_tree);
+	slhdsa_adrs_set_type_and_clear(&a, SLHDSA_FORS_TREE);
+	slhdsa_adrs_set_key_pair(&a, idx_leaf);
+	slhdsa_fors_pk_from_sig(pk_fors, fors, md, pk, &a);
+	return slhdsa_ht_verify(pk_fors, ht, pk, idx_tree, idx_leaf, pk + SLHDSA_N);
+}
+
+/* Algorithm 19. */
+void slhdsa_sign_internal(u8 sig[SLHDSA_SIG_BYTES], const u8 *m, usize m_len,
+			  const u8 sk[SLHDSA_SK_BYTES], const u8 *addrnd)
+{
+	struct msg msg = {.m = m, .m_len = m_len};
+
+	sign_msg(sig, &msg, sk, addrnd);
+}
+
+/* Algorithm 20. */
+bool slhdsa_verify_internal(const u8 *m, usize m_len, const u8 *sig, usize sig_len,
+			    const u8 pk[SLHDSA_PK_BYTES])
+{
+	struct msg msg = {.m = m, .m_len = m_len};
+
+	return verify_msg(&msg, sig, sig_len, pk);
+}
+
+static struct msg external_msg(const u8 *m, usize m_len, const u8 *ctx, usize ctx_len)
+{
+	return (struct msg){.m = m,
+			    .m_len = m_len,
+			    .ctx = ctx,
+			    .ctx_len = ctx_len,
+			    .head = {0, (u8)ctx_len},
+			    .external = true};
+}
+
+/* Algorithm 22. */
+int slhdsa_sign(u8 sig[SLHDSA_SIG_BYTES], const u8 *m, usize m_len, const u8 *ctx, usize ctx_len,
+		const u8 sk[SLHDSA_SK_BYTES], const u8 *addrnd)
+{
+	if (ctx_len > SLHDSA_CTX_MAX)
+		return -1;
+	struct msg msg = external_msg(m, m_len, ctx, ctx_len);
+
+	sign_msg(sig, &msg, sk, addrnd);
+	return 0;
+}
+
+/* Algorithm 24. */
+bool slhdsa_verify(const u8 *m, usize m_len, const u8 *sig, usize sig_len, const u8 *ctx,
+		   usize ctx_len, const u8 pk[SLHDSA_PK_BYTES])
+{
+	if (ctx_len > SLHDSA_CTX_MAX)
+		return false;
+	struct msg msg = external_msg(m, m_len, ctx, ctx_len);
+
+	return verify_msg(&msg, sig, sig_len, pk);
 }
