@@ -4,7 +4,8 @@
  * Authors: kwan, oda, sokpheng001
  *
  * What the kernel reads from the ACPI tables (arch/x86_64/acpi.c): the interrupt
- * controllers in the MADT and the PCI Express configuration space in the MCFG.
+ * controllers in the MADT, the PCI Express configuration space in the MCFG, and how to
+ * switch the machine off and restart it from the FADT and the DSDT.
  */
 
 #ifndef OS001_ARCH_X86_64_ACPI_H
@@ -27,6 +28,28 @@ struct acpi_ioapic {
 	u32 gsi_base; /* first global system interrupt it serves */
 };
 
+/* Generic Address Structure address spaces (5.2.3.2) the kernel can use. */
+#define ACPI_SPACE_MEMORY 0u
+#define ACPI_SPACE_IO	  1u
+
+/* Power control from the FADT (5.2.9) and the \_S5 object in the DSDT (7.4.2). */
+struct acpi_power {
+	bool reduced; /* hardware-reduced ACPI: sleep control register, no PM1 */
+	u16 pm1a_cnt; /* PM1a and PM1b control blocks (I/O ports, 0 if none) */
+	u16 pm1b_cnt;
+	u64 sleep_control; /* hardware-reduced: sleep control register (memory or I/O) */
+	u8 sleep_control_space;
+	u32 smi_cmd;	/* SMI command port and the value that turns ACPI mode on */
+	u8 acpi_enable; /* (0: the machine is always in ACPI mode) */
+	bool s5_known;	/* \_S5 found: */
+	u8 slp_typ_a;	/* the SLP_TYP values for soft off, PM1a and PM1b */
+	u8 slp_typ_b;
+	bool reset_known; /* the FADT's reset register (RESET_REG_SUP): */
+	u8 reset_space;	  /* ACPI_SPACE_MEMORY or ACPI_SPACE_IO */
+	u64 reset_addr;
+	u8 reset_value;
+};
+
 struct acpi_info {
 	u8 revision;	 /* ACPI revision of the root pointer: 0 for 1.0, 2 for 2.0 and later */
 	char oem_id[7];	 /* firmware maker, from the root pointer, NUL-terminated */
@@ -44,6 +67,7 @@ struct acpi_info {
 	u64 pci_ecam;
 	u8 pci_bus_start;
 	u8 pci_bus_end;
+	struct acpi_power power; /* zero if there is no FADT */
 };
 
 /*
@@ -52,6 +76,14 @@ struct acpi_info {
  * there are no usable tables or no MADT.
  */
 bool acpi_init(u64 rsdp, struct acpi_info *info, const char **why);
+
+/*
+ * Switch the machine off (ACPI S5) or restart it with the power information from
+ * acpi_init. Interrupts are turned off first. They return only if the firmware gave no
+ * way to do it or the machine did not react.
+ */
+void acpi_poweroff(const struct acpi_power *pw);
+void acpi_reset(const struct acpi_power *pw);
 
 #endif /* !__ASSEMBLY__ */
 

@@ -166,6 +166,27 @@ static void screen_init(const struct boot_info *bi)
  * through the portable kernel's time code. */
 static void pci_init(const struct acpi_info *acpi);
 
+/* How poweroff and reboot will work here, so testers can report machines without it. */
+static void power_report(const struct acpi_power *pw)
+{
+	kprintf("Power:  ");
+	if (!pw->s5_known)
+		kprintf("no \\_S5 in the DSDT, poweroff unavailable");
+	else if (pw->reduced)
+		kprintf("off by the sleep control register (S5 type %u)", pw->slp_typ_a);
+	else if (pw->pm1a_cnt)
+		kprintf("off by PM1 control at port 0x%x (S5 type %u/%u)", pw->pm1a_cnt,
+			pw->slp_typ_a, pw->slp_typ_b);
+	else
+		kprintf("no PM1 control block, poweroff unavailable");
+	if (pw->reset_known)
+		kprintf("; restart by the reset register (%s 0x%lx, value 0x%x)\n",
+			pw->reset_space == ACPI_SPACE_IO ? "port" : "memory",
+			(unsigned long)pw->reset_addr, pw->reset_value);
+	else
+		kprintf("; restart by the keyboard controller\n");
+}
+
 static void interrupts_init(const struct boot_info *bi)
 {
 	if (!lapic_init()) {
@@ -214,6 +235,7 @@ static void interrupts_init(const struct boot_info *bi)
 		}
 		if (any)
 			kprintf("\n");
+		power_report(&acpi.power);
 		pci_init(&acpi);
 	} else {
 		kprintf("ACPI:   %s; device interrupts off\n", why);

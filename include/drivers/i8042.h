@@ -24,6 +24,10 @@ bool i8042_init(void);
  * keyboard interrupt (ISA IRQ 1). */
 void i8042_irq(void);
 
+/* Pulse the CPU reset line through the controller's output port (command 0xfe), the
+ * classic PC way to restart; returns if nothing happened (no controller). */
+void i8042_reset_cpu(void);
+
 #endif /* !__ASSEMBLY__ */
 
 #endif /* OS001_DRIVERS_I8042_H */

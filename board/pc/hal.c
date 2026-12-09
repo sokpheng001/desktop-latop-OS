@@ -9,16 +9,24 @@
  * vector to its own entry, so "claiming" an interrupt returns the vector that just arrived, and
  * "completing" it signals the end of interrupt to the local APIC. The local APIC cannot mask a
  * vector, so a disabled vector is acknowledged and dropped here. The counter is the time-stamp
- * counter.
+ * counter. Power off and restart go through ACPI (arch/x86_64/acpi.c), with the classic PC
+ * ways to restart after it.
  */
 
 #include "arch/x86_64/cpu.h"
 #include "arch/x86_64/ioapic.h"
 #include "arch/x86_64/lapic.h"
 #include "arch/x86_64/pc_irq.h"
+#include "arch.h"
+#include "arch/x86_64/acpi.h"
+#include "drivers/i8042.h"
 #include "drivers/uart16550.h"
+#include "compiler.h"
 #include "hal.h"
 #include "irq.h"
+#include "lib/kprintf.h"
+
+#define RESET_WAIT_MS 1000u /* how long the keyboard controller's reset may take */
 
 static bool enabled[X86_VECTORS];
 static int arrived = -1;
@@ -173,4 +181,33 @@ void hal_console_putc(char c)
 int hal_console_getc(void)
 {
 	return uart16550_getc(UART16550_COM1);
+}
+
+void hal_poweroff(void)
+{
+	if (acpi)
+		acpi_poweroff(&acpi->power);
+}
+
+/* Restart: the FADT's reset register, then the keyboard controller's reset line, then a
+ * triple fault (an interrupt with an empty IDT: the CPU shuts down and the chipset
+ * restarts it, Intel SDM Vol. 3A, 6.15 "Double Fault Exception"). */
+void hal_reboot(void)
+{
+	static const struct {
+		u16 limit;
+		u64 base;
+	} ATTR_PACKED empty_idt = {0, 0};
+
+	if (acpi)
+		acpi_reset(&acpi->power);
+	arch_irq_disable();
+	kprintf("Restart: trying the keyboard controller\n");
+	i8042_reset_cpu();
+	u64 start = hal_counter();
+
+	while (hal_counter() - start < hal_counter_freq() / 1000 * RESET_WAIT_MS)
+		__asm__ volatile("pause");
+	kprintf("Restart: trying a triple fault\n");
+	__asm__ volatile("lidt %0; int3" ::"m"(empty_idt));
 }

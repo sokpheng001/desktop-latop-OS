@@ -139,7 +139,9 @@ static void cmd_help(void)
 		"  echo TEXT        print TEXT\n"
 		"  ls               files on the disk\n"
 		"  cat FILE         print a file\n"
-		"  run PROGRAM [N]  run a program from the disk with argument N\n");
+		"  run PROGRAM [N]  run a program from the disk with argument N\n"
+		"  poweroff         switch the machine off\n"
+		"  reboot           restart the machine\n");
 }
 
 static void cmd_ls(void)
@@ -235,6 +237,16 @@ static void run_command(char *line)
 		for (u32 i = 1; i < argc; i++)
 			kprintf("%s%s", argv[i], i + 1 < argc ? " " : "");
 		kprintf("\n");
+	} else if (equal(argv[0], "poweroff") && argc == 1) {
+		kprintf("Switching off\n");
+		hal_poweroff();
+		arch_irq_enable(); /* still here: the keyboard must work again */
+		kprintf("poweroff: this machine cannot be switched off by the OS (yet)\n");
+	} else if (equal(argv[0], "reboot") && argc == 1) {
+		kprintf("Restarting\n");
+		hal_reboot();
+		arch_irq_enable();
+		kprintf("reboot: this machine cannot be restarted by the OS (yet)\n");
 	} else if (equal(argv[0], "ls")) {
 		cmd_ls();
 	} else if (equal(argv[0], "cat") && argc == 2) {

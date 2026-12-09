@@ -60,6 +60,13 @@ int hal_mmio_ranges(const struct hal_mmio_range **ranges);
  */
 void hal_devices_init(uptr dtb);
 
+/*
+ * Switch the machine off, or restart it. They return only if the board has no way to do
+ * it, or the machine did not react (the caller reports it).
+ */
+void hal_poweroff(void);
+void hal_reboot(void);
+
 /* Short, stable board identifier, e.g. "qemu-virt" (shown at boot and in logs). */
 const char *hal_board_name(void);
 

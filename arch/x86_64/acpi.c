@@ -6,14 +6,20 @@
  * ACPI table reading (ACPI Specification 6.5, chapter 5): the root pointer (RSDP), the
  * root table (XSDT, or the RSDT on ACPI 1.0), the Multiple APIC Description Table
  * (MADT) and the PCI Express memory mapped configuration table (MCFG, from the PCI
- * Firmware Specification 3.2, 4.1.2). The tables come from the firmware, so nothing in them is
- * trusted: each is mapped read-only, and its signature, length and checksum are checked before any
- * field is used; every MADT entry must lie inside the table.
+ * Firmware Specification 3.2, 4.1.2), and for power control the Fixed ACPI Description
+ * Table (FADT, 5.2.9) and the \_S5 object in the DSDT (7.4.2). The tables come from the firmware,
+ * so nothing in them is trusted: each is mapped read-only, and its signature, length and checksum
+ * are checked before any field is used; every MADT entry must lie inside the table.
  */
 
 #include "arch/x86_64/acpi.h"
+#include "arch.h"
+#include "arch/x86_64/io.h"
 #include "arch/x86_64/mem.h"
 #include "compiler.h"
+#include "hal.h"
+#include "lib/aml.h"
+#include "mmio.h"
 
 /* Root pointer (5.2.5.3). */
 #define RSDP_V1_LENGTH 20u
@@ -68,6 +74,44 @@ struct sdt_header {
 
 /* Tables larger than this are refused (a MADT is a few hundred bytes). */
 #define TABLE_MAX_LENGTH 0x100000u
+
+/* FADT field offsets (5.2.9, Table 5.9) and the table length each needs. */
+#define FADT_DSDT	     40
+#define FADT_SMI_CMD	     48
+#define FADT_ACPI_ENABLE     52
+#define FADT_PM1A_CNT	     64
+#define FADT_PM1B_CNT	     68
+#define FADT_FLAGS	     112
+#define FADT_RESET_REG	     116
+#define FADT_RESET_VALUE     128
+#define FADT_X_DSDT	     140
+#define FADT_X_PM1A_CNT	     172
+#define FADT_X_PM1B_CNT	     184
+#define FADT_SLEEP_CONTROL   244
+#define FADT_LEN_MIN	     116u /* through Flags (ACPI 1.0 tables are this long) */
+#define FADT_LEN_RESET	     129u
+#define FADT_LEN_X_DSDT	     148u
+#define FADT_LEN_X_PM1	     196u
+#define FADT_LEN_SLEEP	     256u
+#define FADT_RESET_REG_SUP   (1u << 10)
+#define FADT_HW_REDUCED_ACPI (1u << 20)
+
+/* Generic Address Structure (5.2.3.2): address space, then the address at offset 4. */
+#define GAS_SPACE   0
+#define GAS_ADDRESS 4
+#define IO_PORT_MAX 0xffffu
+
+/* PM1 control register (4.8.3.2.1) and the hardware-reduced sleep control register
+ * (4.8.3.7). */
+#define PM1_SCI_EN	  (1u << 0)
+#define PM1_SLP_TYP_SHIFT 10
+#define PM1_SLP_TYP_MASK  (7u << PM1_SLP_TYP_SHIFT)
+#define PM1_SLP_EN	  (1u << 13)
+#define SLEEP_TYP_SHIFT	  2
+#define SLEEP_EN	  (1u << 5)
+
+#define ACPI_ENABLE_POLLS 1000000u
+#define POWER_WAIT_MS	  1000u /* how long a switch-off or reset may take to happen */
 
 static u8 sum(const void *p, u32 len)
 {
@@ -173,6 +217,138 @@ static void read_mcfg(const struct sdt_header *mcfg, struct acpi_info *info)
 	}
 }
 
+static u64 rd64(const u8 *p)
+{
+	return rd32(p) | (u64)rd32(p + 4) << 32;
+}
+
+/* A Generic Address Structure for the register at gas: its space and address, if the
+ * kernel can use it (memory, or an I/O port below 64 KiB, mapped if memory). */
+static bool gas_usable(const u8 *gas, u8 *space, u64 *addr)
+{
+	*space = gas[GAS_SPACE];
+	*addr = rd64(gas + GAS_ADDRESS);
+	if (*addr == 0)
+		return false;
+	if (*space == ACPI_SPACE_IO)
+		return *addr <= IO_PORT_MAX;
+	return *space == ACPI_SPACE_MEMORY && x86_mmu_map_device(*addr & ~(u64)0xfff, 0x1000);
+}
+
+/* A PM1 control block: the extended field if it is an I/O port, else the 32-bit one. */
+static u16 pm1_port(const struct sdt_header *fadt, u32 legacy, u32 extended)
+{
+	const u8 *t = (const u8 *)fadt;
+	u8 space;
+	u64 addr;
+
+	if (fadt->length >= FADT_LEN_X_PM1 && gas_usable(t + extended, &space, &addr) &&
+	    space == ACPI_SPACE_IO)
+		return (u16)addr;
+	u32 port = rd32(t + legacy);
+
+	return port <= IO_PORT_MAX ? (u16)port : 0;
+}
+
+static void read_fadt(const struct sdt_header *fadt, struct acpi_info *info)
+{
+	const u8 *t = (const u8 *)fadt;
+	struct acpi_power *pw = &info->power;
+	u32 flags = rd32(t + FADT_FLAGS);
+	u8 space;
+	u64 addr;
+
+	pw->reduced = (flags & FADT_HW_REDUCED_ACPI) != 0;
+	if (pw->reduced) {
+		if (fadt->length >= FADT_LEN_SLEEP &&
+		    gas_usable(t + FADT_SLEEP_CONTROL, &space, &addr)) {
+			pw->sleep_control = addr;
+			pw->sleep_control_space = space;
+		}
+	} else {
+		pw->pm1a_cnt = pm1_port(fadt, FADT_PM1A_CNT, FADT_X_PM1A_CNT);
+		pw->pm1b_cnt = pm1_port(fadt, FADT_PM1B_CNT, FADT_X_PM1B_CNT);
+		pw->smi_cmd = rd32(t + FADT_SMI_CMD);
+		pw->acpi_enable = t[FADT_ACPI_ENABLE];
+	}
+	if ((flags & FADT_RESET_REG_SUP) && fadt->length >= FADT_LEN_RESET &&
+	    gas_usable(t + FADT_RESET_REG, &space, &addr)) {
+		pw->reset_known = true;
+		pw->reset_space = space;
+		pw->reset_addr = addr;
+		pw->reset_value = t[FADT_RESET_VALUE];
+	}
+
+	/* The DSDT: the 64-bit address if there is one. */
+	u64 dsdt_addr = rd32(t + FADT_DSDT);
+
+	if (fadt->length >= FADT_LEN_X_DSDT && rd64(t + FADT_X_DSDT))
+		dsdt_addr = rd64(t + FADT_X_DSDT);
+	const struct sdt_header *dsdt = table_at(dsdt_addr);
+
+	if (dsdt && same(dsdt->signature, "DSDT", 4))
+		pw->s5_known =
+		    aml_find_s5((const u8 *)dsdt + sizeof(*dsdt), dsdt->length - (u32)sizeof(*dsdt),
+				&pw->slp_typ_a, &pw->slp_typ_b);
+}
+
+static void write8(u8 space, u64 addr, u8 v)
+{
+	if (space == ACPI_SPACE_IO)
+		outb((u16)addr, v);
+	else
+		mmio_write8((uptr)addr, v);
+}
+
+/* Give the machine time to react; returns if it did not. */
+static void power_wait(void)
+{
+	u64 start = hal_counter(), ticks = hal_counter_freq() / 1000 * POWER_WAIT_MS;
+
+	while (hal_counter() - start < ticks)
+		__asm__ volatile("pause");
+}
+
+void acpi_poweroff(const struct acpi_power *pw)
+{
+	arch_irq_disable();
+	if (!pw->s5_known)
+		return;
+	if (pw->reduced) {
+		if (!pw->sleep_control)
+			return;
+		write8(pw->sleep_control_space, pw->sleep_control,
+		       (u8)(pw->slp_typ_a << SLEEP_TYP_SHIFT | SLEEP_EN));
+		power_wait();
+		return;
+	}
+	if (!pw->pm1a_cnt)
+		return;
+	/* Legacy machines may start outside ACPI mode: ask the firmware to switch (4.8.2.1). */
+	if (!(inw(pw->pm1a_cnt) & PM1_SCI_EN) && pw->smi_cmd && pw->smi_cmd <= IO_PORT_MAX &&
+	    pw->acpi_enable) {
+		outb((u16)pw->smi_cmd, pw->acpi_enable);
+		for (u32 i = 0; i < ACPI_ENABLE_POLLS && !(inw(pw->pm1a_cnt) & PM1_SCI_EN); i++)
+			__asm__ volatile("pause");
+	}
+	/* SLP_TYP and SLP_EN together, PM1a then PM1b (7.4.2, 16.1.7). */
+	outw(pw->pm1a_cnt, (u16)((inw(pw->pm1a_cnt) & ~PM1_SLP_TYP_MASK) |
+				 (u32)pw->slp_typ_a << PM1_SLP_TYP_SHIFT | PM1_SLP_EN));
+	if (pw->pm1b_cnt)
+		outw(pw->pm1b_cnt, (u16)((inw(pw->pm1b_cnt) & ~PM1_SLP_TYP_MASK) |
+					 (u32)pw->slp_typ_b << PM1_SLP_TYP_SHIFT | PM1_SLP_EN));
+	power_wait();
+}
+
+void acpi_reset(const struct acpi_power *pw)
+{
+	arch_irq_disable();
+	if (!pw->reset_known)
+		return;
+	write8(pw->reset_space, pw->reset_addr, pw->reset_value);
+	power_wait();
+}
+
 bool acpi_init(u64 rsdp_addr, struct acpi_info *info, const char **why)
 {
 	*info = (struct acpi_info){0};
@@ -219,9 +395,9 @@ bool acpi_init(u64 rsdp_addr, struct acpi_info *info, const char **why)
 	const u8 *entries = (const u8 *)root + sizeof(*root);
 	u32 n = (root->length - (u32)sizeof(*root)) / entry_size;
 
-	bool madt = false, mcfg = false;
+	bool madt = false, mcfg = false, fadt = false;
 
-	for (u32 i = 0; i < n && !(madt && mcfg); i++) {
+	for (u32 i = 0; i < n && !(madt && mcfg && fadt); i++) {
 		u64 addr = rd32(entries + i * entry_size);
 
 		if (entry_size == 8)
@@ -237,6 +413,9 @@ bool acpi_init(u64 rsdp_addr, struct acpi_info *info, const char **why)
 			   t->length >= MCFG_FIXED_LENGTH) {
 			read_mcfg(t, info);
 			mcfg = true;
+		} else if (!fadt && same(t->signature, "FACP", 4) && t->length >= FADT_LEN_MIN) {
+			read_fadt(t, info);
+			fadt = true;
 		}
 	}
 	if (!madt) {

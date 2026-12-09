@@ -177,6 +177,15 @@ void hal_devices_init(uptr dtb)
 	screen_init(dtb);
 }
 
+/* Not yet on this board (PSCI SYSTEM_OFF and SYSTEM_RESET later): the shell says so. */
+void hal_poweroff(void)
+{
+}
+
+void hal_reboot(void)
+{
+}
+
 const char *hal_board_name(void)
 {
 	return BOARD_NAME;

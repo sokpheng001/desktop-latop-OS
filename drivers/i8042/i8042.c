@@ -30,6 +30,8 @@
 #define CMD_SELF_TEST	  0xaa
 #define CMD_TEST_PORT1	  0xab
 #define CMD_DISABLE_PORT1 0xad
+#define RESET_POLLS	  100000u
+#define CMD_PULSE_RESET	  0xfe /* pulse output port bit 0, the CPU reset line */
 #define CMD_ENABLE_PORT1  0xae
 
 #define SELF_TEST_OK 0x55
@@ -157,4 +159,12 @@ void i8042_irq(void)
 		if (!(status & STATUS_AUX_DATA))
 			scancode(b);
 	}
+}
+
+void i8042_reset_cpu(void)
+{
+	/* Wait (bounded) until the controller can take a command; no controller reads 0xff. */
+	for (u32 i = 0; i < RESET_POLLS && (inb(I8042_STATUS) & STATUS_IN_FULL); i++)
+		;
+	outb(I8042_CMD, CMD_PULSE_RESET);
 }

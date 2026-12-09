@@ -82,7 +82,7 @@ Status: **Protected**: in place and tested. **Partial**: in place with a known l
 
 | Attack | What OS-001 does | Status | Test |
 |---|---|---|---|
-| Malformed firmware tables | Device tree, ACPI and UEFI memory map are checked: signatures, checksums, lengths (ACPI at most 1 MiB) and every entry inside its table; ACPI tables are mapped read-only | Protected | `lib_test` (device tree), every `pc` run |
+| Malformed firmware tables | Device tree, ACPI and UEFI memory map are checked: signatures, checksums, lengths (ACPI at most 1 MiB) and every entry inside its table; ACPI tables are mapped read-only; the one value read from ACPI byte code (`\_S5`) is found without running it, never past the table, and must fit its 3-bit field | Protected | `lib_test` (device tree), `aml_test`, every `pc` run |
 | Malformed PCI configuration data | Buses are scanned at most once, a bridge may only lead to a later bus inside the MCFG range, and every loop has a fixed limit; configuration space is mapped one bus at a time, uncached and not executable | Protected | `pc-pci` |
 | Hostile partition table | The GPT header and entry array must match their CRC-32s; sizes, positions and every partition are checked against the disk; partitions may not overlap or leave the usable area; any error rejects the whole table. A partition is a block device that cannot reach outside itself | Protected | `gpt_test`, `pc-image` |
 | Hostile disk or file system | FAT32 checks every value against the volume; it detects cluster chains that loop or leave the volume, and program files are limited in size | Protected | `fat32_test`, `disk` |

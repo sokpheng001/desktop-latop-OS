@@ -28,6 +28,7 @@ screen and the ACPI root pointer. The kernel:
   partition of a disk with a GUID Partition Table (in QEMU the test disk is the second SATA
   disk);
 - reads NVMe SSDs (read-only) and mounts their FAT32 volumes the same way;
+- switches itself off and restarts (`poweroff`, `reboot` in the shell) through ACPI: the boot report's `Power:` line says how, or that the firmware gives no way;
 - reads virtio disks over PCI (`vblk0`, `vblk1`, read-only), as QEMU/KVM and Proxmox give them;
 - takes keys from virtio keyboards over PCI (polled on the timer tick), as on those hosts;
 - starts xHCI USB controllers, addresses the devices on their ports and reads what they are;

@@ -85,7 +85,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -117,6 +117,7 @@ SHELL_INPUT='version\nls\ncat HELLO.TXT\ncat CONTROL.TXT\nrun HELLO.BIN 41\necho
 SCREEN_W=1024
 SCREEN_H=768
 CELL_H=20
+CELL_W=12 # FBCON_CELL_W: (FONT_WIDTH + 1) * FBCON_SCALE
 CONSOLE_BG=000030
 BANNER="$(sed -n 's/^#define OS001_NAME *"\(.*\)"/\1/p' include/version.h) $(sed -n \
     's/^#define OS001_VERSION *"\(.*\)"/\1/p' include/version.h)"
@@ -239,6 +240,43 @@ random_expect() {
     esac
 }
 
+# The console shows the boot messages: its first three lines (an empty one, the banner,
+# the board) must match the host's rendering pixel for pixel, and the strip below the
+# last whole line must have the background color. When the boot report is longer than
+# the screen (the pc), it has scrolled: the three lines that should now be at the top
+# are taken from the serial log, which gets the same text. Sets screen_bad.
+check_screen() {
+    if [ -z "$variant" ] || [ "$variant" = el2 ]; then
+        ref="$LOG_DIR/screen-ref-$board.ppm"
+        # pc: the screen mode OVMF picks in QEMU (1280x800); the others: board.h.
+        sw=$SCREEN_W sh_=$SCREEN_H
+        [ "$board" = pc ] && sw=1280 sh_=800
+        top1="" top2="$BANNER" top3="Board:  $(board_name "$board")"
+        # the screen rows the kernel has used: its lines from the empty one before the
+        # banner (a line longer than the screen is wide takes several rows), the last
+        # one the row the cursor is on
+        kernel_text=$(tr -d '\r' < "$log" | awk -v b="$BANNER" -v cols=$((sw / CELL_W)) \
+            '$0 == b && !f { f = 1; print "" }
+             f { if ($0 == "") print ""
+                 for (i = 1; i <= length($0); i += cols) print substr($0, i, cols) }')
+        rows=$(($(printf '%s\n' "$kernel_text" | wc -l) + 0))
+        scrolled=$((rows - sh_ / CELL_H))
+        if [ "$scrolled" -gt 0 ]; then
+            top1=$(printf '%s\n' "$kernel_text" | sed -n "$((scrolled + 1))p")
+            top2=$(printf '%s\n' "$kernel_text" | sed -n "$((scrolled + 2))p")
+            top3=$(printf '%s\n' "$kernel_text" | sed -n "$((scrolled + 3))p")
+        fi
+        if build/host/fbcon_test render "$ref" $sw $sh_ "$top1" "$top2" "$top3"; then
+            screen_bad=$($PYTHON tests/screen_check.py "$qmp" "$LOG_DIR/screen-$run.ppm" \
+                $sw $sh_ --ref "$ref" 0 $((3 * CELL_H)) \
+                "$((sw - 1)),$((sh_ - 1))=$CONSOLE_BG" 2>&1) ||
+                screen_bad=${screen_bad:-"screen check failed"}
+        else
+            screen_bad="cannot render the reference screen"
+        fi
+    fi
+}
+
 for run in $RUNS; do
     board=${run%%-*}
     variant=
@@ -252,6 +290,10 @@ for run in $RUNS; do
     type_text=
     type_device=
     pointer_steps=
+    must_exit=
+    forbid=
+    screen_bad=
+    boots=
     pc_cpu=max
     build_dir="build/$board"
     machine_opts=
@@ -685,6 +727,25 @@ for run in $RUNS; do
             "A file with terminal control bytes: ?[2J? must reach the screen as ?[2J?." \
             "[HELLO.BIN exited with code 42]" "Hi there")
         ;;
+    poweroff)
+        # pc only: poweroff at the shell must switch the machine off through ACPI (the
+        # FADT's PM1 control block and the DSDT's \_S5): QEMU then exits by itself.
+        type_when="$SHELL_PROMPT"
+        type_text='poweroff\n'
+        must_exit=1
+        expect=$(printf '%s\n' "$expect" \
+            "Power:  off by PM1 control at port 0x604 (S5 type 0/0); restart by the reset register (port 0xcf9, value 0xf)" \
+            "${SHELL_PROMPT}poweroff" "Switching off")
+        ;;
+    reboot)
+        # pc only: reboot at the shell must restart through the FADT's reset register,
+        # without the fallbacks: the machine boots a second time.
+        type_when="$SHELL_PROMPT"
+        type_text='reboot\n'
+        forbid="Restart: trying"
+        expect=$(printf '%s\n' "$expect" "${SHELL_PROMPT}reboot" "Restarting")
+        boots=2
+        ;;
     keyboard)
         type_when="Self-test: keyboard ready"
         type_text="$KEYS_TEXT\n"
@@ -806,7 +867,8 @@ for run in $RUNS; do
     last=$(printf '%s\n' "$expect" | tail -n 1)
     waited=0
     typed=
-    while [ "$waited" -lt "$timeout" ] && ! grep -qF -- "$last" "$log"; do
+    while [ "$waited" -lt "$timeout" ] && { ! grep -qF -- "$last" "$log" ||
+        [ "$(grep -cF -- "$BANNER" "$log")" -lt "${boots:-1}" ]; }; do
         # Runs that read the keyboard: type their input once the kernel is ready for it.
         if [ -n "$type_when" ] && [ -z "$typed" ] && grep -qF -- "$type_when" "$log"; then
             typed=1
@@ -824,24 +886,16 @@ for run in $RUNS; do
         waited=$((waited + 1))
     done
 
-    # The console shows the boot messages: its first three lines (an empty one, the
-    # banner, the board) must match the host's rendering pixel for pixel, and the strip
-    # below the last whole line must have the background color.
-    screen_bad=
-    if [ -z "$variant" ] || [ "$variant" = el2 ]; then
-        ref="$LOG_DIR/screen-ref-$board.ppm"
-        # pc: the screen mode OVMF picks in QEMU (1280x800); the others: board.h.
-        sw=$SCREEN_W sh_=$SCREEN_H
-        [ "$board" = pc ] && sw=1280 sh_=800
-        if build/host/fbcon_test render "$ref" $sw $sh_ "" "$BANNER" \
-            "Board:  $(board_name "$board")"; then
-            screen_bad=$($PYTHON tests/screen_check.py "$qmp" "$LOG_DIR/screen-$run.ppm" \
-                $sw $sh_ --ref "$ref" 0 $((3 * CELL_H)) \
-                "$((sw - 1)),$((sh_ - 1))=$CONSOLE_BG" 2>&1) ||
-                screen_bad=${screen_bad:-"screen check failed"}
-        else
-            screen_bad="cannot render the reference screen"
-        fi
+    check_screen
+    # Runs that switch the machine off: QEMU must exit by itself, soon.
+    still_running=
+    if [ -n "$must_exit" ]; then
+        n=0
+        while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 10 ]; do
+            sleep 1
+            n=$((n + 1))
+        done
+        kill -0 "$pid" 2>/dev/null && still_running=1
     fi
     kill "$pid" 2>/dev/null
     wait "$pid" 2>/dev/null
@@ -905,6 +959,18 @@ for run in $RUNS; do
             missing=$(printf '%s\n' "$missing" "230400-262144 free pages (got ${pages:-none})")
             missing=${missing#"${missing%%[![:space:]]*}"}
         fi
+    fi
+    if [ -n "$still_running" ]; then
+        missing=$(printf '%s\n' "$missing" "QEMU stopped by the machine switching itself off")
+        missing=${missing#"${missing%%[![:space:]]*}"}
+    fi
+    if [ "$(grep -cF -- "$BANNER" "$log")" -lt "${boots:-1}" ]; then
+        missing=$(printf '%s\n' "$missing" "${boots:-1} boot(s) (the banner ${boots:-1} times)")
+        missing=${missing#"${missing%%[![:space:]]*}"}
+    fi
+    if [ -n "$forbid" ] && grep -qF -- "$forbid" "$log"; then
+        missing=$(printf '%s\n' "$missing" "no line with \"$forbid\"")
+        missing=${missing#"${missing%%[![:space:]]*}"}
     fi
     if [ -n "$screen_bad" ]; then
         missing=$(printf '%s\n' "$missing" "the boot messages on screen: $screen_bad")
