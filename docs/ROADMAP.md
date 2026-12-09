@@ -116,7 +116,7 @@ device's replies as untrusted input.
 - [x] virtio over PCI on the PC, part 1 (Virtio 1.2, 4.1): the modern PCI transport and virtio disks, for QEMU/KVM, Proxmox and similar hosts
 - [x] virtio over PCI, part 2: the virtio keyboard (virtio-input over PCI)
 - [x] Power: shut down and restart through ACPI (`poweroff` and `reboot` in the shell)
-- [ ] Device report: the boot report lists the PCI devices found and which have a driver, so testers can report missing hardware
+- [x] Device report: the boot report lists the PCI devices found and which have a driver, so testers can report missing hardware
 - [ ] VirtualBox: boot image and a checklist in `board/pc/README.md`
 - [ ] Hyper-V Generation 2: VMBus synthetic disk and keyboard (Microsoft's published Hyper-V specifications)
 - [ ] Tested hardware list in docs/HARDWARE.md, checked on VMware, VirtualBox, QEMU/KVM, Hyper-V and real PCs

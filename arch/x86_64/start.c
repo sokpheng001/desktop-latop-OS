@@ -252,6 +252,28 @@ static void interrupts_init(const struct boot_info *bi)
 static struct pci_dev pci_devs[PCI_MAX_DEVICES];
 static int pci_count;
 
+/*
+ * What each device is used by, for the device report printed once every driver has
+ * looked at the devices: testers send the list of devices without a driver.
+ */
+enum pci_use { PCI_UNUSED, PCI_DRIVER, PCI_FAILED, PCI_BUILT_IN };
+
+static struct {
+	enum pci_use use;
+	const char *driver; /* driver name, for PCI_DRIVER and PCI_FAILED */
+} pci_used[PCI_MAX_DEVICES];
+
+/* Record that driver took p (ok) or could not use it. */
+static void pci_claim(const struct pci_dev *p, const char *driver, bool ok)
+{
+	usize i = (usize)(p - pci_devs);
+
+	if (i >= (usize)pci_count)
+		return;
+	pci_used[i].use = ok ? PCI_DRIVER : PCI_FAILED;
+	pci_used[i].driver = driver;
+}
+
 static void pci_init(const struct acpi_info *acpi)
 {
 	struct pci_dev *devs = pci_devs;
@@ -275,10 +297,48 @@ static void pci_init(const struct acpi_info *acpi)
 	}
 	kprintf("PCI:    %d device%s, configuration space at %p, buses %u-%u\n", n,
 		n == 1 ? "" : "s", (void *)ecam.base, ecam.bus_start, ecam.bus_end);
-	for (int i = 0; i < n; i++)
-		kprintf("PCI:    %02x:%02x.%u %04x:%04x %s\n", devs[i].bus, devs[i].dev,
-			devs[i].func, devs[i].vendor, devs[i].device, pci_class_name(&devs[i]));
 	pci_count = n;
+	/* Bridges need no driver: the host bridge and the LPC (ISA) bridge are run by the
+	 * firmware, and the scan itself follows PCI-to-PCI bridges. */
+	for (int i = 0; i < n; i++)
+		if (devs[i].class_code == PCI_CLASS_BRIDGE)
+			pci_used[i].use = PCI_BUILT_IN;
+}
+
+/*
+ * The device report: every PCI device with what uses it, then how many have no driver.
+ * Printed after the drivers have run, so a tester's boot screen shows the missing
+ * hardware in one place.
+ */
+static void pci_report(void)
+{
+	int missing = 0;
+
+	for (int i = 0; i < pci_count; i++) {
+		const struct pci_dev *d = &pci_devs[i];
+
+		kprintf("PCI:    %02x:%02x.%u %04x:%04x %s, ", d->bus, d->dev, d->func, d->vendor,
+			d->device, pci_class_name(d));
+		switch (pci_used[i].use) {
+		case PCI_DRIVER:
+			kprintf("driver %s\n", pci_used[i].driver);
+			break;
+		case PCI_FAILED:
+			kprintf("driver %s could not use it\n", pci_used[i].driver);
+			missing++;
+			break;
+		case PCI_BUILT_IN:
+			kprintf("needs no driver\n");
+			break;
+		default:
+			kprintf("no driver\n");
+			missing++;
+			break;
+		}
+	}
+	if (pci_count)
+		kprintf("PCI:    %d of %d device%s without a working driver\n", missing, pci_count,
+			pci_count == 1 ? "" : "s");
 }
 
 /* Disks on every AHCI controller, then the NVMe SSDs, registered as read-only block
@@ -360,6 +420,7 @@ static void nvme_init(void)
 		    p->prog_if != PCI_PROGIF_NVME)
 			continue;
 		if (nvme_probe(p, x86_mmu_map_device, &nvmes[n], &why) != 0) {
+			pci_claim(p, "nvme", false);
 			kprintf("Disk:   NVMe controller %02x:%02x.%u cannot be used (%s)\n",
 				p->bus, p->dev, p->func, why);
 			continue;
@@ -369,6 +430,7 @@ static void nvme_init(void)
 			nvmes[n].name, nvmes[n].model,
 			(unsigned long)(nvmes[n].sectors / (1024 * 1024 / nvmes[n].sector_size)),
 			nvmes[n].nsid, nvmes[n].sector_size);
+		pci_claim(p, "nvme", true);
 		block_register(&nvmes[n].blk);
 		disk_dev[disk_count++] = &nvmes[n].blk;
 		n++;
@@ -435,6 +497,7 @@ static void virtio_disks_init(void)
 		if (!v->bounce)
 			return;
 		if (virtio_pci_blk_probe(p, x86_mmu_map_device, &v->dev, &why) != 0) {
+			pci_claim(p, "virtio-blk", false);
 			kprintf("Disk:   virtio disk %02x:%02x.%u cannot be used (%s)\n", p->bus,
 				p->dev, p->func, why);
 			continue;
@@ -453,6 +516,7 @@ static void virtio_disks_init(void)
 					    .write = vblk_write};
 		kprintf("Disk:   %s: virtio at %02x:%02x.%u, %lu MiB, read-only\n", v->name, p->bus,
 			p->dev, p->func, (unsigned long)(v->dev.sectors / (1024 * 1024 / 512)));
+		pci_claim(p, "virtio-blk", true);
 		block_register(&v->blk);
 		disk_dev[disk_count++] = &v->blk;
 		n++;
@@ -471,6 +535,7 @@ static void disks_init(void)
 			continue;
 		int found = ahci_probe(p, x86_mmu_map_device, &disks[n], MAX_DISKS - n);
 
+		pci_claim(p, "ahci", found >= 0);
 		if (found < 0)
 			kprintf("Disk:   AHCI controller %02x:%02x.%u cannot be used\n", p->bus,
 				p->dev, p->func);
@@ -582,10 +647,12 @@ static void virtio_keyboards_init(void)
 		if (!virtio_pci_is_input(p))
 			continue;
 		if (virtio_pci_input_probe(p, x86_mmu_map_device, &vkbds[n], &why) != 0) {
+			pci_claim(p, "virtio-input", false);
 			kprintf("Keys:   virtio input %02x:%02x.%u not used (%s)\n", p->bus, p->dev,
 				p->func, why);
 			continue;
 		}
+		pci_claim(p, "virtio-input", true);
 		kprintf("Keys:   virtio keyboard \"%s\" at %02x:%02x.%u, polled\n", vkbds[n].name,
 			p->bus, p->dev, p->func);
 		n++;
@@ -621,10 +688,12 @@ static void usb_init(void)
 		    p->prog_if != PCI_PROGIF_XHCI)
 			continue;
 		if (xhci_probe(p, x86_mmu_map_device, &xhcis[n], &why) != 0) {
+			pci_claim(p, "xhci", false);
 			kprintf("USB:    xHCI controller %02x:%02x.%u cannot be used (%s)\n",
 				p->bus, p->dev, p->func, why);
 			continue;
 		}
+		pci_claim(p, "xhci", true);
 		struct xhci *x = &xhcis[n++];
 		u32 found = xhci_enumerate(x), connected = 0;
 
@@ -974,6 +1043,7 @@ void x86_start(const struct boot_info *bi)
 	disks_init();
 	usb_init();
 	virtio_keyboards_init();
+	pci_report();
 	boot_volume_init(bi);
 	const char *why;
 	bool user_ok = arch_user_allowed(&why);

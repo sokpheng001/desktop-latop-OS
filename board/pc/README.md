@@ -23,7 +23,8 @@ screen and the ACPI root pointer. The kernel:
 - shows its console on the UEFI framebuffer (and COM1);
 - reads the ACPI tables and sets up the I/O APICs with every input masked;
 - finds the PCI devices through the PCI Express configuration space (MCFG), behind
-  bridges too;
+  bridges too, and once the drivers have run lists each device with its driver (or
+  `no driver`): please send these `PCI:` lines when hardware is missing;
 - reads SATA disks through AHCI (read-only) and mounts the FAT32 volume on each, or in each
   partition of a disk with a GUID Partition Table (in QEMU the test disk is the second SATA
   disk);

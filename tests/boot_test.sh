@@ -176,7 +176,9 @@ common_expect() {
             "Console: 106x40 characters on the screen" "Timer:  100 Hz tick, APIC timer " \
             "Keys:   PS/2 keyboard (i8042) on ISA IRQ 1, vector 49" \
             " devices, configuration space at 0x00000000e0000000, buses 0-255" \
-            "PCI:    00:1f.2 8086:2922 SATA (AHCI)" \
+            "PCI:    00:1f.2 8086:2922 SATA (AHCI), driver ahci" \
+            "PCI:    00:00.0 8086:29c0 host bridge, needs no driver" \
+            "PCI:    00:1f.3 8086:2930 SMBus, no driver" " devices without a working driver" \
             "Disk:   ahci1: \"QEMU HARDDISK\", 64 MiB, read-only" \
             "FS:     FAT32 volume \"OS-001 TEST\" on ahci1" \
             "Hello from OS-001 on x86_64!"
@@ -314,8 +316,9 @@ for run in $RUNS; do
         # bridge's secondary bus.
         pc_extra="-device pcie-root-port,id=rp1,chassis=1,bus=pcie.0,addr=0x2
               -device virtio-rng-pci,bus=rp1"
-        expect=$(printf '%s\n' "$expect" "PCI:    00:02.0 1b36:000c PCI bridge" \
-            "PCI:    01:00.0 1af4:1044 other" "PCI:    7 devices," "$(first_program_expect pc)")
+        expect=$(printf '%s\n' "$expect" "PCI:    00:02.0 1b36:000c PCI bridge, needs no driver" \
+            "PCI:    01:00.0 1af4:1044 other, no driver" "PCI:    7 devices," \
+            "PCI:    3 of 7 devices without a working driver" "$(first_program_expect pc)")
         ;;
     usb)
         # pc only: an xHCI USB controller (QEMU's qemu-xhci) with a keyboard, a tablet and
@@ -323,7 +326,7 @@ for run in $RUNS; do
         # device must be addressed and its device descriptor read.
         pc_extra="-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
               -device usb-tablet,bus=xhci.0 -device usb-kbd,bus=xhci.0,usb_version=1"
-        expect=$(printf '%s\n' "$expect" "1b36:000d USB" "USB:    xHCI 1." \
+        expect=$(printf '%s\n' "$expect" "1b36:000d USB, driver xhci" "USB:    xHCI 1." \
             ", 8 ports, 64 slots; 3 of 3 devices set up" \
             "USB:    port 5, high speed: 0627:0001, USB 2.00, class 00/00/00, keyboard" \
             "USB:    port 6, high speed: 0627:0001, USB 2.00, class 00/00/00" \
@@ -426,7 +429,7 @@ for run in $RUNS; do
               -device virtio-blk-pci,drive=vd0,disable-legacy=on
               -drive if=none,id=vd1,format=raw,file=$stick2_img
               -device virtio-blk-pci,drive=vd1"
-        expect=$(printf '%s\n' "$expect" "1af4:1042" "1af4:1001" \
+        expect=$(printf '%s\n' "$expect" "1af4:1042 storage, driver virtio-blk" "1af4:1001 storage, driver virtio-blk" \
             "Disk:   vblk0: virtio at 00:02.0, 64 MiB, read-only" \
             "Disk:   vblk1: virtio at 00:03.0, 3145728 MiB, read-only" \
             "FS:     FAT32 volume \"OS-001 TEST\" on vblk0" \
@@ -488,7 +491,9 @@ for run in $RUNS; do
         build_dir="build/$board-test-keyboard"
         pc_extra="-device virtio-tablet-pci,addr=02.0 -device virtio-keyboard-pci,addr=03.0"
         expect=$(printf '%s\n' "$expect" | grep -vF "PS/2 keyboard (i8042)")
-        expect=$(printf '%s\n' "$expect" "1af4:1052" \
+        expect=$(printf '%s\n' "$expect" \
+            "PCI:    00:02.0 1af4:1052 other, driver virtio-input could not use it" \
+            "PCI:    00:03.0 1af4:1052 other, driver virtio-input" \
             "Keys:   virtio input 00:02.0 not used (not a keyboard)" \
             "Keys:   virtio keyboard \"QEMU Virtio Keyboard\" at 00:03.0, polled" \
             "Keys:   no PS/2 keyboard controller" \
@@ -516,7 +521,7 @@ for run in $RUNS; do
               -drive if=pflash,format=raw,file=$LOG_DIR/vars-$run.fd"
         pc_extra="-drive if=none,format=raw,file=$nvme_img,id=nvm0
               -device nvme,serial=OS001TEST,drive=nvm0"
-        expect=$(printf '%s\n' "$expect" "1b36:0010 NVMe" \
+        expect=$(printf '%s\n' "$expect" "1b36:0010 NVMe, driver nvme" \
             "Disk:   nvme0: \"QEMU NVMe Ctrl\", 64 MiB in namespace 1, 512-byte sectors, read-only" \
             "Part:   nvme0: GPT with 1 partition" \
             "FS:     FAT32 volume \"OS-001 BOOT\" on nvme0p1" \
