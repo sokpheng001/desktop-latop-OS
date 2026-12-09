@@ -129,7 +129,9 @@ device's replies as untrusted input.
 - [x] SLH-DSA, part 1 (FIPS 205, SLH-DSA-SHAKE-256s): addresses, the SHAKE hash functions and the WOTS+ one-time signature
 - [x] SLH-DSA, part 2: XMSS trees and the hypertree (Algorithms 9-13)
 - [x] SLH-DSA, part 3: FORS, key generation, signing and verification (Algorithms 14-24), checked against NIST's test vectors
-- [ ] SLH-DSA, part 4: the build signs the kernel and the loader checks the signature before starting it
+- [x] SLH-DSA, part 4a: the host signing tool (`tools/slhsign.c`): key pairs, deterministic signatures of the kernel, verification
+- [ ] SLH-DSA, part 4b: the build signs the kernel (`KERNEL.SIG`) with a key kept outside the repository, and the loader checks the signature with its built-in public key before starting the kernel; boot runs with a changed kernel and a missing signature
+  - Note: the owner decides where the release signing key is kept (the build uses a local development key, never committed)
 - [ ] AES-256-GCM or ChaCha20-Poly1305, and the kernel's crypto service (keys never leave the kernel)
 
 ## Phase 9 — ARM PCs and Apple Silicon virtual machines (v0.9.0)

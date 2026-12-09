@@ -101,6 +101,13 @@ message, R, FORS part or hypertree part, and signatures one byte too short or to
 rejected. Our own signatures must verify, not with another context or message, and a context
 of 256 bytes must be refused.
 
+## Signing tool tests: `slhsign_test.sh`
+
+Builds the boot chain's signing tool (`tools/slhsign.c`) and checks it: key pairs of 64 and 128
+bytes, the secret key readable by its owner only and never overwritten, two key pairs
+different; signatures of 29,792 bytes, the same for the same file, and valid; a changed file, a
+changed signature, signatures one byte short or long, and another key's public key rejected.
+
 ## ML-DSA tests: `mldsa_test.sh`
 
 Builds the ML-DSA arithmetic (`lib/mldsa.c`) for the development machine. Power2Round and
