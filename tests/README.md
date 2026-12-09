@@ -41,6 +41,16 @@ rejected as a whole: a partition past the usable area or ending before it starts
 partitions, 4 billion entries, an entry array inside the usable area, a header larger than a
 sector and 64-byte entries.
 
+## VHD tests: `vhd_test.sh`
+
+Builds the VHD maker (`tools/mkvhd.c`) and checks its output on three images (64 MiB, one
+sector, 10 MiB) against Microsoft's Virtual Hard Disk Image Format Specification 1.0: the
+sectors must be copied unchanged, and every footer field (cookie, version, sizes, disk type,
+reserved bytes, UUID version) and the checksum must be right, the CHS geometry equal to values
+worked out by hand from the specification's appendix. An image that is not whole sectors and a
+missing image must be refused; the same image must give the same VHD, and different images
+different unique IDs. The `pc-vhd` boot run boots the PC from the VHD.
+
 ## Random number generator tests: `random_test.sh`
 
 Builds the kernel's random number generator (`kernel/random.c`) with SHA-3 for the development

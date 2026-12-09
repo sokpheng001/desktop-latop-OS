@@ -47,13 +47,15 @@ protections. Self-test kernels: `make BOARD=pc KERNEL_TEST=<name>` with `fault`,
 `pmm`, `rodata`, `nx`, `null`, `guard`, `irq`, `timer`, `ioapic`, `keyboard`, `smash`,
 `heapsmash`, `kstack`, `disk` or `user`. The disk follows.
 
-## Bootable image: USB stick and VMware
+## Bootable image: USB stick, VMware and VirtualBox
 
 `make BOARD=pc image` makes `build/pc/os001-pc.img`, a 64 MiB disk with a GUID Partition Table
 and an EFI system partition holding `\EFI\BOOT\BOOTX64.EFI` and `\OS001\KERNEL.ELF`
 (`tools/mkdisk.c`), and `build/pc/os001-pc.vmdk`, a VMware descriptor that uses that image as
-its disk. Secure Boot must be off: the loader is not signed yet. The `pc-image` boot run boots
-the image in QEMU and checks the image is unchanged afterwards.
+its disk, and `build/pc/os001-pc.vhd`, the same disk as a fixed-size VHD for VirtualBox
+(`tools/mkvhd.c`). Secure Boot must be off: the loader is not signed yet. The `pc-image` boot run boots
+the image in QEMU and checks the image is unchanged afterwards; `pc-vhd` does the same with the
+VHD.
 
 - **USB stick** (erases the whole stick): on macOS find the stick with `diskutil list`, then
   `diskutil unmountDisk /dev/diskN` and `sudo dd if=build/pc/os001-pc.img of=/dev/rdiskN bs=1m`.
@@ -63,6 +65,24 @@ the image in QEMU and checks the image is unchanged afterwards.
   with Secure Boot off, and add `os001-pc.vmdk` as an existing disk on a **SATA** controller
   (the kernel reads SATA disks through AHCI and NVMe SSDs; SCSI is not supported). Keep `os001-pc.img`
   next to the `.vmdk`. To see the boot report, add a serial port that writes to a file.
+- **VirtualBox** (7.0 or later, on an x86_64 host: Windows, Linux or an Intel Mac; VirtualBox on
+  Apple Silicon runs only ARM guests). Not yet checked on a real VirtualBox install; please
+  report what each step shows. Checklist:
+  1. New virtual machine: type **Other**, version **Other/Unknown (64-bit)**, no disk yet,
+     1024 MB of memory or more.
+  2. System > Motherboard: tick **Enable EFI**, set the chipset to **ICH9** (its ACPI tables
+     give the PCI Express configuration space the kernel finds devices through; with PIIX3
+     the boot report says `no PCI devices` and no disk is found), and leave **Secure Boot** off.
+  3. Storage: on the **SATA (AHCI)** controller, add `os001-pc.vhd` as an existing hard disk
+     (Virtual Media Manager > Add). A rebuilt image has a new disk ID: remove the old one from
+     the Virtual Media Manager first.
+  4. Serial Ports: enable Port 1 as **COM1**, mode **Raw File**, with a file path: the boot
+     report is written there.
+  5. Start it. Expected: the loader's lines and the boot report on the screen, `Part:   ahci0:
+     GPT with 1 partition`, `Boot:   volume "OS-001 BOOT" on ahci0p1`, `HELLO.BIN` running,
+     then the shell prompt; the PS/2 keyboard types into the shell.
+  6. Send the `PCI:` lines (each device and its driver), and try `poweroff` and `reboot` in
+     the shell (the `Power:` line says how they work).
 
 The image also holds the user programs in its root folder. The kernel reads the disk's GUID
 Partition Table, mounts the EFI system partition (`ahci0p1` on a SATA disk, `usb0p1` on a USB

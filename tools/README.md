@@ -14,5 +14,11 @@ Host tools used by the build (compiled with the host's C compiler into `build/ho
   folders. The same inputs give the same image (fixed GUIDs, serial number and dates).
   Usage: `mkdisk IMAGE SIZE_MIB DEST=SOURCE...`.
 
+- `mkvhd.c`: turns that image into a fixed-size VHD for VirtualBox (`os001-pc.vhd`), from
+  Microsoft's Virtual Hard Disk Image Format Specification 1.0: the sectors unchanged, then a
+  512-byte footer with the size, the CHS geometry from the specification's appendix, a
+  checksum and a unique ID hashed from the image (new for each image, the same for the same
+  image). Usage: `mkvhd IMAGE VHD`. Checked by `tests/vhd_test.sh`.
+
 `tests/gpt_test.sh` checks the kernel's GPT reader on images it makes. The FAT32 test disk is
 made by `tests/mkfat32.c`.

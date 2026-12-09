@@ -140,12 +140,18 @@ $(DISK): $(MKFAT32) $(DISK_FILES)
 # programs in its root folder (the kernel starts HELLO.BIN from there). Written to
 # a USB stick as it is; VMware uses it through os001-pc.vmdk, a "monolithicFlat"
 # descriptor (VMware Virtual Disk Format 5.0) naming the image as its one flat extent.
+# VirtualBox uses os001-pc.vhd, a fixed-size VHD: the image with a footer (tools/mkvhd.c).
 IMAGE_MIB := 64
 IMAGE	  := $(BUILD_DIR)/os001-pc.img
 IMAGE_VMDK := $(BUILD_DIR)/os001-pc.vmdk
+IMAGE_VHD := $(BUILD_DIR)/os001-pc.vhd
 IMAGE_SECTORS := $(shell echo $$(( $(IMAGE_MIB) * 2048 )))
 
-image: $(IMAGE) $(IMAGE_VMDK)
+image: $(IMAGE) $(IMAGE_VMDK) $(IMAGE_VHD)
+
+$(IMAGE_VHD): $(MKVHD) $(IMAGE)
+	$(call echo_cmd,MKVHD,$@)
+	$(Q)$(MKVHD) $(IMAGE) $@
 
 $(IMAGE): $(MKDISK) $(LOADER) $(KERNEL) $(USER_BINS)
 	$(call echo_cmd,MKDISK,$@)

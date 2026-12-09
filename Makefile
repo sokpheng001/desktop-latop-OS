@@ -88,6 +88,14 @@ $(MKDISK): tools/mkdisk.c
 	$(Q)mkdir -p $(dir $@)
 	$(Q)$(HOSTCC) -std=c17 -O2 -Wall -Wextra -Werror $< -o $@
 
+# Fixed-size VHD copy of the image for VirtualBox (tools/mkvhd.c).
+MKVHD := build/host/mkvhd
+
+$(MKVHD): tools/mkvhd.c
+	$(call echo_cmd,HOSTCC,$@)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(HOSTCC) -std=c17 -O2 -Wall -Wextra -Werror $< -o $@
+
 .PHONY: all run debug image test format check-format clean distclean help
 .DEFAULT_GOAL := all
 

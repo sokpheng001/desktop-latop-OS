@@ -47,6 +47,8 @@
 #          the scan must follow the bridge and find the device on its secondary bus
 #   image  (pc only) the normal kernel booted from the GPT disk image (make BOARD=pc
 #          image) instead of the folder; the image must be unchanged afterwards
+#   vhd    (pc only) the same from the fixed-size VHD made for VirtualBox
+#          (os001-pc.vhd), read through QEMU's VHD driver; it must be unchanged too
 #   guard  self-test kernel (pc only): a push into the unmapped page below the boot
 #          stack must fault there and end in a double fault
 #   ioapic self-test kernel (pc only): a device interrupt (the 8254 on ISA IRQ 0) must
@@ -85,7 +87,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -301,6 +303,7 @@ for run in $RUNS; do
     machine_opts=
     pc_extra=
     pc_boot= # default: the ESP folder of the variant's own build (set below)
+    pc_boot_fmt=raw
     pc_firmware="-drive if=pflash,format=raw,readonly=on,file=$OVMF"
     expect=$(common_expect "$board")
     case "$variant" in
@@ -527,11 +530,18 @@ for run in $RUNS; do
             "FS:     FAT32 volume \"OS-001 BOOT\" on nvme0p1" \
             "Self-test: NVMe nvme0 reads OK, bad requests and writes refused")
         ;;
-    image)
+    image | vhd)
         # pc only: OVMF must boot the loader from the GPT disk image (make BOARD=pc image),
         # as on a USB stick, instead of from the folder; the image must stay unchanged.
+        # vhd: the same disk as the fixed-size VHD VirtualBox uses, read through QEMU's
+        # VHD ("vpc") driver, which must find the footer and give the full 64 MiB (the
+        # backup GPT is in the last sector).
         make_args="$make_args all image"
         pc_boot="$build_dir/os001-pc.img"
+        if [ "$variant" = vhd ]; then
+            pc_boot="$build_dir/os001-pc.vhd"
+            pc_boot_fmt=vpc
+        fi
         if [ -z "$OVMF_PAIR" ]; then
             echo "  FAIL    boot $run: no UEFI firmware with a separate variable store found"
             status=1
@@ -809,7 +819,7 @@ for run in $RUNS; do
         qemu_cmd=$QEMU_X86
         pc_boot=${pc_boot:-fat:rw:$build_dir/esp}
         qemu_args="-M q35$machine_opts -cpu $pc_cpu -m 1G -nic none $pc_firmware
-              -drive format=raw,file=$pc_boot
+              -drive format=$pc_boot_fmt,file=$pc_boot
               -drive if=none,format=raw,file=$build_dir/disk.img,id=disk1
               -device ide-hd,drive=disk1,bus=ide.1 $pc_extra" ;;
     *)
@@ -842,7 +852,7 @@ for run in $RUNS; do
     disk_sum=
     [ "$board" = pc ] && [ -f "$build_dir/disk.img" ] && disk_sum=$(cksum < "$build_dir/disk.img")
     image_sum=
-    [ "$variant" = image ] && image_sum=$(cksum < "$pc_boot")
+    case "$variant" in image | vhd) image_sum=$(cksum < "$pc_boot") ;; esac
     nvme_sum=
     stick_sum=
     if [ "$variant" = usbstick ]; then
