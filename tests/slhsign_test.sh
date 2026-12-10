@@ -7,7 +7,8 @@
 # the right sizes, the secret key readable by its owner only, no key ever overwritten, two
 # key pairs different; signatures of the right size, the same for the same file (signing is
 # deterministic), and valid; a changed file, a changed or shortened signature, and another
-# key's public key all rejected.
+# key's public key all rejected; the public key written as C source for the loader holds
+# the key's 64 bytes in order and compiles, and a key of the wrong size is refused.
 
 set -eu
 
@@ -74,5 +75,16 @@ if "$S" sign "$WORK/missing.key" "$WORK/kernel" "$WORK/x.sig" 2>/dev/null; then
     bad "signing with a missing key succeeded"
 fi
 
+# The public key as C source (board/pc/pc.mk builds it into the loader).
+"$S" pubkey-c "$WORK/a.pub" "$WORK/key.c"
+[ "$(grep -o '0x[0-9a-f][0-9a-f]' "$WORK/key.c" | sed 's/^0x//' | tr -d '\n')" = \
+    "$(od -An -v -tx1 "$WORK/a.pub" | tr -d ' \n')" ] || bad "pubkey-c did not write the key's bytes in order"
+$HOSTCC -std=c17 -Wall -Wextra -Werror -Iinclude -c "$WORK/key.c" -o "$WORK/key.o" ||
+    bad "pubkey-c output does not compile"
+head -c 63 "$WORK/a.pub" > "$WORK/short.pub"
+if "$S" pubkey-c "$WORK/short.pub" "$WORK/short.c" 2>/dev/null; then
+    bad "pubkey-c accepted a 63-byte key"
+fi
+
 [ "$fail" -eq 0 ] || exit 1
-echo "  PASS    slhsign: key pairs, deterministic signatures, rejections"
+echo "  PASS    slhsign: key pairs, deterministic signatures, rejections, key as C source"

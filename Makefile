@@ -91,7 +91,7 @@ $(MKDISK): tools/mkdisk.c
 # SLH-DSA keys and signatures for the boot chain (tools/slhsign.c, lib/slhdsa.c).
 SLHSIGN := build/host/slhsign
 
-$(SLHSIGN): tools/slhsign.c lib/slhdsa.c lib/sha3.c include/lib/slhdsa.h
+$(SLHSIGN): tools/slhsign.c lib/slhdsa.c lib/sha3.c include/lib/slhdsa.h include/kernel_sig.h
 	$(call echo_cmd,HOSTCC,$@)
 	$(Q)mkdir -p $(dir $@)
 	$(Q)$(HOSTCC) -std=c17 -O2 -Wall -Wextra -Werror -Iinclude tools/slhsign.c lib/slhdsa.c \

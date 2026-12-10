@@ -23,7 +23,9 @@ Host tools used by the build (compiled with the host's C compiler into `build/ho
   `lib/slhdsa.c` the loader verifies with. `slhsign keygen PUBLIC SECRET` makes a key pair
   from `/dev/urandom` (the secret key file is mode 0600 and never overwritten);
   `slhsign sign SECRET FILE SIG` signs a file deterministically with the context
-  "OS-001 kernel"; `slhsign verify PUBLIC FILE SIG` exits 0 only for a valid signature.
+  "OS-001 kernel"; `slhsign verify PUBLIC FILE SIG` exits 0 only for a valid signature;
+  `slhsign pubkey-c PUBLIC OUT` writes the public key as C source, which the `pc` build
+  compiles into the loader. The `pc` build signs the kernel with it (`board/pc/README.md`).
   Secret keys must never be committed. Checked by `tests/slhsign_test.sh`.
 
 `tests/gpt_test.sh` checks the kernel's GPT reader on images it makes. The FAT32 test disk is

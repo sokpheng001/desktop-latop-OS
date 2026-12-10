@@ -107,6 +107,8 @@ Builds the boot chain's signing tool (`tools/slhsign.c`) and checks it: key pair
 bytes, the secret key readable by its owner only and never overwritten, two key pairs
 different; signatures of 29,792 bytes, the same for the same file, and valid; a changed file, a
 changed signature, signatures one byte short or long, and another key's public key rejected.
+The public key written as C source (`pubkey-c`) must hold the key's 64 bytes in order and
+compile; a key of the wrong size is refused.
 
 ## ML-DSA tests: `mldsa_test.sh`
 

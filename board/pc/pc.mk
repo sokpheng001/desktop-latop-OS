@@ -33,11 +33,22 @@ ESP	  := $(BUILD_DIR)/esp
 LOADER	  := $(ESP)/EFI/BOOT/BOOTX64.EFI
 
 KERNEL	  := $(ESP)/OS001/KERNEL.ELF
+KERNEL_SIG := $(ESP)/OS001/KERNEL.SIG
 ELF	  := $(BUILD_DIR)/os001.elf
 
-# The loader shares the COM1 driver with the kernel; each is compiled for its own target.
-LOADER_SRCS := $(sort $(wildcard boot/uefi/*.c)) drivers/uart16550/uart16550.c
-LOADER_OBJS := $(patsubst %,$(BUILD_DIR)/loader/%.o,$(LOADER_SRCS))
+# Kernel signatures (include/kernel_sig.h): the build signs KERNEL.ELF with SIGN_KEY's
+# secret key (SIGN_KEY.key) and builds its public key (SIGN_KEY.pub) into the loader,
+# which refuses a kernel without a valid signature. By default a development key pair is
+# made once in build/keys/ (outside the repository, never committed); a release build
+# names its own key: make BOARD=pc SIGN_KEY=/path/to/release (the files must exist).
+DEV_SIGN_KEY := build/keys/kernel-dev
+SIGN_KEY     ?= $(DEV_SIGN_KEY)
+KEY_SRC      := $(BUILD_DIR)/loader/kernel_key.c
+
+# The loader shares the COM1 driver with the kernel, and the SLH-DSA verifier with the
+# host signing tool; each is compiled for its own target.
+LOADER_SRCS := $(sort $(wildcard boot/uefi/*.c)) drivers/uart16550/uart16550.c lib/slhdsa.c 	       lib/sha3.c lib/string.c
+LOADER_OBJS := $(patsubst %,$(BUILD_DIR)/loader/%.o,$(LOADER_SRCS)) $(KEY_SRC:.c=.o)
 
 KERNEL_SRCS := $(sort $(wildcard arch/x86_64/*.S arch/x86_64/*.c)) lib/kprintf.c lib/string.c lib/crc32.c lib/fdt.c lib/sha3.c lib/mlkem.c lib/mlkem1024.c lib/mldsa.c lib/mldsa87.c lib/aml.c lib/hypervisor.c kernel/gpt.c \
 	       $(sort $(wildcard board/pc/*.c)) drivers/uart16550/uart16550.c kernel/pmm.c \
@@ -68,7 +79,27 @@ KERNEL_CFLAGS := -target x86_64-unknown-elf -std=c17 -ffreestanding -fno-builtin
 KERNEL_LDFLAGS := -nostdlib -static -z max-page-size=4096 --build-id=none \
 		  -T arch/x86_64/kernel.ld
 
-all: $(LOADER) $(KERNEL) $(DISK)
+all: $(LOADER) $(KERNEL) $(KERNEL_SIG) $(DISK)
+
+# Only the development key is ever made by the build; a missing release key stops it.
+$(DEV_SIGN_KEY).pub: | $(SLHSIGN)
+	$(call echo_cmd,KEYGEN,$@)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(SLHSIGN) keygen $@ $(DEV_SIGN_KEY).key
+
+$(KEY_SRC): $(SIGN_KEY).pub $(SLHSIGN)
+	$(call echo_cmd,PUBKEY,$@)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(SLHSIGN) pubkey-c $< $@
+
+$(KEY_SRC:.c=.o): $(KEY_SRC)
+	$(call echo_cmd,CC,$<)
+	$(Q)$(CLANG) $(UEFI_CFLAGS) -c $< -o $@
+
+$(KERNEL_SIG): $(KERNEL) $(SIGN_KEY).pub $(SLHSIGN)
+	$(call echo_cmd,SIGN,$@)
+	$(Q)$(SLHSIGN) sign $(SIGN_KEY).key $(KERNEL) $@
+	$(Q)$(SLHSIGN) verify $(SIGN_KEY).pub $(KERNEL) $@
 
 $(BUILD_DIR)/loader/%.c.o: %.c
 	$(call echo_cmd,CC,$<)
@@ -153,9 +184,10 @@ $(IMAGE_VHD): $(MKVHD) $(IMAGE)
 	$(call echo_cmd,MKVHD,$@)
 	$(Q)$(MKVHD) $(IMAGE) $@
 
-$(IMAGE): $(MKDISK) $(LOADER) $(KERNEL) $(USER_BINS)
+$(IMAGE): $(MKDISK) $(LOADER) $(KERNEL) $(KERNEL_SIG) $(USER_BINS)
 	$(call echo_cmd,MKDISK,$@)
 	$(Q)$(MKDISK) $@ $(IMAGE_MIB) EFI/BOOT/BOOTX64.EFI=$(LOADER) OS001/KERNEL.ELF=$(KERNEL) \
+		OS001/KERNEL.SIG=$(KERNEL_SIG) \
 		$(foreach b,$(USER_BINS),$(notdir $(b))=$(b))
 
 # Geometry as VMware gives IDE disks: 16 heads, 63 sectors per track.

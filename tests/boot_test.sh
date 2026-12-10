@@ -36,11 +36,15 @@
 #          a server answers two clients by message and a send to a program that
 #          ends without receiving fails
 #   pc     (board) x86_64 PC: OVMF firmware must start the OS-001 UEFI loader, which must
+#          check the kernel's signature (KERNEL.SIG, SLH-DSA, made by the build),
 #          load the kernel, leave the firmware and start it; the kernel must report the
 #          memory map and screen it was handed, on COM1, after loading its own GDT and
 #          IDT (pc-fault: an invalid opcode is reported with our GDT's selectors)
 #          pc-pmm runs the pmm self-test below over the memory from UEFI; the allocator
 #          must hold 900 MiB or more, and only pages the kernel can write
+#   badsig, nosig, otherkey (pc only) the loader must refuse to start the kernel and
+#          halt, before parsing it: one byte of KERNEL.ELF changed; KERNEL.SIG removed;
+#          KERNEL.SIG made with a new key pair instead of the one the loader trusts
 #   basecpu (pc only) the normal kernel on QEMU's basic CPU, with the hypervisor bit
 #          cleared (no hypervisor may be named): the newer protections must
 #          be reported unsupported (the other pc runs use -cpu max, where they are on)
@@ -88,7 +92,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -169,7 +173,9 @@ common_expect() {
     # varies: "EDK II" from Homebrew, "Debian distribution of EDK II".)
     if [ "$1" = pc ]; then
         printf '%s\n' "$(sed -n 's/^#define OS001_NAME *"\(.*\)"/\1/p' include/version.h) UEFI loader" \
-            "UEFI:   2." ", firmware " "EDK II" 'Loader: kernel \OS001\KERNEL.ELF, ' \
+            "UEFI:   2." ", firmware " "EDK II" \
+            "Loader: kernel signature OK (SLH-DSA-SHAKE-256s, key " \
+            'Loader: kernel \OS001\KERNEL.ELF, ' \
             ", entry 0x0000000000200000" "Loader: left UEFI, starting the kernel" "$BANNER" \
             "Board:  pc (x86_64, UEFI)" "CPU:    own GDT, TSS and IDT loaded" \
             "$PC_VM_LINE" \
@@ -302,6 +308,7 @@ for run in $RUNS; do
     forbid=
     screen_bad=
     boots=
+    refused=
     pc_cpu=max
     build_dir="build/$board"
     machine_opts=
@@ -562,6 +569,22 @@ for run in $RUNS; do
             "Boot:   volume \"OS-001 BOOT\" on ahci0p1, the partition the loader was read from" \
             "Exec:   starting HELLO.BIN from ahci0p1" "$HELLO_BIN_LINE" \
             "Shell:  type help for the commands" "$SHELL_PROMPT")
+        ;;
+    badsig | nosig | otherkey)
+        # pc only: the loader must stop before the kernel runs, on a copy of the ESP
+        # folder made below; it says why on COM1 and halts. Only its own lines are
+        # expected (no kernel boots: boots=0).
+        refused=$LOG_DIR/esp-$run
+        pc_boot="fat:rw:$refused"
+        boots=0
+        forbid="Loader: left UEFI"
+        case "$variant" in
+        nosig) why='Loader: no kernel signature \OS001\KERNEL.SIG (refusing an unsigned kernel), halting' ;;
+        *) why="Loader: the kernel's signature is not valid (refusing a changed kernel), halting" ;;
+        esac
+        expect=$(printf '%s\n' \
+            "$(sed -n 's/^#define OS001_NAME *"\(.*\)"/\1/p' include/version.h) UEFI loader" \
+            "UEFI:   2." "$why")
         ;;
     basecpu)
         # pc only: QEMU's basic x86_64 CPU has NX but none of the newer protections.
@@ -844,6 +867,23 @@ for run in $RUNS; do
         status=1
         continue
     fi
+    if [ -n "$refused" ]; then
+        rm -rf "$refused"
+        cp -R "$build_dir/esp" "$refused"
+        case "$variant" in
+        badsig)
+            # One bit in the middle of the code: the file still parses as an ELF, so
+            # only the signature check can catch it.
+            $PYTHON -c 'import sys; f = open(sys.argv[1], "r+b"); n = f.seek(0, 2) // 2
+f.seek(n); b = f.read(1); f.seek(n); f.write(bytes([b[0] ^ 1]))' "$refused/OS001/KERNEL.ELF" ;;
+        nosig) rm "$refused/OS001/KERNEL.SIG" ;;
+        otherkey)
+            rm -f "$LOG_DIR/other.pub" "$LOG_DIR/other.key" "$refused/OS001/KERNEL.SIG"
+            build/host/slhsign keygen "$LOG_DIR/other.pub" "$LOG_DIR/other.key" &&
+                build/host/slhsign sign "$LOG_DIR/other.key" "$refused/OS001/KERNEL.ELF" \
+                    "$refused/OS001/KERNEL.SIG" ;;
+        esac
+    fi
     if [ "$variant" = shell ]; then
         expect=$(printf '%s\n' "$expect" \
             "$(printf '%8s  HELLO.BIN' "$(wc -c < "$build_dir/user/HELLO.BIN" | tr -d ' ')")" \
@@ -968,7 +1008,7 @@ for run in $RUNS; do
     fi
     # pc: the kernel must see nearly all of QEMU's 1 GiB as usable (the firmware keeps a
     # few MiB), so a memory map turned into the wrong region types cannot pass.
-    if [ "$board" = pc ]; then
+    if [ "$board" = pc ] && [ -z "$refused" ]; then
         mib=$(tr -d '\r' < "$log" | sed -n 's/^RAM: *\([0-9]*\) MiB usable in .*/\1/p' | head -n 1)
         if [ -z "$mib" ] || [ "$mib" -lt 900 ] || [ "$mib" -gt 1024 ]; then
             missing=$(printf '%s\n' "$missing" "900-1024 MiB usable RAM (got ${mib:-none})")

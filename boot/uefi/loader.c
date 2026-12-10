@@ -5,7 +5,9 @@
  *
  * The OS-001 UEFI loader for x86_64 PCs (\EFI\BOOT\BOOTX64.EFI). It reports itself on
  * the first serial port (COM1) and the firmware's screen console, reads the kernel
- * \OS001\KERNEL.ELF from the disk it was started from, places the kernel's segments at
+ * \OS001\KERNEL.ELF from the disk it was started from, checks its signature
+ * \OS001\KERNEL.SIG (SLH-DSA, FIPS 205) against the public key built into the loader and
+ * refuses a kernel without a valid one, places the kernel's segments at
  * the physical addresses it was linked for, notes the screen, leaves the firmware
  * (ExitBootServices) and jumps to the kernel with a struct boot_info. UEFI's identity
  * mapping of memory stays in place, so the kernel runs at its physical addresses.
@@ -15,6 +17,7 @@
 #include "arch/x86_64/devpath.h"
 #include "drivers/uart16550.h"
 #include "efi.h"
+#include "kernel_sig.h"
 #include "version.h"
 
 #define COM1 UART16550_COM1
@@ -22,9 +25,13 @@
 /* Where the kernel is, on the disk the loader came from (UCS-2, '\' separated). */
 #define KERNEL_PATH	  u"\\OS001\\KERNEL.ELF"
 #define KERNEL_PATH_ASCII "\\OS001\\KERNEL.ELF"
+#define SIG_PATH	  u"\\OS001\\KERNEL.SIG"
+#define SIG_PATH_ASCII	  "\\OS001\\KERNEL.SIG"
 
 /* The kernel file is read whole into a buffer of this many pages (4 MiB). */
 #define KERNEL_FILE_PAGES 1024u
+/* The signature file: exactly one SLH-DSA-SHAKE-256s signature (29792 bytes, 8 pages). */
+#define SIG_FILE_PAGES	  ((SLHDSA_SIG_BYTES + EFI_PAGE_SIZE - 1) / EFI_PAGE_SIZE)
 
 /*
  * ELF64 (System V ABI, "ELF-64 Object File Format" 1.5): the file header and the
@@ -149,34 +156,74 @@ static void zero(void *dst, u64 n)
 		*d++ = 0;
 }
 
-/* Read the kernel file into freshly allocated pages; returns its size, 0 on failure. */
-static u64 read_kernel(efi_handle image, struct efi_system_table *st, u8 **out)
+/* The root folder of the disk the loader was read from. */
+static struct efi_file *open_boot_disk(efi_handle image, struct efi_system_table *st)
 {
 	static const struct efi_guid loaded_image_guid = EFI_LOADED_IMAGE_PROTOCOL_GUID;
 	static const struct efi_guid fs_guid = EFI_SIMPLE_FILE_SYSTEM_PROTOCOL_GUID;
 	struct efi_boot_services *bs = st->boot_services;
 	struct efi_loaded_image *li;
 	struct efi_simple_file_system *fs;
-	struct efi_file *root, *file;
-	u64 buf, size = KERNEL_FILE_PAGES * EFI_PAGE_SIZE;
+	struct efi_file *root;
 
 	if (bs->handle_protocol(image, &loaded_image_guid, (void **)&li) != EFI_SUCCESS ||
 	    bs->handle_protocol(li->device_handle, &fs_guid, (void **)&fs) != EFI_SUCCESS ||
 	    fs->open_volume(fs, &root) != EFI_SUCCESS)
 		fail(st, "cannot open the boot disk");
-	if (root->open(root, &file, KERNEL_PATH, EFI_FILE_MODE_READ, 0) != EFI_SUCCESS)
-		fail(st, "no kernel at " KERNEL_PATH_ASCII);
-	if (bs->allocate_pages(EFI_ALLOCATE_ANY_PAGES, EFI_LOADER_DATA, KERNEL_FILE_PAGES, &buf) !=
-	    EFI_SUCCESS)
-		fail(st, "no memory for the kernel file");
+	return root;
+}
 
-	/* One read of the whole buffer: a kernel that fills it is too big. */
+/*
+ * Read a file whole into freshly allocated pages; returns its size. A file that fills
+ * the buffer is too big (one read of the whole buffer). Missing or unreadable: stops
+ * with the message why.
+ */
+static u64 read_file(struct efi_system_table *st, struct efi_file *root, const efi_char16 *path,
+		     u64 pages, u8 **out, const char *why)
+{
+	struct efi_file *file;
+	u64 buf, size = pages * EFI_PAGE_SIZE;
+
+	if (root->open(root, &file, path, EFI_FILE_MODE_READ, 0) != EFI_SUCCESS)
+		fail(st, why);
+	if (st->boot_services->allocate_pages(EFI_ALLOCATE_ANY_PAGES, EFI_LOADER_DATA, pages,
+					      &buf) != EFI_SUCCESS)
+		fail(st, "out of memory for the boot files");
 	if (file->read(file, &size, (void *)buf) != EFI_SUCCESS || size == 0 ||
-	    size == KERNEL_FILE_PAGES * EFI_PAGE_SIZE)
-		fail(st, "cannot read the kernel (missing, empty or over 4 MiB)");
+	    size == pages * EFI_PAGE_SIZE)
+		fail(st, why);
 	file->close(file);
-	root->close(root);
 	*out = (u8 *)buf;
+	return size;
+}
+
+/*
+ * The kernel and its signature. The signature is checked over the whole file before any
+ * of the file is parsed, so an ELF header made by an attacker never reaches load_elf
+ * (FIPS 205, Algorithm 24: pure SLH-DSA with the context KERNEL_SIG_CONTEXT).
+ */
+static u64 read_kernel(efi_handle image, struct efi_system_table *st, u8 **out)
+{
+	struct efi_file *root = open_boot_disk(image, st);
+	u8 *sig;
+	u64 size = read_file(st, root, KERNEL_PATH, KERNEL_FILE_PAGES, out,
+			     "cannot read the kernel " KERNEL_PATH_ASCII
+			     " (missing, empty or over 4 MiB)");
+	u64 sig_size =
+	    read_file(st, root, SIG_PATH, SIG_FILE_PAGES, &sig,
+		      "no kernel signature " SIG_PATH_ASCII " (refusing an unsigned kernel)");
+
+	root->close(root);
+	if (!slhdsa_verify(*out, size, sig, sig_size, (const u8 *)KERNEL_SIG_CONTEXT,
+			   sizeof(KERNEL_SIG_CONTEXT) - 1, kernel_sig_pubkey))
+		fail(st, "the kernel's signature is not valid (refusing a changed kernel)");
+	/* The start of PK.root names the key, so a boot report shows which key it trusted. */
+	puts_serial("Loader: kernel signature OK (SLH-DSA-SHAKE-256s, key ");
+	for (u32 i = 0; i < 8; i++) {
+		serial_putc("0123456789abcdef"[kernel_sig_pubkey[SLHDSA_N + i] >> 4]);
+		serial_putc("0123456789abcdef"[kernel_sig_pubkey[SLHDSA_N + i] & 0xf]);
+	}
+	puts_serial("...)\n");
 	return size;
 }
 

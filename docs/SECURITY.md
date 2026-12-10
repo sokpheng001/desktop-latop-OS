@@ -89,7 +89,7 @@ Status: **Protected**: in place and tested. **Partial**: in place with a known l
 | Device that never answers, or keeps the kernel busy | Waits on devices and loops driven by device data are bounded (keyboard, SD card, virtio, firmware mailbox, PC serial port) | Partial: the ARM serial port's transmit wait is not bounded | `keyboard`, `disk` |
 | Device writing anywhere in memory with DMA | Drivers give a device only pages of their own: the AHCI driver hands each disk two pages (command structures and a bounce page) and copies data out, and the NVMe driver gives a controller five (its admin and I/O queues and a bounce page) and copies data out; a virtio disk on the PC gets its queue page and a bounce page, and data is copied out, and a virtio keyboard its one queue page (event buffers included); the xHCI USB controller gets its context table, two rings, the scratchpad pages it asks for, a bounce page, and three pages per device (five for a keyboard or mouse, six for a stick); caller buffers never go to the device. Bus mastering is turned on only for devices that have a driver | Partial: a malicious device can still ignore the addresses it was given. Gap: IOMMU (VT-d, AMD-Vi, Arm SMMU) | `pc-disk`, `pc-nvme`, `pc-usb`, `pc-virtio`, `pc-virtkbd` |
 | Boot disk changed by the system | Nothing in OS-001 writes the boot disk: the disk driver is read-only | Protected | `pc-image` (the image must be unchanged after a boot) |
-| Tampered boot image (loader or kernel replaced on the disk) | The loader and kernel are not signed yet, and Secure Boot must be off | Gap: signed boot chain with SLH-DSA (§7), checked by the loader | — |
+| Tampered boot image (loader or kernel replaced on the disk) | The loader checks the kernel's SLH-DSA-SHAKE-256s signature (`\OS001\KERNEL.SIG`, context "OS-001 kernel") against the public key built into it, over the whole file and before parsing any of it; a changed, unsigned or otherwise-signed kernel is refused and the machine halts. The loader itself is not signed yet (Secure Boot must be off) | Kernel: protected. Loader: gap, Secure Boot signing (gap 6) | `pc` (signature checked on every boot), `pc-badsig`, `pc-nosig`, `pc-otherkey`, `slhsign_test` |
 | Disk driver damaging the disk | The PC disk driver is read-only: the block layer and the driver both refuse writes | Protected | `pc-disk` (and every `pc` run checks the disk image is unchanged) |
 | Misbehaving disk controller | Answers are checked (disk signature, IDENTIFY data, sector size, the byte count of every transfer); every wait has a time limit; a port whose command fails is never used again | Protected | `pc-disk` |
 
@@ -106,7 +106,7 @@ Status: **Protected**: in place and tested. **Partial**: in place with a known l
 
 | Attack | What OS-001 does | Status |
 |---|---|---|
-| Replaced loader or kernel (bootkit) | The loader checks the kernel's ELF headers | Gap: Secure Boot signing, and later measured boot (TPM) |
+| Replaced loader or kernel (bootkit) | The loader refuses a kernel without a valid SLH-DSA signature, then checks its ELF headers | Kernel: protected. Loader: gap, Secure Boot signing, and later measured boot (TPM) |
 | Guessable secrets (stack canary) | The CPU's random instruction where it exists (RDRAND on x86_64, RNDR on Armv8.5) | Partial: the Cortex-A72 and older x86 CPUs fall back to the cycle counter, reported at boot as `counter (weak)` |
 | Guessable keys (weak random numbers) | The kernel's random number generator (`kernel/random.c`): a 256-bit key turned into output by SHAKE256, replaced after every request so a later memory leak cannot reveal earlier outputs. Seeded at boot only from sources that cannot be predicted: RDSEED/RDRAND, RNDRRS/RNDR, and the boot loader's `/chosen/rng-seed`, which is wiped from the Device Tree after use. Keys are refused until 256 bits are credited, and the boot report says which | Protected on `virt` (device tree seed) and PCs with RDSEED or RDRAND. Gap: the Pi 4 under QEMU and CPUs without a random instruction have no strong source (keys refused); next, the Pi 4's hardware RNG | `random_test` (rules; output recomputed with hashlib); `lib_test` (`/chosen` lookup); the `Random:` line on every board |
 
@@ -114,7 +114,7 @@ Status: **Protected**: in place and tested. **Partial**: in place with a known l
 
 OS-001 has no encryption yet. When it gets some, it is post-quantum from the first
 line. Progress is tracked in [ROADMAP.md](ROADMAP.md) ("Post-quantum cryptography"); SHA-3 and
-SHAKE (FIPS 202, `lib/sha3.c`), which all three post-quantum standards are built on, are done, and so are the kernel random number generator (`kernel/random.c`) and ML-KEM-1024 key establishment (`lib/mlkem.c`, `lib/mlkem1024.c`, constant time, matching NIST's test vectors), and ML-DSA's building blocks (`lib/mldsa.c`: arithmetic, sampling, encoding) with ML-DSA-87 signatures (`lib/mldsa87.c`: key generation, signing and verification, matching NIST's test vectors; signatures are checked as untrusted input); SLH-DSA has its building blocks and SLH-DSA-SHAKE-256s signatures (`lib/slhdsa.c`: key generation, signing and verification, matching NIST's test vectors; signatures are checked as untrusted input); the loader checking the kernel with it follows. Data an attacker records today could be decrypted once large quantum computers exist
+SHAKE (FIPS 202, `lib/sha3.c`), which all three post-quantum standards are built on, are done, and so are the kernel random number generator (`kernel/random.c`) and ML-KEM-1024 key establishment (`lib/mlkem.c`, `lib/mlkem1024.c`, constant time, matching NIST's test vectors), and ML-DSA's building blocks (`lib/mldsa.c`: arithmetic, sampling, encoding) with ML-DSA-87 signatures (`lib/mldsa87.c`: key generation, signing and verification, matching NIST's test vectors; signatures are checked as untrusted input); SLH-DSA has its building blocks and SLH-DSA-SHAKE-256s signatures (`lib/slhdsa.c`: key generation, signing and verification, matching NIST's test vectors; signatures are checked as untrusted input); the PC loader checks the kernel with it (`KERNEL.SIG`, made by the build with a key kept outside the repository). Data an attacker records today could be decrypted once large quantum computers exist
 ("harvest now, decrypt later"), and the RSA and elliptic-curve algorithms in use today would
 fall to them. So OS-001 uses NIST's post-quantum standards (published August 2024) wherever
 public-key cryptography is needed:
@@ -154,8 +154,8 @@ Rules for the implementation:
 3. A "who may message whom" IPC permission.
 4. Copy-in of system call data, before SMP.
 5. Kernel page table isolation and Spectre mitigations, before x86_64 user programs.
-6. Secure Boot signing for the PC image, and the loader checking the kernel's SLH-DSA
-   signature (§7).
+6. Secure Boot signing for the PC image's loader (the loader already checks the kernel's
+   SLH-DSA signature, §7), and a decision on where the release signing key is kept.
 7. IOMMU, before drivers that use DMA on real hardware.
 8. KASLR, memory quotas per program.
 9. The post-quantum crypto service (§7), before disk encryption, signed programs or

@@ -48,11 +48,23 @@ protections. Self-test kernels: `make BOARD=pc KERNEL_TEST=<name>` with `fault`,
 `pmm`, `rodata`, `nx`, `null`, `guard`, `irq`, `timer`, `ioapic`, `keyboard`, `smash`,
 `heapsmash`, `kstack`, `disk` or `user`. The disk follows.
 
+## Kernel signature
+
+The loader starts only a kernel with a valid SLH-DSA-SHAKE-256s signature (FIPS 205) in
+`\OS001\KERNEL.SIG`, checked against the public key built into the loader; otherwise it says
+why on COM1 and the screen and halts. The build signs the kernel itself (`tools/slhsign.c`).
+By default it makes a development key pair once, in `build/keys/kernel-dev.key` (readable by
+its owner only) and `kernel-dev.pub`; `make distclean` deletes it, and the next build makes a
+new one. A release build names its own key: `make BOARD=pc SIGN_KEY=/path/to/release` uses
+`release.key` and `release.pub`, which must already exist. Secret keys are never committed.
+The boot report names the key by the start of its public root: `Loader: kernel signature OK
+(SLH-DSA-SHAKE-256s, key 1f2e3d4c5b6a7980...)`.
+
 ## Bootable image: USB stick, VMware and VirtualBox
 
 `make BOARD=pc image` makes `build/pc/os001-pc.img`, a 64 MiB disk with a GUID Partition Table
-and an EFI system partition holding `\EFI\BOOT\BOOTX64.EFI` and `\OS001\KERNEL.ELF`
-(`tools/mkdisk.c`), and `build/pc/os001-pc.vmdk`, a VMware descriptor that uses that image as
+and an EFI system partition holding `\EFI\BOOT\BOOTX64.EFI`, `\OS001\KERNEL.ELF` and its
+signature `\OS001\KERNEL.SIG` (`tools/mkdisk.c`), and `build/pc/os001-pc.vmdk`, a VMware descriptor that uses that image as
 its disk, and `build/pc/os001-pc.vhd`, the same disk as a fixed-size VHD for VirtualBox
 (`tools/mkvhd.c`). Secure Boot must be off: the loader is not signed yet. The `pc-image` boot run boots
 the image in QEMU and checks the image is unchanged afterwards; `pc-vhd` does the same with the

@@ -12,13 +12,16 @@
  *                                       secret key file is readable by its owner only
  *   slhsign sign SECRET FILE SIG        sign FILE (pure SLH-DSA, context "OS-001 kernel")
  *   slhsign verify PUBLIC FILE SIG      exit 0 if SIG is a valid signature of FILE
+ *   slhsign pubkey-c PUBLIC OUT         write the public key as C source (the array
+ *                                       kernel_sig_pubkey of include/kernel_sig.h), built
+ *                                       into the loader
  *
  * Signing is deterministic (FIPS 205 allows it): the same file and key always give the
  * same signature, so builds stay reproducible. Secret material is wiped before exit.
  */
 
 /* Our freestanding types first; the host headers then bring their own NULL. */
-#include "lib/slhdsa.h"
+#include "kernel_sig.h"
 #undef NULL
 
 #include <fcntl.h>
@@ -28,8 +31,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-/* Domain separation: a kernel signature can never pass as a signature of anything else. */
-static const char CONTEXT[] = "OS-001 kernel";
+static const char CONTEXT[] = KERNEL_SIG_CONTEXT;
 #define FILE_MAX (64u * 1024 * 1024)
 
 static void wipe(void *p, size_t n)
@@ -161,6 +163,33 @@ static int verify(const char *pub, const char *file, const char *sigfile)
 	return ok ? 0 : 1;
 }
 
+static int pubkey_c(const char *pub, const char *out)
+{
+	size_t len;
+	unsigned char *pk = read_file(pub, &len, SLHDSA_PK_BYTES);
+	FILE *f;
+	int rc = 1;
+
+	if (!pk)
+		return 1;
+	f = fopen(out, "w");
+	if (f) {
+		fprintf(f,
+			"/* Made by slhsign pubkey-c from %s; do not edit. */\n"
+			"#include \"kernel_sig.h\"\n\n"
+			"const u8 kernel_sig_pubkey[SLHDSA_PK_BYTES] = {",
+			pub);
+		for (size_t i = 0; i < SLHDSA_PK_BYTES; i++)
+			fprintf(f, "%s0x%02x,", i % 8 ? " " : "\n\t", pk[i]);
+		fprintf(f, "\n};\n");
+		rc = fclose(f) == 0 ? 0 : 1;
+	}
+	if (rc)
+		fprintf(stderr, "slhsign: cannot write %s\n", out);
+	free(pk);
+	return rc;
+}
+
 int main(int argc, char **argv)
 {
 	if (argc == 4 && strcmp(argv[1], "keygen") == 0)
@@ -169,8 +198,11 @@ int main(int argc, char **argv)
 		return sign(argv[2], argv[3], argv[4]);
 	if (argc == 5 && strcmp(argv[1], "verify") == 0)
 		return verify(argv[2], argv[3], argv[4]);
+	if (argc == 4 && strcmp(argv[1], "pubkey-c") == 0)
+		return pubkey_c(argv[2], argv[3]);
 	fprintf(stderr, "usage: slhsign keygen PUBLIC SECRET\n"
 			"       slhsign sign SECRET FILE SIG\n"
-			"       slhsign verify PUBLIC FILE SIG\n");
+			"       slhsign verify PUBLIC FILE SIG\n"
+			"       slhsign pubkey-c PUBLIC OUT\n");
 	return 2;
 }
