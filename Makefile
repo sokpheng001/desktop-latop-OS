@@ -287,7 +287,8 @@ UEFI_FW_AA64 ?= $(firstword $(wildcard /opt/homebrew/share/qemu/edk2-aarch64-cod
 	/usr/local/share/qemu/edk2-aarch64-code.fd /usr/share/qemu/edk2-aarch64-code.fd \
 	/usr/share/AAVMF/AAVMF_CODE.fd))
 
-uefi: $(UEFI_AA64) $(UEFI_KERNEL) $(UEFI_KERNEL_SIG)
+# The test disk too: the kernel the loader starts mounts it, as in the plain virt run.
+uefi: $(UEFI_AA64) $(UEFI_KERNEL) $(UEFI_KERNEL_SIG) $(DISK)
 
 $(UEFI_KEY_SRC): $(SIGN_KEY).pub $(SLHSIGN)
 	$(call echo_cmd,PUBKEY,$@)
@@ -319,10 +320,16 @@ $(UEFI_AA64): $(UEFI_AA64_OBJS)
 	$(Q)$(LLD_LINK) -nologo -machine:arm64 -subsystem:efi_application -entry:efi_main \
 		-nodefaultlib -out:$@ $(UEFI_AA64_OBJS)
 
+# ACPI off: the firmware then hands over QEMU's device tree, which the kernel needs
+# (with ACPI only, the loader stops; docs/ROADMAP.md, Phase 9).
 uefi-run: uefi
-	$(QEMU) -M virt -cpu cortex-a72 -m 1G -nic none \
+	$(QEMU) -M virt,acpi=off -cpu cortex-a72 -m 1G -nic none \
 		-drive if=pflash,format=raw,readonly=on,file=$(UEFI_FW_AA64) \
-		-drive format=raw,file=fat:rw:$(UEFI_ESP) -nographic
+		-drive format=raw,file=fat:rw:$(UEFI_ESP) \
+		-global virtio-mmio.force-legacy=false \
+		-drive if=none,format=raw,file=$(DISK),id=disk0 \
+		-device virtio-blk-device,drive=disk0 -device ramfb \
+		-device virtio-keyboard-device -nographic
 
 -include $(UEFI_AA64_OBJS:.o=.d)
 

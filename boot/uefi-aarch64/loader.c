@@ -8,8 +8,11 @@
  * firmware's ACPI and device tree tables are (UEFI 2.10, 4.6), on the firmware's text
  * console, which UEFI firmware for ARM machines sends to the serial port. Then it reads
  * \OS001\KERNEL.ELF, checks its signature \OS001\KERNEL.SIG and places its segments at
- * their physical addresses (kload.c, shared with the PC's loader). Leaving the firmware
- * and starting the kernel follow (docs/ROADMAP.md, Phase 9); until then it stops there.
+ * their physical addresses (kload.c, shared with the PC's loader). Given a device tree by
+ * the firmware, it leaves the firmware (ExitBootServices), turns the MMU and caches off
+ * and starts the kernel at the EL the firmware ran it in, as the arm64 boot protocol the
+ * kernel follows expects (x0: the device tree). Without one (ACPI only), it stops: that
+ * needs the kernel to find its hardware through ACPI (docs/ROADMAP.md, Phase 9).
  */
 
 #include "kload.h"
@@ -105,6 +108,70 @@ static u64 free_mib(void)
 	return pages * EFI_PAGE_SIZE >> 20;
 }
 
+/* A flattened device tree's size: its header's totalsize, big-endian (DT spec 5.2). */
+static u64 fdt_size(const u8 *fdt)
+{
+	return (u64)fdt[4] << 24 | (u64)fdt[5] << 16 | (u64)fdt[6] << 8 | fdt[7];
+}
+
+/*
+ * Write [start, end) back from the data caches to memory (DC CIVAC, Arm ARM D7.5.9), so
+ * the kernel and the device tree are in memory once the caches are off.
+ */
+static void clean_to_poc(u64 start, u64 end)
+{
+	u64 ctr;
+
+	__asm__ volatile("mrs %0, ctr_el0" : "=r"(ctr));
+
+	u64 line = 4ull << ((ctr >> 16) & 0xf); /* CTR_EL0.DminLine: log2 of words */
+
+	for (u64 a = start & ~(line - 1); a < end; a += line)
+		__asm__ volatile("dc civac, %0" : : "r"(a) : "memory");
+	__asm__ volatile("dsb sy" : : : "memory");
+}
+
+/*
+ * Turn the MMU and caches off at the current EL (SCTLR_ELx.M, C and I, at EL1 or EL2:
+ * UEFI's identity mapping means the next instruction is at the same address either way),
+ * invalidate the instruction cache and TLBs, and branch to the kernel with x0 = fdt.
+ * Only registers are used once the caches are off.
+ */
+static void __attribute__((noreturn)) start_kernel(u64 entry, u64 fdt)
+{
+	__asm__ volatile("msr daifset, #0xf\n"
+			 "mov x9, %0\n"
+			 "mov x10, %1\n"
+			 "mrs x11, CurrentEL\n"
+			 "cmp x11, #8\n" /* EL2 (CurrentEL bits [3:2] = 2) */
+			 "b.eq 1f\n"
+			 "mrs x11, sctlr_el1\n"
+			 "bic x11, x11, #1\n"	      /* M: MMU */
+			 "bic x11, x11, #(1 << 2)\n"  /* C: data cache */
+			 "bic x11, x11, #(1 << 12)\n" /* I: instruction cache */
+			 "msr sctlr_el1, x11\n"
+			 "b 2f\n"
+			 "1: mrs x11, sctlr_el2\n"
+			 "bic x11, x11, #1\n"
+			 "bic x11, x11, #(1 << 2)\n"
+			 "bic x11, x11, #(1 << 12)\n"
+			 "msr sctlr_el2, x11\n"
+			 "2: isb\n"
+			 "ic iallu\n"
+			 "tlbi vmalle1\n"
+			 "dsb sy\n"
+			 "isb\n"
+			 "mov x0, x10\n"
+			 "mov x1, xzr\n"
+			 "mov x2, xzr\n"
+			 "mov x3, xzr\n"
+			 "br x9\n"
+			 :
+			 : "r"(entry), "r"(fdt)
+			 : "x0", "x1", "x2", "x3", "x9", "x10", "x11", "memory");
+	__builtin_unreachable();
+}
+
 efi_status efi_main(efi_handle image, struct efi_system_table *st)
 {
 	static const struct efi_guid acpi20 = EFI_ACPI_20_TABLE_GUID;
@@ -145,8 +212,34 @@ efi_status efi_main(efi_handle image, struct efi_system_table *st)
 	u64 lo, hi;
 	u64 size = kload_read_kernel(image, st, &file);
 
-	kload_elf(st, file, size, ELF_MACHINE_AARCH64, &lo, &hi);
-	puts_console("Loader: starting the kernel on AArch64 is not written yet, stopping\n");
-	for (;;)
-		__asm__ volatile("wfi");
+	u64 entry = kload_elf(st, file, size, ELF_MACHINE_AARCH64, &lo, &hi);
+
+	if (!fdt)
+		loader_fail(st, "no device tree from the firmware: finding the hardware through "
+				"ACPI is not written yet");
+	puts_console("Loader: leaving UEFI, starting the kernel with the device tree\n");
+
+	/*
+	 * Leave the firmware (7.4, ExitBootServices). It needs the key of the current memory
+	 * map; nothing may allocate between reading the map and exiting, and if the key is
+	 * stale the map is read again once. No firmware service may be called afterwards.
+	 */
+	efi_status s = EFI_INVALID_PARAMETER;
+
+	for (int tries = 0; tries < 2 && s != EFI_SUCCESS; tries++) {
+		u64 map_size = sizeof(memory_map), key, desc_size;
+		u32 desc_version;
+
+		if (st->boot_services->get_memory_map(
+			&map_size, (struct efi_memory_descriptor *)memory_map, &key, &desc_size,
+			&desc_version) != EFI_SUCCESS)
+			loader_fail(st, "cannot read the memory map");
+		s = st->boot_services->exit_boot_services(image, key);
+	}
+	if (s != EFI_SUCCESS)
+		loader_fail(st, "the firmware would not hand over the machine");
+
+	clean_to_poc(lo, hi);
+	clean_to_poc((u64)(uptr)fdt, (u64)(uptr)fdt + fdt_size(fdt));
+	start_kernel(entry, (u64)(uptr)fdt);
 }

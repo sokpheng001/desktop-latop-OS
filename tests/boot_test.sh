@@ -50,7 +50,10 @@
 #          (make BOARD=virt uefi), which reports the UEFI version, 900-1024 MiB of free
 #          memory and the firmware's ACPI tables (uefi) or, with ACPI off, its device
 #          tree (uefidt), checks the kernel's signature and loads the kernel at its
-#          addresses, then stops: starting it is the next Phase 9 step
+#          addresses. uefi: with ACPI only it must stop (the kernel cannot find its
+#          hardware through ACPI yet). uefidt: it must leave the firmware and start the
+#          kernel at EL1 with that device tree (the same address in the kernel's DTB
+#          line), which must boot as the normal virt run does, up to the shell
 #   uefibad (virt only) the same with one bit of KERNEL.ELF changed: refused
 #   badsig, nosig, otherkey (pc only) the loader must refuse to start the kernel and
 #          halt, before parsing it: one byte of KERNEL.ELF changed; KERNEL.SIG removed;
@@ -587,7 +590,7 @@ for run in $RUNS; do
             "Shell:  type help for the commands" "$SHELL_PROMPT")
         ;;
     uefi | uefidt | uefibad)
-        # virt only: the AArch64 UEFI loader on edk2, without a kernel yet (boots=0).
+        # virt only: the AArch64 UEFI loader on edk2; only uefidt starts the kernel.
         # (edk2's vendor string varies: "EDK II" from Homebrew, "Debian distribution of
         # EDK II".)
         make_args="BOARD=virt uefi"
@@ -602,6 +605,7 @@ for run in $RUNS; do
         if [ "$variant" = uefidt ]; then
             machine_opts=",acpi=off"
             tables="Tables: ACPI none, device tree 0x"
+            boots=1
         fi
         expect=$(printf '%s\n' \
             "$(sed -n 's/^#define OS001_NAME *"\(.*\)"/\1/p' include/version.h) UEFI loader" \
@@ -618,8 +622,16 @@ for run in $RUNS; do
             expect=$(printf '%s\n' "$expect" \
                 "Loader: kernel signature OK (SLH-DSA-SHAKE-256s, key " \
                 'Loader: kernel \OS001\KERNEL.ELF, ' \
-                ", entry 0x0000000040080000" \
-                "Loader: starting the kernel on AArch64 is not written yet, stopping")
+                ", entry 0x0000000040080000")
+            if [ "$variant" = uefidt ]; then
+                expect=$(printf '%s\n' "$expect" \
+                    "Loader: leaving UEFI, starting the kernel with the device tree" \
+                    "$(common_expect virt)" "$(random_expect virt)" \
+                    "$(first_program_expect virt)")
+            else
+                expect=$(printf '%s\n' "$expect" \
+                    "Loader: no device tree from the firmware: finding the hardware through ACPI is not written yet, halting")
+            fi
         fi
         ;;
     badsig | nosig | otherkey)
@@ -900,9 +912,14 @@ for run in $RUNS; do
     case "$board" in
     virt)
         if [ -n "$uefi_aa64" ]; then
+            # The kernel's devices too, as the plain virt run (uefidt starts the kernel).
             qemu_args="-M virt$machine_opts -cpu cortex-a72 -m 1G -nic none
               -drive if=pflash,format=raw,readonly=on,file=$UEFI_FW_AA64
-              -drive format=raw,file=fat:rw:$uefi_esp"
+              -drive format=raw,file=fat:rw:$uefi_esp
+              -global virtio-mmio.force-legacy=false
+              -drive if=none,format=raw,file=build/virt/disk.img,id=disk0
+              -device virtio-blk-device,drive=disk0 -device ramfb
+              -device virtio-keyboard-device"
         else
             qemu_args="-M virt$machine_opts -cpu cortex-a72 -m 1G -nic none -kernel $build_dir/kernel8.img
               -global virtio-mmio.force-legacy=false
@@ -1092,6 +1109,15 @@ f.seek(n); b = f.read(1); f.seek(n); f.write(bytes([b[0] ^ 1]))' "$refused/OS001
         pages=$(tr -d '\r' < "$log" | sed -n 's/^Pages: *\([0-9]*\) free of .*/\1/p' | head -n 1)
         if [ -z "$pages" ] || [ "$pages" -lt 230400 ] || [ "$pages" -gt 262144 ]; then
             missing=$(printf '%s\n' "$missing" "230400-262144 free pages (got ${pages:-none})")
+            missing=${missing#"${missing%%[![:space:]]*}"}
+        fi
+    fi
+    # virt-uefidt: the kernel must be handed the device tree the loader found.
+    if [ "$run" = virt-uefidt ]; then
+        dt=$(tr -d '\r' < "$log" | sed -n 's/.*device tree \(0x[0-9a-f]*\).*/\1/p' | head -n 1)
+        kdt=$(tr -d '\r' < "$log" | sed -n 's/^DTB: *\(0x[0-9a-f]*\).*/\1/p' | head -n 1)
+        if [ -z "$dt" ] || [ "$dt" != "$kdt" ]; then
+            missing=$(printf '%s\n' "$missing" "the kernel's DTB at the loader's device tree (${dt:-none}, got ${kdt:-none})")
             missing=${missing#"${missing%%[![:space:]]*}"}
         fi
     fi
