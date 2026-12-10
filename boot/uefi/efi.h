@@ -6,7 +6,9 @@
  * The parts of UEFI the OS-001 loader uses, written from the "Unified Extensible
  * Firmware Interface (UEFI) Specification", version 2.10 (section numbers refer to it).
  * x86_64 UEFI code uses the Microsoft calling convention, which the loader's compiler
- * target (x86_64 Windows/COFF) makes the default; strings are UCS-2 (16-bit).
+ * target (x86_64 Windows/COFF) makes the default; on AArch64 UEFI uses the standard
+ * AArch64 calling convention, the default of aarch64 Windows/COFF too. Strings are UCS-2
+ * (16-bit).
  */
 
 #ifndef OS001_BOOT_EFI_H
@@ -144,6 +146,9 @@ struct efi_configuration_table {
 	{0x8868e871, 0xe4f1, 0x11d3, {0xbc, 0x22, 0x00, 0x80, 0xc7, 0x3c, 0x88, 0x81}}
 #define EFI_ACPI_10_TABLE_GUID                                                                     \
 	{0xeb9d2d30, 0x2d88, 0x11d3, {0x9a, 0x16, 0x00, 0x90, 0x27, 0x3f, 0xc1, 0x4d}}
+/* A flattened device tree the firmware hands over (4.6.1, Devicetree Tables). */
+#define EFI_DTB_TABLE_GUID                                                                         \
+	{0xb1b621d5, 0xf19c, 0x41a5, {0x83, 0x0b, 0xd9, 0x15, 0x2c, 0x69, 0xaa, 0xe0}}
 
 struct efi_system_table {
 	struct efi_table_header hdr;

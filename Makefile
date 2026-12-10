@@ -105,7 +105,7 @@ $(MKVHD): tools/mkvhd.c
 	$(Q)mkdir -p $(dir $@)
 	$(Q)$(HOSTCC) -std=c17 -O2 -Wall -Wextra -Werror $< -o $@
 
-.PHONY: all run debug image test format check-format clean distclean help
+.PHONY: all run debug image uefi uefi-run test format check-format clean distclean help
 .DEFAULT_GOAL := all
 
 ifeq ($(ARCH),x86_64)
@@ -242,6 +242,50 @@ debug: all
 	@echo "Waiting for GDB: target remote :1234  (symbols: $(ELF))"
 	$(QEMU) $(QEMU_ARGS) -s -S
 
+# ---------------------------------------------------------------------------
+# AArch64 UEFI loader (Phase 9, boot/uefi-aarch64/): make BOARD=virt uefi builds
+# \EFI\BOOT\BOOTAA64.EFI in an EFI system partition folder, a PE32+ application built
+# with clang (aarch64 Windows/COFF target) and lld-link, as the PC's loader is.
+# make BOARD=virt uefi-run boots it in QEMU virt with UEFI firmware (edk2).
+# ---------------------------------------------------------------------------
+CLANG	  ?= clang
+LLD_LINK  ?= lld-link
+UEFI_ESP  := $(BUILD_DIR)/uefi/esp
+UEFI_AA64 := $(UEFI_ESP)/EFI/BOOT/BOOTAA64.EFI
+UEFI_AA64_SRCS := $(sort $(wildcard boot/uefi-aarch64/*.c))
+UEFI_AA64_OBJS := $(patsubst %,$(BUILD_DIR)/uefi/%.o,$(UEFI_AA64_SRCS))
+# -mgeneral-regs-only: the loader must not depend on FP/SIMD state; -fshort-wchar: UEFI
+# strings are 16-bit.
+UEFI_AA64_CFLAGS := -target aarch64-unknown-windows -std=c17 -ffreestanding -fno-builtin \
+		    -fno-stack-protector -fshort-wchar -mgeneral-regs-only -O2 -Wall -Wextra \
+		    -Werror -ffile-prefix-map=$(CURDIR)=. -Iinclude -Iboot/uefi -MMD -MP \
+		    $(CFLAGS_EXTRA)
+# UEFI firmware for 64-bit ARM QEMU machines (edk2): Homebrew's QEMU ships it; on Debian
+# it is in the qemu-efi-aarch64 package.
+UEFI_FW_AA64 ?= $(firstword $(wildcard /opt/homebrew/share/qemu/edk2-aarch64-code.fd \
+	/usr/local/share/qemu/edk2-aarch64-code.fd /usr/share/qemu/edk2-aarch64-code.fd \
+	/usr/share/AAVMF/AAVMF_CODE.fd))
+
+uefi: $(UEFI_AA64)
+
+$(BUILD_DIR)/uefi/%.c.o: %.c
+	$(call echo_cmd,CC,$<)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(CLANG) $(UEFI_AA64_CFLAGS) -c $< -o $@
+
+$(UEFI_AA64): $(UEFI_AA64_OBJS)
+	$(call echo_cmd,LD,$@)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(LLD_LINK) -nologo -machine:arm64 -subsystem:efi_application -entry:efi_main \
+		-nodefaultlib -out:$@ $(UEFI_AA64_OBJS)
+
+uefi-run: $(UEFI_AA64)
+	$(QEMU) -M virt -cpu cortex-a72 -m 1G -nic none \
+		-drive if=pflash,format=raw,readonly=on,file=$(UEFI_FW_AA64) \
+		-drive format=raw,file=fat:rw:$(UEFI_ESP) -nographic
+
+-include $(UEFI_AA64_OBJS:.o=.d)
+
 endif # ARCH
 
 test:
@@ -275,6 +319,7 @@ help:
 	@echo "Targets:"
 	@echo "  all           Build build/<board>/os001.elf, kernel8.img (and qemu.dtb if the board has one)"
 	@echo "  run           Build and boot in QEMU"
+	@echo "  uefi          BOARD=virt: the AArch64 UEFI loader (BOOTAA64.EFI); uefi-run boots it"
 	@echo "  debug         Boot in QEMU halted, waiting for GDB on :1234"
 	@echo "  image         BOARD=pc: bootable disk image build/pc/os001-pc.img (USB stick) and"
 	@echo "                os001-pc.vmdk (VMware); see board/pc/README.md"

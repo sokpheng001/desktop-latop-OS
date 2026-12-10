@@ -46,6 +46,10 @@
 #          IDT (pc-fault: an invalid opcode is reported with our GDT's selectors)
 #          pc-pmm runs the pmm self-test below over the memory from UEFI; the allocator
 #          must hold 900 MiB or more, and only pages the kernel can write
+#   uefi, uefidt (virt only) UEFI firmware (edk2) must start the AArch64 loader
+#          (make BOARD=virt uefi), which reports the UEFI version, 900-1024 MiB of free
+#          memory and the firmware's ACPI tables (uefi) or, with ACPI off, its device
+#          tree (uefidt), then stops: loading the kernel is the next Phase 9 step
 #   badsig, nosig, otherkey (pc only) the loader must refuse to start the kernel and
 #          halt, before parsing it: one byte of KERNEL.ELF changed; KERNEL.SIG removed;
 #          KERNEL.SIG made with a new key pair instead of the one the loader trusts
@@ -96,7 +100,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefidt virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -116,6 +120,10 @@ OVMF_PAIR=$(for d in /opt/homebrew/share/qemu/edk2-x86_64-code.fd:/opt/homebrew/
 PYTHON=${PYTHON:-python3}
 # pc: QEMU without KVM names itself through the hypervisor CPUID leaf.
 PC_VM_LINE='VM:     QEMU (TCG emulation) (signature "TCGTCGTCGTCG")'
+# UEFI firmware for 64-bit ARM (virt-uefi runs), as the Makefile's UEFI_FW_AA64.
+UEFI_FW_AA64=${UEFI_FW_AA64:-$(for f in /opt/homebrew/share/qemu/edk2-aarch64-code.fd \
+    /usr/local/share/qemu/edk2-aarch64-code.fd /usr/share/qemu/edk2-aarch64-code.fd \
+    /usr/share/AAVMF/AAVMF_CODE.fd; do [ -f "$f" ] && echo "$f" && break; done)}
 
 # What the keyboard run types: capitals and shifted symbols exercise Shift.
 KEYS_TEXT='Hello, OS-001! a+b=(c) "ok"? [x]_y'
@@ -320,6 +328,7 @@ for run in $RUNS; do
     pc_boot= # default: the ESP folder of the variant's own build (set below)
     pc_boot_fmt=raw
     pc_firmware="-drive if=pflash,format=raw,readonly=on,file=$OVMF"
+    uefi_aa64=
     expect=$(common_expect "$board")
     case "$variant" in
     "")
@@ -573,6 +582,27 @@ for run in $RUNS; do
             "Boot:   volume \"OS-001 BOOT\" on ahci0p1, the partition the loader was read from" \
             "Exec:   starting HELLO.BIN from ahci0p1" "$HELLO_BIN_LINE" \
             "Shell:  type help for the commands" "$SHELL_PROMPT")
+        ;;
+    uefi | uefidt)
+        # virt only: the AArch64 UEFI loader on edk2, without a kernel yet (boots=0).
+        make_args="BOARD=virt uefi"
+        uefi_aa64=1
+        boots=0
+        if [ -z "$UEFI_FW_AA64" ]; then
+            echo "  FAIL    boot $run: no UEFI firmware for AArch64 found"
+            status=1
+            continue
+        fi
+        tables="Tables: ACPI 0x"
+        if [ "$variant" = uefidt ]; then
+            machine_opts=",acpi=off"
+            tables="Tables: ACPI none, device tree 0x"
+        fi
+        expect=$(printf '%s\n' \
+            "$(sed -n 's/^#define OS001_NAME *"\(.*\)"/\1/p' include/version.h) UEFI loader" \
+            "(AArch64)" "UEFI:   2." ", firmware EDK II" \
+            " MiB free in the firmware's memory map" "$tables" \
+            "Loader: loading the kernel on AArch64 is not written yet, stopping")
         ;;
     badsig | nosig | otherkey)
         # pc only: the loader must stop before the kernel runs, on a copy of the ESP
@@ -850,11 +880,18 @@ for run in $RUNS; do
 
     # Raw images: QEMU follows the arm64 boot protocol and passes the Device Tree in x0.
     case "$board" in
-    virt) qemu_args="-M virt$machine_opts -cpu cortex-a72 -m 1G -nic none -kernel $build_dir/kernel8.img
+    virt)
+        if [ -n "$uefi_aa64" ]; then
+            qemu_args="-M virt$machine_opts -cpu cortex-a72 -m 1G -nic none
+              -drive if=pflash,format=raw,readonly=on,file=$UEFI_FW_AA64
+              -drive format=raw,file=fat:rw:$build_dir/uefi/esp"
+        else
+            qemu_args="-M virt$machine_opts -cpu cortex-a72 -m 1G -nic none -kernel $build_dir/kernel8.img
               -global virtio-mmio.force-legacy=false
               -drive if=none,format=raw,file=$build_dir/disk.img,id=disk0
               -device virtio-blk-device,drive=disk0 -device ramfb
-              -device virtio-keyboard-device" ;;
+              -device virtio-keyboard-device"
+        fi ;;
     rpi4) qemu_args="-M raspi4b$machine_opts -kernel $build_dir/kernel8.img -dtb $build_dir/qemu.dtb
               -drive if=sd,format=raw,file=$build_dir/disk.img" ;;
     pc)
@@ -1033,6 +1070,14 @@ f.seek(n); b = f.read(1); f.seek(n); f.write(bytes([b[0] ^ 1]))' "$refused/OS001
         pages=$(tr -d '\r' < "$log" | sed -n 's/^Pages: *\([0-9]*\) free of .*/\1/p' | head -n 1)
         if [ -z "$pages" ] || [ "$pages" -lt 230400 ] || [ "$pages" -gt 262144 ]; then
             missing=$(printf '%s\n' "$missing" "230400-262144 free pages (got ${pages:-none})")
+            missing=${missing#"${missing%%[![:space:]]*}"}
+        fi
+    fi
+    # virt-uefi: the firmware's map must show nearly all of QEMU's 1 GiB free.
+    if [ -n "$uefi_aa64" ]; then
+        mib=$(tr -d '\r' < "$log" | sed -n 's/.*Memory: \([0-9]*\) MiB free.*/\1/p' | head -n 1)
+        if [ -z "$mib" ] || [ "$mib" -lt 900 ] || [ "$mib" -gt 1024 ]; then
+            missing=$(printf '%s\n' "$missing" "900-1024 MiB free in the UEFI memory map (got ${mib:-none})")
             missing=${missing#"${missing%%[![:space:]]*}"}
         fi
     fi
