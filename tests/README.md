@@ -101,6 +101,17 @@ message, R, FORS part or hypertree part, and signatures one byte too short or to
 rejected. Our own signatures must verify, not with another context or message, and a context
 of 256 bytes must be refused.
 
+## ChaCha20-Poly1305 tests: `chacha20poly1305_test.sh`
+
+Runs ChaCha20-Poly1305 (`lib/chacha20poly1305.c`) against all 24 test vectors of RFC 8439
+(`tests/vectors/rfc8439.txt`, copied unchanged from the RFC): keystream blocks, encryption,
+Poly1305 tags (including the appendix's carry and reduction edge cases, and every vector fed
+in two pieces split at every point and byte by byte), Poly1305 key generation, and the AEAD
+both ways and in place. A changed ciphertext byte, tag bit, additional data, nonce or key and a
+shortened message must be refused with the output untouched; the 32-bit block counter must
+never wrap. Then 300 random messages (0-1100 bytes, random additional data, keys and nonces)
+must seal exactly as the Python `cryptography` package (OpenSSL) seals them.
+
 ## Signing tool tests: `slhsign_test.sh`
 
 Builds the boot chain's signing tool (`tools/slhsign.c`) and checks it: key pairs of 64 and 128

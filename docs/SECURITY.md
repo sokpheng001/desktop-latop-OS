@@ -124,7 +124,7 @@ public-key cryptography is needed:
 | Key establishment (network connections, wrapping disk and file keys, sharing keys between devices) | ML-KEM-1024 (FIPS 203) | Hybrid with X25519 while the new schemes are young: the shared secret combines both, so it holds as long as either does |
 | Signatures (program and update signing, signed packages) | ML-DSA-87 (FIPS 204) | |
 | Boot chain (our loader checking the kernel) | SLH-DSA (FIPS 205), SHAKE-256 parameter sets | Hash-based: its security rests only on the hash function, the most conservative choice for the root of trust. Larger signatures do not matter at boot |
-| Encryption of data (disks, files, network traffic) | AES-256-GCM or ChaCha20-Poly1305; AES-256-XTS for whole disks | Symmetric ciphers stay safe with 256-bit keys (Grover's algorithm halves the effective key length, leaving 128 bits). No 128-bit keys |
+| Encryption of data (disks, files, network traffic) | ChaCha20-Poly1305 (RFC 8439, `lib/chacha20poly1305.c`, done); AES-256-GCM only with the CPU's AES instructions; AES-256-XTS for whole disks | Symmetric ciphers stay safe with 256-bit keys (Grover's algorithm halves the effective key length, leaving 128 bits). No 128-bit keys. ChaCha20 first: only additions, rotations and XORs, so it is constant time in software on every board, where table-based AES is not |
 | Hashing and key derivation | SHA-384, SHA-512, SHA3-256 or SHAKE-256; HKDF with them | No SHA-1 or MD5 |
 
 **No RSA, anywhere.** OS-001's own code never uses RSA, for encryption, key exchange or

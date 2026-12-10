@@ -50,7 +50,7 @@ KEY_SRC      := $(BUILD_DIR)/loader/kernel_key.c
 LOADER_SRCS := $(sort $(wildcard boot/uefi/*.c)) drivers/uart16550/uart16550.c lib/slhdsa.c 	       lib/sha3.c lib/string.c
 LOADER_OBJS := $(patsubst %,$(BUILD_DIR)/loader/%.o,$(LOADER_SRCS)) $(KEY_SRC:.c=.o)
 
-KERNEL_SRCS := $(sort $(wildcard arch/x86_64/*.S arch/x86_64/*.c)) lib/kprintf.c lib/string.c lib/crc32.c lib/fdt.c lib/sha3.c lib/mlkem.c lib/mlkem1024.c lib/mldsa.c lib/mldsa87.c lib/aml.c lib/hypervisor.c kernel/gpt.c \
+KERNEL_SRCS := $(sort $(wildcard arch/x86_64/*.S arch/x86_64/*.c)) lib/kprintf.c lib/string.c lib/crc32.c lib/fdt.c lib/sha3.c lib/mlkem.c lib/mlkem1024.c lib/mldsa.c lib/mldsa87.c lib/chacha20poly1305.c lib/aml.c lib/hypervisor.c kernel/gpt.c \
 	       $(sort $(wildcard board/pc/*.c)) drivers/uart16550/uart16550.c kernel/pmm.c \
 	       kernel/selftest_pmm.c kernel/irq.c kernel/time.c kernel/thread.c kernel/heap.c \
 	       kernel/console.c kernel/fb.c kernel/fbcon.c lib/font.c \
