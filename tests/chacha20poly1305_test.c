@@ -150,6 +150,12 @@ static void check_aead(const struct vec *v)
 	u8 tag[16], key[32], nonce[12], aad[FIELD_MAX];
 	usize n = (usize)v->ciphertext_len;
 
+	/* Every AEAD vector has a message and additional data (RFC 8439, 2.8.2 and A.5). */
+	if (v->ciphertext_len < 1 || v->aad_len < 1) {
+		check(false, v->name, "AEAD vector without a message or additional data");
+		return;
+	}
+
 	if (v->plaintext_len >= 0 && v->plaintext_len == v->ciphertext_len) {
 		check(chacha20poly1305_seal(out, tag, v->plaintext, n, v->aad, (usize)v->aad_len,
 					    v->key, v->nonce) == 0,
@@ -256,7 +262,9 @@ static void new_vec(struct vec *v, const char *name)
 	memset(v, 0, sizeof(*v));
 	v->plaintext_len = v->ciphertext_len = v->text_len = v->aad_len = -1;
 	v->key_len = v->nonce_len = v->keystream_len = v->otk_len = v->tag_len = -1;
-	snprintf(v->name, sizeof(v->name), "%s", name);
+	/* At most sizeof(name) - 1 characters, always terminated (longer names are cut). */
+	for (size_t i = 0; i + 1 < sizeof(v->name) && name[i]; i++)
+		v->name[i] = name[i];
 }
 
 /* The 32-bit block counter must never wrap: the keystream would repeat. */
