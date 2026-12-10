@@ -49,7 +49,9 @@
 #   uefi, uefidt (virt only) UEFI firmware (edk2) must start the AArch64 loader
 #          (make BOARD=virt uefi), which reports the UEFI version, 900-1024 MiB of free
 #          memory and the firmware's ACPI tables (uefi) or, with ACPI off, its device
-#          tree (uefidt), then stops: loading the kernel is the next Phase 9 step
+#          tree (uefidt), checks the kernel's signature and loads the kernel at its
+#          addresses, then stops: starting it is the next Phase 9 step
+#   uefibad (virt only) the same with one bit of KERNEL.ELF changed: refused
 #   badsig, nosig, otherkey (pc only) the loader must refuse to start the kernel and
 #          halt, before parsing it: one byte of KERNEL.ELF changed; KERNEL.SIG removed;
 #          KERNEL.SIG made with a new key pair instead of the one the loader trusts
@@ -100,7 +102,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefidt virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefidt virt-uefibad virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -329,6 +331,7 @@ for run in $RUNS; do
     pc_boot_fmt=raw
     pc_firmware="-drive if=pflash,format=raw,readonly=on,file=$OVMF"
     uefi_aa64=
+    uefi_esp="build/virt/uefi/esp"
     expect=$(common_expect "$board")
     case "$variant" in
     "")
@@ -583,7 +586,7 @@ for run in $RUNS; do
             "Exec:   starting HELLO.BIN from ahci0p1" "$HELLO_BIN_LINE" \
             "Shell:  type help for the commands" "$SHELL_PROMPT")
         ;;
-    uefi | uefidt)
+    uefi | uefidt | uefibad)
         # virt only: the AArch64 UEFI loader on edk2, without a kernel yet (boots=0).
         # (edk2's vendor string varies: "EDK II" from Homebrew, "Debian distribution of
         # EDK II".)
@@ -603,8 +606,21 @@ for run in $RUNS; do
         expect=$(printf '%s\n' \
             "$(sed -n 's/^#define OS001_NAME *"\(.*\)"/\1/p' include/version.h) UEFI loader" \
             "(AArch64)" "UEFI:   2." ", firmware " "EDK II" \
-            " MiB free in the firmware's memory map" "$tables" \
-            "Loader: loading the kernel on AArch64 is not written yet, stopping")
+            " MiB free in the firmware's memory map" "$tables")
+        if [ "$variant" = uefibad ]; then
+            # A copy of the ESP folder with the kernel changed (made below).
+            refused=$LOG_DIR/esp-$run
+            uefi_esp=$refused
+            forbid="Loader: kernel \OS001\KERNEL.ELF"
+            expect=$(printf '%s\n' "$expect" \
+                "Loader: the kernel's signature is not valid (refusing a changed kernel), halting")
+        else
+            expect=$(printf '%s\n' "$expect" \
+                "Loader: kernel signature OK (SLH-DSA-SHAKE-256s, key " \
+                'Loader: kernel \OS001\KERNEL.ELF, ' \
+                ", entry 0x0000000040080000" \
+                "Loader: starting the kernel on AArch64 is not written yet, stopping")
+        fi
         ;;
     badsig | nosig | otherkey)
         # pc only: the loader must stop before the kernel runs, on a copy of the ESP
@@ -886,7 +902,7 @@ for run in $RUNS; do
         if [ -n "$uefi_aa64" ]; then
             qemu_args="-M virt$machine_opts -cpu cortex-a72 -m 1G -nic none
               -drive if=pflash,format=raw,readonly=on,file=$UEFI_FW_AA64
-              -drive format=raw,file=fat:rw:$build_dir/uefi/esp"
+              -drive format=raw,file=fat:rw:$uefi_esp"
         else
             qemu_args="-M virt$machine_opts -cpu cortex-a72 -m 1G -nic none -kernel $build_dir/kernel8.img
               -global virtio-mmio.force-legacy=false
@@ -923,9 +939,13 @@ for run in $RUNS; do
     fi
     if [ -n "$refused" ]; then
         rm -rf "$refused"
-        cp -R "$build_dir/esp" "$refused"
+        if [ -n "$uefi_aa64" ]; then
+            cp -R "build/virt/uefi/esp" "$refused"
+        else
+            cp -R "$build_dir/esp" "$refused"
+        fi
         case "$variant" in
-        badsig)
+        badsig | uefibad)
             # One bit in the middle of the code: the file still parses as an ELF, so
             # only the signature check can catch it.
             $PYTHON -c 'import sys; f = open(sys.argv[1], "r+b"); n = f.seek(0, 2) // 2

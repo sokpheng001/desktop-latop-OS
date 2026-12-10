@@ -55,7 +55,8 @@ The loader starts only a kernel with a valid SLH-DSA-SHAKE-256s signature (FIPS 
 why on COM1 and the screen and halts. The build signs the kernel itself (`tools/slhsign.c`).
 By default it makes a development key pair once, in `build/keys/kernel-dev.key` (readable by
 its owner only) and `kernel-dev.pub`; `make distclean` deletes it, and the next build makes a
-new one. A release build names its own key: `make BOARD=pc SIGN_KEY=/path/to/release` uses
+new one. The same key signs the AArch64 kernel for its UEFI loader (`make BOARD=virt uefi`). A release
+build names its own key: `make BOARD=pc SIGN_KEY=/path/to/release` uses
 `release.key` and `release.pub`, which must already exist. Secret keys are never committed.
 The boot report names the key by the start of its public root: `Loader: kernel signature OK
 (SLH-DSA-SHAKE-256s, key 1f2e3d4c5b6a7980...)`.

@@ -97,6 +97,21 @@ $(SLHSIGN): tools/slhsign.c lib/slhdsa.c lib/sha3.c include/lib/slhdsa.h include
 	$(Q)$(HOSTCC) -std=c17 -O2 -Wall -Wextra -Werror -Iinclude tools/slhsign.c lib/slhdsa.c \
 		lib/sha3.c -o $@
 
+# Kernel signatures (include/kernel_sig.h): the build signs KERNEL.ELF with SIGN_KEY's
+# secret key (SIGN_KEY.key) and builds its public key (SIGN_KEY.pub) into the UEFI
+# loaders, which refuse a kernel without a valid signature. By default a development key
+# pair is made once in build/keys/ (outside the repository, never committed) and used by
+# every board; a release build names its own key: make SIGN_KEY=/path/to/release (the
+# files must exist).
+DEV_SIGN_KEY := build/keys/kernel-dev
+SIGN_KEY     ?= $(DEV_SIGN_KEY)
+
+# Only the development key is ever made by the build; a missing release key stops it.
+$(DEV_SIGN_KEY).pub: | $(SLHSIGN)
+	$(call echo_cmd,KEYGEN,$@)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(SLHSIGN) keygen $@ $(DEV_SIGN_KEY).key
+
 # Fixed-size VHD copy of the image for VirtualBox (tools/mkvhd.c).
 MKVHD := build/host/mkvhd
 
@@ -252,8 +267,14 @@ CLANG	  ?= clang
 LLD_LINK  ?= lld-link
 UEFI_ESP  := $(BUILD_DIR)/uefi/esp
 UEFI_AA64 := $(UEFI_ESP)/EFI/BOOT/BOOTAA64.EFI
-UEFI_AA64_SRCS := $(sort $(wildcard boot/uefi-aarch64/*.c))
-UEFI_AA64_OBJS := $(patsubst %,$(BUILD_DIR)/uefi/%.o,$(UEFI_AA64_SRCS))
+# The loader shares kload.c with the PC's loader, and the SLH-DSA verifier with the host
+# signing tool; the kernel it loads is this board's, signed (KERNEL.SIG).
+UEFI_AA64_SRCS := $(sort $(wildcard boot/uefi-aarch64/*.c)) boot/uefi/kload.c lib/slhdsa.c \
+		  lib/sha3.c lib/string.c
+UEFI_KEY_SRC   := $(BUILD_DIR)/uefi/kernel_key.c
+UEFI_AA64_OBJS := $(patsubst %,$(BUILD_DIR)/uefi/%.o,$(UEFI_AA64_SRCS)) $(UEFI_KEY_SRC:.c=.o)
+UEFI_KERNEL    := $(UEFI_ESP)/OS001/KERNEL.ELF
+UEFI_KERNEL_SIG := $(UEFI_ESP)/OS001/KERNEL.SIG
 # -mgeneral-regs-only: the loader must not depend on FP/SIMD state; -fshort-wchar: UEFI
 # strings are 16-bit.
 UEFI_AA64_CFLAGS := -target aarch64-unknown-windows -std=c17 -ffreestanding -fno-builtin \
@@ -266,7 +287,26 @@ UEFI_FW_AA64 ?= $(firstword $(wildcard /opt/homebrew/share/qemu/edk2-aarch64-cod
 	/usr/local/share/qemu/edk2-aarch64-code.fd /usr/share/qemu/edk2-aarch64-code.fd \
 	/usr/share/AAVMF/AAVMF_CODE.fd))
 
-uefi: $(UEFI_AA64)
+uefi: $(UEFI_AA64) $(UEFI_KERNEL) $(UEFI_KERNEL_SIG)
+
+$(UEFI_KEY_SRC): $(SIGN_KEY).pub $(SLHSIGN)
+	$(call echo_cmd,PUBKEY,$@)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(SLHSIGN) pubkey-c $< $@
+
+$(UEFI_KEY_SRC:.c=.o): $(UEFI_KEY_SRC)
+	$(call echo_cmd,CC,$<)
+	$(Q)$(CLANG) $(UEFI_AA64_CFLAGS) -c $< -o $@
+
+$(UEFI_KERNEL): $(ELF)
+	$(call echo_cmd,INSTALL,$@)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)cp $< $@
+
+$(UEFI_KERNEL_SIG): $(UEFI_KERNEL) $(SIGN_KEY).pub $(SLHSIGN)
+	$(call echo_cmd,SIGN,$@)
+	$(Q)$(SLHSIGN) sign $(SIGN_KEY).key $(UEFI_KERNEL) $@
+	$(Q)$(SLHSIGN) verify $(SIGN_KEY).pub $(UEFI_KERNEL) $@
 
 $(BUILD_DIR)/uefi/%.c.o: %.c
 	$(call echo_cmd,CC,$<)
@@ -279,7 +319,7 @@ $(UEFI_AA64): $(UEFI_AA64_OBJS)
 	$(Q)$(LLD_LINK) -nologo -machine:arm64 -subsystem:efi_application -entry:efi_main \
 		-nodefaultlib -out:$@ $(UEFI_AA64_OBJS)
 
-uefi-run: $(UEFI_AA64)
+uefi-run: uefi
 	$(QEMU) -M virt -cpu cortex-a72 -m 1G -nic none \
 		-drive if=pflash,format=raw,readonly=on,file=$(UEFI_FW_AA64) \
 		-drive format=raw,file=fat:rw:$(UEFI_ESP) -nographic

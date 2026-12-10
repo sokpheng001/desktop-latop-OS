@@ -14,7 +14,11 @@ Boot loaders for machines whose firmware does not start the kernel directly.
   (`include/arch/x86_64/boot_info.h`).
 - `uefi-aarch64/`: the OS-001 UEFI loader for 64-bit ARM machines (`BOOTAA64.EFI`, Phase 9),
   built with `make BOARD=virt uefi` (clang, aarch64 Windows/COFF target, and lld-link) and
-  booted on edk2 with `make BOARD=virt uefi-run`. Part 1: it reports itself, the UEFI version
-  and firmware, the free memory in the firmware's map and the ACPI and device tree tables it
-  finds, then stops; it shares `uefi/efi.h` with the PC loader. Loading the kernel is the next
-  step.
+  booted on edk2 with `make BOARD=virt uefi-run`. It reports itself, the UEFI version and
+  firmware, the free memory in the firmware's map and the ACPI and device tree tables it finds,
+  then reads, checks and loads the board's kernel (signed like the PC's) and stops; starting the
+  kernel is the next step.
+- `uefi/kload.c`: what both loaders share: reading `\OS001\KERNEL.ELF` and `KERNEL.SIG` from the
+  boot disk, the SLH-DSA signature check over the whole file before any of it is parsed, and
+  loading the ELF segments at their physical addresses. Each loader provides `loader_puts`
+  (its console) and `loader_halt` (how its CPU stops).

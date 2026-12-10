@@ -140,7 +140,7 @@ device's replies as untrusted input.
 Goal: OS-001 boots on 64-bit ARM machines with UEFI firmware, as ARM PCs and the virtual
 machines on Apple Silicon Macs have, finding its hardware through ACPI.
 - [x] UEFI on AArch64, part 1: the AArch64 loader (`BOOTAA64.EFI`, clang and lld-link) reports itself, the firmware, its free memory and the ACPI and device tree tables the firmware hands over; boot runs on QEMU `virt` with edk2 firmware
-- [ ] UEFI on AArch64, part 2: the loader shares its file reading, signature check and ELF loading with the PC loader, and loads and checks the AArch64 kernel (`KERNEL.ELF` and `KERNEL.SIG`)
+- [x] UEFI on AArch64, part 2: the loader shares its file reading, signature check and ELF loading with the PC loader, and loads and checks the AArch64 kernel (`KERNEL.ELF` and `KERNEL.SIG`)
 - [ ] UEFI on AArch64, part 3: the loader leaves the firmware and starts the kernel at EL1 with the memory map, the screen and the firmware's tables; the kernel runs from UEFI's memory map instead of a device tree's
 - [ ] UEFI on AArch64, part 4: hardware found through ACPI instead of a device tree: the serial port (SPCR), the interrupt controller (MADT: GICv2 and GICv3), the timer (GTDT)
 - [ ] UEFI on AArch64, part 5: PCI Express (MCFG) with the PC's drivers (virtio, NVMe, xHCI, AHCI), and a bootable AArch64 disk image

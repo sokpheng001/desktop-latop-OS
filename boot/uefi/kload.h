@@ -1,0 +1,55 @@
+/*
+ * Project: OS-001
+ * Date: 2026-12-10
+ * Authors: kwan, oda, sokpheng001
+ *
+ * What the UEFI loaders for every architecture share (boot/uefi/kload.c): reading the
+ * kernel and its signature from the boot disk, checking the signature, and loading the
+ * kernel's ELF segments at their physical addresses. Each loader provides the two
+ * functions below for its own machine.
+ */
+
+#ifndef OS001_BOOT_KLOAD_H
+#define OS001_BOOT_KLOAD_H
+
+#include "efi.h"
+
+/* Where the kernel is, on the disk the loader came from (UCS-2, '\' separated). */
+#define KERNEL_PATH	  u"\\OS001\\KERNEL.ELF"
+#define KERNEL_PATH_ASCII "\\OS001\\KERNEL.ELF"
+#define SIG_PATH	  u"\\OS001\\KERNEL.SIG"
+#define SIG_PATH_ASCII	  "\\OS001\\KERNEL.SIG"
+
+/* ELF machine numbers (System V ABI): the kernel must be built for the loader's CPU. */
+#define ELF_MACHINE_X86_64  62u
+#define ELF_MACHINE_AARCH64 183u
+
+/* Provided by each loader: print on its console(s), while the firmware still runs. */
+void loader_puts(const char *s);
+
+/* Provided by each loader: stop for good after the reason was printed ("Loader: why,
+ * halting"), telling the user on the screen too where the loader can. */
+void loader_halt(struct efi_system_table *st, const char *why) __attribute__((noreturn));
+
+void loader_put_dec(u64 v);
+void loader_put_hex(u64 v);
+
+/* Print "Loader: why, halting", stop the firmware's watchdog and halt. */
+void loader_fail(struct efi_system_table *st, const char *why) __attribute__((noreturn));
+
+/*
+ * Read \OS001\KERNEL.ELF and \OS001\KERNEL.SIG from the loader's own disk and check the
+ * signature over the whole file before any of it is parsed; stops on any failure.
+ * Returns the file's size and its contents in *out.
+ */
+u64 kload_read_kernel(efi_handle image, struct efi_system_table *st, u8 **out);
+
+/*
+ * Check the ELF headers (a 64-bit little-endian executable for machine), take the pages
+ * covering every loadable segment from the firmware at exactly their physical addresses
+ * and copy the segments there; stops on any failure. Returns the entry point and the
+ * page-aligned range [*lo, *hi) the kernel occupies, and prints both.
+ */
+u64 kload_elf(struct efi_system_table *st, const u8 *file, u64 size, u16 machine, u64 *lo, u64 *hi);
+
+#endif /* OS001_BOOT_KLOAD_H */

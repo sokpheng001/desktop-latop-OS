@@ -3,14 +3,16 @@
  * Date: 2026-12-10
  * Authors: kwan, oda, sokpheng001
  *
- * The OS-001 UEFI loader for AArch64 (\EFI\BOOT\BOOTAA64.EFI), part 1: it reports itself,
- * the UEFI version and firmware, the free memory in the firmware's memory map, and where
- * the firmware's ACPI and device tree tables are (UEFI 2.10, 4.6), on the firmware's text
- * console, which UEFI firmware for ARM machines sends to the serial port. Loading the
- * kernel follows (docs/ROADMAP.md, Phase 9); until then it stops here.
+ * The OS-001 UEFI loader for AArch64 (\EFI\BOOT\BOOTAA64.EFI). It reports itself, the
+ * UEFI version and firmware, the free memory in the firmware's memory map, and where the
+ * firmware's ACPI and device tree tables are (UEFI 2.10, 4.6), on the firmware's text
+ * console, which UEFI firmware for ARM machines sends to the serial port. Then it reads
+ * \OS001\KERNEL.ELF, checks its signature \OS001\KERNEL.SIG and places its segments at
+ * their physical addresses (kload.c, shared with the PC's loader). Leaving the firmware
+ * and starting the kernel follow (docs/ROADMAP.md, Phase 9); until then it stops there.
  */
 
-#include "efi.h"
+#include "kload.h"
 #include "version.h"
 
 /* Room for the firmware's memory map (descriptors are about 48 bytes each). */
@@ -39,26 +41,19 @@ static void puts_console(const char *s)
 	sys->con_out->output_string(sys->con_out, buf);
 }
 
-static void put_dec(u64 v)
+/* Shared code (kload.c) prints here: the firmware's console. */
+void loader_puts(const char *s)
 {
-	char buf[21];
-	int n = 20;
-
-	buf[n] = '\0';
-	do
-		buf[--n] = (char)('0' + v % 10);
-	while ((v /= 10) != 0);
-	puts_console(buf + n);
+	puts_console(s);
 }
 
-static void put_hex(u64 v)
+/* After loader_fail's line on the console: stop (the line is already on the screen). */
+void loader_halt(struct efi_system_table *st, const char *why)
 {
-	char buf[19] = "0x";
-
-	for (int i = 0; i < 16; i++)
-		buf[2 + i] = "0123456789abcdef"[(v >> (60 - 4 * i)) & 0xfu];
-	buf[18] = '\0';
-	puts_console(buf);
+	(void)st;
+	(void)why;
+	for (;;)
+		__asm__ volatile("wfi");
 }
 
 /* A firmware string (UCS-2), ASCII characters only (others as '?'). */
@@ -115,7 +110,6 @@ efi_status efi_main(efi_handle image, struct efi_system_table *st)
 	static const struct efi_guid acpi20 = EFI_ACPI_20_TABLE_GUID;
 	static const struct efi_guid dtb = EFI_DTB_TABLE_GUID;
 
-	(void)image;
 	sys = st;
 	/* The firmware resets the machine after 5 minutes unless the watchdog is stopped
 	 * (7.5, SetWatchdogTimer). */
@@ -123,13 +117,13 @@ efi_status efi_main(efi_handle image, struct efi_system_table *st)
 
 	puts_console("\n" OS001_NAME " UEFI loader " OS001_VERSION " (AArch64)\n");
 	puts_console("UEFI:   ");
-	put_dec(st->hdr.revision >> 16);
+	loader_put_dec(st->hdr.revision >> 16);
 	puts_console(".");
-	put_dec((st->hdr.revision & 0xffffu) / 10);
+	loader_put_dec((st->hdr.revision & 0xffffu) / 10);
 	puts_console(", firmware ");
 	put_ucs2(st->firmware_vendor);
 	puts_console("\nMemory: ");
-	put_dec(free_mib());
+	loader_put_dec(free_mib());
 	puts_console(" MiB free in the firmware's memory map\n");
 
 	const void *rsdp = find_table(&acpi20);
@@ -137,15 +131,22 @@ efi_status efi_main(efi_handle image, struct efi_system_table *st)
 
 	puts_console("Tables: ACPI ");
 	if (rsdp)
-		put_hex((u64)(uptr)rsdp);
+		loader_put_hex((u64)(uptr)rsdp);
 	else
 		puts_console("none");
 	puts_console(", device tree ");
 	if (fdt)
-		put_hex((u64)(uptr)fdt);
+		loader_put_hex((u64)(uptr)fdt);
 	else
 		puts_console("none");
-	puts_console("\nLoader: loading the kernel on AArch64 is not written yet, stopping\n");
+	puts_console("\n");
+
+	u8 *file;
+	u64 lo, hi;
+	u64 size = kload_read_kernel(image, st, &file);
+
+	kload_elf(st, file, size, ELF_MACHINE_AARCH64, &lo, &hi);
+	puts_console("Loader: starting the kernel on AArch64 is not written yet, stopping\n");
 	for (;;)
 		__asm__ volatile("wfi");
 }
