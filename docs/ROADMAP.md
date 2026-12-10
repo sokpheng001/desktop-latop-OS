@@ -133,7 +133,8 @@ device's replies as untrusted input.
 - [x] SLH-DSA, part 4b: the build signs the kernel (`KERNEL.SIG`) with a key kept outside the repository, and the loader checks the signature with its built-in public key before starting the kernel; boot runs with a changed kernel and a missing signature
   - Note: the owner decides where the release signing key is kept (the build uses a local development key, never committed)
 - [x] Authenticated encryption, part 1: ChaCha20-Poly1305 (RFC 8439), constant time, checked against the RFC's test vectors and an independent implementation. Chosen over AES-256-GCM because it is constant time in plain software on every board; AES without hardware instructions needs table lookups that leak timing
-- [ ] Authenticated encryption, part 2: the kernel's crypto service: programs use keys by handle through system calls and never see them (keys never leave the kernel); AES-256 with the CPUs' AES instructions can join later
+- [x] Authenticated encryption, part 2a: the kernel's key store (`kernel/keys.c`): 256-bit keys from the strong random generator, named by handles, owned by one program each, never readable; sealing and opening with ChaCha20-Poly1305, with nonces the store counts itself; keys wiped when destroyed or when their owner ends
+- [ ] Authenticated encryption, part 2b: system calls for the key store (new key, seal, open, destroy), keys released when a program ends, and a user-mode self-test; AES-256 with the CPUs' AES instructions can join later
 
 ## Phase 9 — ARM PCs and Apple Silicon virtual machines (v0.9.0)
 Split into small steps before work starts.

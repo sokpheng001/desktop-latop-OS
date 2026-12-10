@@ -158,5 +158,6 @@ Rules for the implementation:
    SLH-DSA signature, §7), and a decision on where the release signing key is kept.
 7. IOMMU, before drivers that use DMA on real hardware.
 8. KASLR, memory quotas per program.
-9. The post-quantum crypto service (§7), before disk encryption, signed programs or
+9. The post-quantum crypto service (§7; the kernel's key store is done, its system calls
+   follow), before disk encryption, signed programs or
    networking.

@@ -112,6 +112,18 @@ shortened message must be refused with the output untouched; the 32-bit block co
 never wrap. Then 300 random messages (0-1100 bytes, random additional data, keys and nonces)
 must seal exactly as the Python `cryptography` package (OpenSSL) seals them.
 
+## Key store tests: `keys_test.sh`
+
+Builds the kernel's key store (`kernel/keys.c`) for the host with the real random generator
+and ChaCha20-Poly1305. No key may be made before the generator is strong. Keys must differ and
+their handles must never be 0. Sealed data must open again only for its owner, with the same
+key and additional data; another program's handle, handle 0, made-up handles, a destroyed
+key's handle and an old handle to a reused slot must be refused, and a changed message or
+nonce rejected, with the output untouched. Nonces must count up from 0, so the same data seals
+differently. A full store refuses more keys. Destroying a key and ending its owner must wipe
+its memory, and only that owner's keys. A sealed message must open with ChaCha20-Poly1305
+itself, as `include/keys.h` describes its layout.
+
 ## Signing tool tests: `slhsign_test.sh`
 
 Builds the boot chain's signing tool (`tools/slhsign.c`) and checks it: key pairs of 64 and 128

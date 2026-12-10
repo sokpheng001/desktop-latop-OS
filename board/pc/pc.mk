@@ -57,7 +57,7 @@ KERNEL_SRCS := $(sort $(wildcard arch/x86_64/*.S arch/x86_64/*.c)) lib/kprintf.c
 	       kernel/keyboard.c kernel/selftest_keyboard.c kernel/pointer.c kernel/selftest_pointer.c drivers/i8042/i8042.c drivers/pci/pci.c \
 	       drivers/ahci/ahci.c drivers/nvme/nvme.c drivers/xhci/xhci.c drivers/virtio/virtio_blk.c drivers/virtio/virtio_input.c drivers/virtio_pci/virtio_pci.c drivers/usb/desc.c drivers/usb/hid.c drivers/usb/msc.c kernel/block.c fs/fat32.c kernel/exec.c kernel/shell.c \
 	       kernel/user.c kernel/ipc.c kernel/perm.c kernel/selftest_user.c \
-	       kernel/hardening.c kernel/selftest_hardening.c kernel/random.c kernel/random_seed.c
+	       kernel/hardening.c kernel/selftest_hardening.c kernel/random.c kernel/random_seed.c kernel/keys.c
 KERNEL_OBJS := $(patsubst %,$(BUILD_DIR)/kernel/%.o,$(KERNEL_SRCS))
 DEPS	    := $(LOADER_OBJS:.o=.d) $(KERNEL_OBJS:.o=.d)
 
