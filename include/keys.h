@@ -16,8 +16,10 @@
 #include "lib/chacha20poly1305.h"
 #include "types.h"
 
-/* Keys held at once, by all programs together. */
-#define KEYS_MAX 32u
+/* Keys held at once, by all programs together, and by any one owner (so one program
+ * cannot take every slot). */
+#define KEYS_MAX       32u
+#define KEYS_PER_OWNER 8u
 
 /*
  * A sealed message: the nonce, the ciphertext (as long as the data), then the tag.
@@ -35,7 +37,8 @@
 
 /*
  * Make a key for owner (a program's pid) and store its handle (never 0) in *handle.
- * Returns 0, KEYS_EWEAK or KEYS_EFULL.
+ * Returns 0, KEYS_EWEAK, or KEYS_EFULL (the store is full, or owner already holds
+ * KEYS_PER_OWNER keys).
  */
 int keys_new(u64 owner, u32 *handle);
 

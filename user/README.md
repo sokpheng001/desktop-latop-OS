@@ -20,6 +20,12 @@ system call instruction (numbers in `include/syscall.h`):
   (arguments in `rdi`, `rsi`, `rdx`, `r10`, `r8`, `r9`; `rcx` and `r11` are lost). Linked by
   `ld.lld` straight into a flat binary.
 
+Programs can keep data secret with the kernel's key store (`SYS_KEY_NEW`, `SYS_KEY_SEAL`,
+`SYS_KEY_OPEN`, `SYS_KEY_DESTROY`): the key stays in the kernel and the program holds a handle.
+Sealing works in place in a buffer on the program's stack: the data starts 12 bytes in (after
+room for the nonce), and the sealed message is 28 bytes longer (nonce and tag). At most 1024
+bytes per call and 8 keys per program; a program's keys are wiped when it ends.
+
 Programs:
 
 - `hello.S` (`HELLO.BIN`, both architectures): prints a greeting and exits with its argument

@@ -11,6 +11,7 @@
 #include "heap.h"
 #include "lib/kprintf.h"
 #include "perm.h"
+#include "keys.h"
 #include "pmm.h"
 #include "selftest.h"
 #include "thread.h"
@@ -27,6 +28,7 @@ extern const char user_server_start[], user_server_end[];
 extern const char user_client_start[], user_client_end[];
 extern const char user_quitter_start[], user_quitter_end[];
 extern const char user_lonely_start[], user_lonely_end[];
+extern const char user_vault_start[], user_vault_end[];
 extern const char user_peek_addr_offset[]; /* an offset, not an address */
 extern char kernel_start[];
 
@@ -38,6 +40,7 @@ extern char kernel_start[];
 #define SELFTEST_CLIENT_REQUESTS 3u
 #define SELFTEST_CLIENT_EXIT	 5
 #define SELFTEST_LONELY_EXIT	 6
+#define SELFTEST_VAULT_EXIT	 8
 /* A bit outside PERM_ALL: user_spawn must ignore it. */
 #define SELFTEST_PERM_BOGUS	 (1u << 31)
 
@@ -90,7 +93,11 @@ static bool user_round(void)
 						    quitter->pid, PERM_CONSOLE)
 				       : NULL;
 
-	ok = ok && server && quitter && lonely;
+	/* The key store: the program ends still holding keys, which must be wiped. */
+	struct user_proc *vault = user_spawn(
+	    "vault", user_vault_start, (usize)(user_vault_end - user_vault_start), 0, PERM_CONSOLE);
+
+	ok = ok && server && quitter && lonely && vault;
 	for (u32 i = 0; i < SELFTEST_CLIENTS; i++)
 		ok = ok && client[i];
 
@@ -105,7 +112,8 @@ static bool user_round(void)
 	     perm->exit_code == SELFTEST_PERM_EXIT && server->exited &&
 	     server->exit_code == (int)(SELFTEST_CLIENTS * SELFTEST_CLIENT_REQUESTS) &&
 	     quitter->exited && quitter->exit_code == 0 && lonely->exited &&
-	     lonely->exit_code == SELFTEST_LONELY_EXIT;
+	     lonely->exit_code == SELFTEST_LONELY_EXIT && vault->exited &&
+	     vault->exit_code == SELFTEST_VAULT_EXIT && keys_count() == 0;
 	for (u32 i = 0; ok && i < SELFTEST_CLIENTS; i++)
 		ok = client[i]->exited && client[i]->exit_code == SELFTEST_CLIENT_EXIT;
 	if (hello)
@@ -131,6 +139,8 @@ static bool user_round(void)
 		user_release(quitter);
 	if (lonely)
 		user_release(lonely);
+	if (vault)
+		user_release(vault);
 	kfree(peek);
 	return ok;
 }
@@ -155,7 +165,8 @@ void selftest_user(void)
 	ok = ok && pages_not_lost() == free0 && heap_live_count() == live0;
 	if (ok)
 		kprintf("Self-test: user mode OK (exit code %d, three programs killed, twins kept "
-			"separate memory, permissions enforced, messages delivered, no leaks)\n",
+			"separate memory, permissions enforced, messages delivered, keys of ended "
+			"programs wiped, no leaks)\n",
 			SELFTEST_USER_EXIT);
 	else
 		kprintf("Self-test: user mode FAILED (free %lu -> %lu, alive=%lu)\n",

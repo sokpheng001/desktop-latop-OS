@@ -173,18 +173,36 @@ static void test_seal_open(void)
 	check(keys_release_owner(OWNER_B) == 1 && keys_count() == 0, "B's key not released");
 }
 
+/* Owners 100, 101, ...: KEYS_PER_OWNER keys each fill the store. */
+#define OWNER_N(i) (100u + (i) / KEYS_PER_OWNER)
+
 static void test_full(void)
 {
 	u32 h[KEYS_MAX], extra = 1;
 	bool ok = true;
 
-	for (u32 i = 0; i < KEYS_MAX; i++)
+	/* One owner may hold KEYS_PER_OWNER keys, not more, even with room left. */
+	for (u32 i = 0; i < KEYS_PER_OWNER; i++)
 		ok = ok && keys_new(OWNER_A, &h[i]) == 0;
+	check(ok, "an owner could not hold KEYS_PER_OWNER keys");
+	check(keys_new(OWNER_A, &extra) == KEYS_EFULL && extra == 0,
+	      "an owner got more than KEYS_PER_OWNER keys");
+	check(keys_destroy(OWNER_A, h[3]) == 0 && keys_new(OWNER_A, &h[3]) == 0,
+	      "an owner below its limit refused");
+	check(keys_release_owner(OWNER_A) == KEYS_PER_OWNER, "release of an owner's keys");
+
+	ok = true;
+	for (u32 i = 0; i < KEYS_MAX; i++)
+		ok = ok && keys_new(OWNER_N(i), &h[i]) == 0;
 	check(ok, "the store did not hold KEYS_MAX keys");
 	check(keys_new(OWNER_B, &extra) == KEYS_EFULL && extra == 0, "a key past KEYS_MAX");
-	check(keys_destroy(OWNER_A, h[5]) == 0 && keys_new(OWNER_B, &extra) == 0,
+	check(keys_destroy(OWNER_N(5), h[5]) == 0 && keys_new(OWNER_B, &extra) == 0,
 	      "a freed slot not reused");
-	check(keys_release_owner(OWNER_A) == KEYS_MAX - 1 && keys_release_owner(OWNER_B) == 1,
+	u32 released = 0;
+
+	for (u32 o = 0; o < KEYS_MAX / KEYS_PER_OWNER; o++)
+		released += keys_release_owner(100u + o);
+	check(released == KEYS_MAX - 1 && keys_release_owner(OWNER_B) == 1,
 	      "release of a full store");
 	ok = true;
 	for (u32 i = 0; i < KEYS_MAX; i++)

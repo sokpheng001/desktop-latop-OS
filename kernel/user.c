@@ -14,6 +14,7 @@
 #include "console.h"
 #include "heap.h"
 #include "ipc.h"
+#include "keys.h"
 #include "lib/kprintf.h"
 #include "perm.h"
 #include "pmm.h"
@@ -171,6 +172,7 @@ static void user_end(int code)
 	/* No longer findable, and nobody may stay queued waiting to send to it. */
 	procs[p->asid - 1] = NULL;
 	ipc_exit(p);
+	keys_release_owner(p->pid);
 	t->space = 0;
 	arch_mmu_switch(0);
 	arch_irq_restore(flags);
@@ -190,6 +192,94 @@ static bool user_range_ok(const struct user_proc *p, u64 va, u64 len)
 		return false;
 	return (va >= USER_BASE && va + len <= code_end) ||
 	       (va >= stack && va + len <= stack + PMM_PAGE_SIZE);
+}
+
+/* True if [va, va + len) lies inside memory a program may write: its stack (its code is
+ * read-only; every program's stack is at the same address, in its own space). */
+static bool user_range_writable(u64 va, u64 len)
+{
+	u64 stack = stack_va();
+
+	return va + len >= va && va >= stack && va + len <= stack + PMM_PAGE_SIZE;
+}
+
+/* Copy n bytes between kernel and program memory, in a user access bracket. */
+static void user_copy(u8 *dst, const u8 *src, usize n)
+{
+	arch_user_access_begin();
+	for (usize i = 0; i < n; i++)
+		dst[i] = src[i];
+	arch_user_access_end();
+}
+
+_Static_assert(SYS_KEY_OVERHEAD == KEYS_SEAL_OVERHEAD, "syscall.h and keys.h disagree");
+_Static_assert(SYS_KEY_DATA_OFFSET == CHACHA20_NONCE_BYTES, "the data follows the nonce");
+_Static_assert(SYS_KEY_PER_PROGRAM == KEYS_PER_OWNER, "syscall.h and keys.h disagree");
+
+static long key_error(int rc)
+{
+	switch (rc) {
+	case KEYS_ENOKEY:
+		return -SYS_EBADF;
+	case KEYS_EFULL:
+		return -SYS_ENOSPC;
+	case KEYS_EWEAK:
+		return -SYS_EAGAIN;
+	case KEYS_EBADMSG:
+		return -SYS_EBADMSG;
+	default:
+		return -SYS_E2BIG;
+	}
+}
+
+/*
+ * key_seal and key_open (syscall.h): the program's buffer is copied into the kernel,
+ * sealed or opened there with the key store, and the result copied back only on
+ * success. The kernel's copies are wiped before they are freed.
+ */
+static long user_key_crypt(const struct user_proc *p, u64 handle, u64 va, u64 len, bool seal)
+{
+	u64 total = seal ? len + SYS_KEY_OVERHEAD : len;
+
+	if (len > SYS_KEY_MAX_DATA + (seal ? 0 : SYS_KEY_OVERHEAD))
+		return -SYS_E2BIG;
+	if (!seal && len < SYS_KEY_OVERHEAD)
+		return -SYS_EBADMSG;
+	if (!user_range_writable(va, total))
+		return -SYS_EFAULT;
+	if (handle > 0xffffffffu)
+		return -SYS_EBADF;
+
+	/* Input, then output: keys_seal and keys_open need them apart. */
+	u8 *buf = kmalloc((usize)(2 * total));
+
+	if (!buf)
+		return -SYS_ENOMEM;
+	u8 *in = buf, *out = buf + total;
+	usize n = (usize)len;
+	int rc;
+
+	if (seal) {
+		user_copy(in, (const u8 *)(uptr)(va + SYS_KEY_DATA_OFFSET), n);
+		rc = keys_seal(p->pid, (u32)handle, out, in, n, NULL, 0);
+		if (rc == 0)
+			user_copy((u8 *)(uptr)va, out, (usize)total);
+	} else {
+		user_copy(in, (const u8 *)(uptr)va, n);
+		rc = keys_open(p->pid, (u32)handle, out, in, n, NULL, 0);
+		if (rc == 0)
+			user_copy((u8 *)(uptr)(va + SYS_KEY_DATA_OFFSET), out,
+				  n - SYS_KEY_OVERHEAD);
+	}
+
+	volatile u8 *w = buf;
+
+	for (u64 i = 0; i < 2 * total; i++)
+		w[i] = 0;
+	kfree(buf);
+	if (rc != 0)
+		return key_error(rc);
+	return seal ? 0 : (long)(len - SYS_KEY_OVERHEAD);
 }
 
 /* Print len bytes of a program's output, filtered (console_write_untrusted). */
@@ -255,6 +345,19 @@ long user_syscall(u64 nr, u64 *regs)
 		return ipc_recv(p, &regs[1]);
 	case SYS_GETPID:
 		return (long)p->pid;
+	case SYS_KEY_NEW: {
+		u32 handle;
+		int rc = keys_new(p->pid, &handle);
+
+		return rc == 0 ? (long)handle : key_error(rc);
+	}
+	case SYS_KEY_SEAL:
+	case SYS_KEY_OPEN:
+		return user_key_crypt(p, a0, a1, regs[2], nr == SYS_KEY_SEAL);
+	case SYS_KEY_DESTROY:
+		if (a0 > 0xffffffffu)
+			return -SYS_EBADF;
+		return keys_destroy(p->pid, (u32)a0) == 0 ? 0 : -SYS_EBADF;
 	default:
 		return -SYS_ENOSYS;
 	}

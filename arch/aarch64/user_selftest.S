@@ -283,6 +283,174 @@ lonely_msg:	.ascii "[user] send to an ended program failed\n"
 	.balign 4
 user_lonely_end:
 
+/*
+ * The key store through system calls. Makes a key, seals 32 bytes in a stack buffer and
+ * checks they changed, opens them and checks they came back; a changed sealed message,
+ * another handle, a read-only buffer and an over-long one must be refused; a destroyed
+ * key must be refused; and one program may hold only SYS_KEY_PER_PROGRAM keys. It ends
+ * holding keys, which the kernel must wipe. Exits 8, or 100 + the failed check. Without
+ * a strong random generator (no keys yet), it says so and exits 8.
+ */
+	.equ	VAULT_LEN, 32
+	.global user_vault_start, user_vault_end
+user_vault_start:
+	mov	x24, #1
+	sys	SYS_KEY_NEW
+	cmn	x0, #SYS_EAGAIN
+	b.ne	1f
+	print	vault_weak_msg, vault_weak_len
+	mov	x0, #8
+	sys	SYS_EXIT
+1:	cmp	x0, #0
+	b.le	vault_fail
+	mov	x19, x0
+	mov	x24, #2
+	sys	SYS_KEY_NEW
+	cmp	x0, #0
+	b.le	vault_fail
+	sub	sp, sp, #128
+	mov	x20, sp
+
+	/* The data goes after the room for the nonce. */
+	adr	x1, vault_data
+	add	x2, x20, #SYS_KEY_DATA_OFFSET
+	mov	x3, #VAULT_LEN
+2:	ldrb	w4, [x1], #1
+	strb	w4, [x2], #1
+	subs	x3, x3, #1
+	b.ne	2b
+
+	mov	x24, #3
+	mov	x0, x19
+	mov	x1, x20
+	mov	x2, #VAULT_LEN
+	sys	SYS_KEY_SEAL
+	cbnz	x0, vault_fail
+	mov	x24, #4
+	bl	vault_compare
+	cbz	x5, vault_fail		/* sealed data must differ from the data */
+	mov	x24, #5
+	mov	x0, x19
+	mov	x1, x20
+	mov	x2, #(VAULT_LEN + SYS_KEY_OVERHEAD)
+	sys	SYS_KEY_OPEN
+	cmp	x0, #VAULT_LEN
+	b.ne	vault_fail
+	mov	x24, #6
+	bl	vault_compare
+	cbnz	x5, vault_fail		/* opened data must equal the data */
+	print	vault_ok_msg, vault_ok_len
+
+	/* Sealed again, one byte changed: refused. */
+	mov	x24, #7
+	mov	x0, x19
+	mov	x1, x20
+	mov	x2, #VAULT_LEN
+	sys	SYS_KEY_SEAL
+	cbnz	x0, vault_fail
+	ldrb	w4, [x20, #20]
+	eor	w4, w4, #1
+	strb	w4, [x20, #20]
+	mov	x24, #8
+	mov	x0, x19
+	mov	x1, x20
+	mov	x2, #(VAULT_LEN + SYS_KEY_OVERHEAD)
+	sys	SYS_KEY_OPEN
+	cmn	x0, #SYS_EBADMSG
+	b.ne	vault_fail
+	print	vault_changed_msg, vault_changed_len
+
+	/* Another handle (same slot, other generation), read-only and over-long buffers. */
+	mov	x24, #9
+	add	x0, x19, #0x100
+	mov	x1, x20
+	mov	x2, #(VAULT_LEN + SYS_KEY_OVERHEAD)
+	sys	SYS_KEY_OPEN
+	cmn	x0, #SYS_EBADF
+	b.ne	vault_fail
+	mov	x24, #10
+	mov	x0, x19
+	adr	x1, user_vault_start
+	mov	x2, #VAULT_LEN
+	sys	SYS_KEY_SEAL
+	cmn	x0, #SYS_EFAULT
+	b.ne	vault_fail
+	mov	x24, #11
+	mov	x0, x19
+	mov	x1, x20
+	mov	x2, #(SYS_KEY_MAX_DATA + 1)
+	sys	SYS_KEY_SEAL
+	cmn	x0, #SYS_E2BIG
+	b.ne	vault_fail
+	print	vault_refused_msg, vault_refused_len
+
+	/* Destroyed: the handle is dead. */
+	mov	x24, #12
+	mov	x0, x19
+	sys	SYS_KEY_DESTROY
+	cbnz	x0, vault_fail
+	mov	x24, #13
+	mov	x0, x19
+	mov	x1, x20
+	mov	x2, #VAULT_LEN
+	sys	SYS_KEY_SEAL
+	cmn	x0, #SYS_EBADF
+	b.ne	vault_fail
+	print	vault_destroyed_msg, vault_destroyed_len
+
+	/* Holding one key, SYS_KEY_PER_PROGRAM - 1 more are allowed, then -ENOSPC. */
+	mov	x24, #14
+	mov	x23, #0
+3:	sys	SYS_KEY_NEW
+	cmp	x0, #0
+	b.le	4f
+	add	x23, x23, #1
+	cmp	x23, #20
+	b.lo	3b
+4:	cmn	x0, #SYS_ENOSPC
+	b.ne	vault_fail
+	cmp	x23, #(SYS_KEY_PER_PROGRAM - 1)
+	b.ne	vault_fail
+	print	vault_limit_msg, vault_limit_len
+	add	sp, sp, #128
+	mov	x0, #8
+	sys	SYS_EXIT
+
+/* x5 = how many of the VAULT_LEN bytes at x20 + 12 differ from vault_data. */
+vault_compare:
+	adr	x1, vault_data
+	add	x2, x20, #SYS_KEY_DATA_OFFSET
+	mov	x3, #VAULT_LEN
+	mov	x5, #0
+1:	ldrb	w4, [x1], #1
+	ldrb	w6, [x2], #1
+	cmp	w4, w6
+	cinc	x5, x5, ne
+	subs	x3, x3, #1
+	b.ne	1b
+	ret
+
+vault_fail:
+	add	x0, x24, #100
+	sys	SYS_EXIT
+	brk	#0
+
+vault_data:	.ascii "Kept secret by the OS-001 kernel"
+vault_weak_msg:	.ascii "[user] no keys yet: the random generator is not strong\n"
+	.equ	vault_weak_len, . - vault_weak_msg
+vault_ok_msg:	.ascii "[user] key sealed and opened its data\n"
+	.equ	vault_ok_len, . - vault_ok_msg
+vault_changed_msg: .ascii "[user] changed sealed data refused\n"
+	.equ	vault_changed_len, . - vault_changed_msg
+vault_refused_msg: .ascii "[user] other handles and bad buffers refused\n"
+	.equ	vault_refused_len, . - vault_refused_msg
+vault_destroyed_msg: .ascii "[user] destroyed key refused\n"
+	.equ	vault_destroyed_len, . - vault_destroyed_msg
+vault_limit_msg: .ascii "[user] key limit per program enforced\n"
+	.equ	vault_limit_len, . - vault_limit_msg
+	.balign 4
+user_vault_end:
+
 /* Reads a register only the kernel may use: must be killed. */
 	.global user_priv_start, user_priv_end
 user_priv_start:

@@ -78,8 +78,11 @@ int keys_new(u64 owner, u32 *handle)
 
 	unsigned long flags = arch_irq_save();
 	int rc = KEYS_EFULL;
+	u32 held = 0;
 
-	for (u32 i = 0; i < KEYS_MAX; i++) {
+	for (u32 i = 0; i < KEYS_MAX; i++)
+		held += slots[i].used && slots[i].owner == owner ? 1 : 0;
+	for (u32 i = 0; held < KEYS_PER_OWNER && i < KEYS_MAX; i++) {
 		struct key_slot *k = &slots[i];
 
 		if (k->used)

@@ -34,11 +34,45 @@
 /* getpid(): the caller's own id (above 0, never reused). */
 #define SYS_GETPID    7
 
+/*
+ * The kernel's key store (keys.h): keys stay in the kernel; a program holds handles.
+ * key_new(): a new 256-bit key for the caller; returns its handle (above 0), or
+ * -EAGAIN while the random generator is not strong, -ENOSPC when the caller holds
+ * SYS_KEY_PER_PROGRAM keys or the store is full. Keys are wiped when the program ends.
+ */
+#define SYS_KEY_NEW	8
+/*
+ * key_seal(handle, buf, len): seal (ChaCha20-Poly1305) the len bytes at buf +
+ * SYS_KEY_DATA_OFFSET in place: buf then holds the nonce, the ciphertext and the tag,
+ * len + SYS_KEY_OVERHEAD bytes. buf must be writable memory of the caller (its stack).
+ * Returns 0, or -EBADF (not the caller's key), -E2BIG (len over SYS_KEY_MAX_DATA).
+ */
+#define SYS_KEY_SEAL	9
+/*
+ * key_open(handle, buf, len): open the sealed message of len bytes at buf in place;
+ * returns the data's length (len - SYS_KEY_OVERHEAD), the data at buf +
+ * SYS_KEY_DATA_OFFSET. A damaged or changed message: -EBADMSG, buf unchanged.
+ */
+#define SYS_KEY_OPEN	10
+/* key_destroy(handle): wipe and free one of the caller's keys; returns 0 or -EBADF. */
+#define SYS_KEY_DESTROY 11
+
+#define SYS_KEY_DATA_OFFSET 12	 /* the nonce comes first */
+#define SYS_KEY_OVERHEAD    28	 /* nonce and tag */
+#define SYS_KEY_MAX_DATA    1024 /* most bytes one call seals */
+#define SYS_KEY_PER_PROGRAM 8	 /* keys one program may hold at once */
+
 /* Errors, returned negated. */
 #define SYS_EPERM   1  /* the caller does not hold the permission */
 #define SYS_ESRCH   3  /* no such program, or it ended */
+#define SYS_E2BIG   7  /* data too long */
+#define SYS_EBADF   9  /* no such key handle, or not the caller's */
+#define SYS_EAGAIN  11 /* not possible yet (no strong random numbers) */
+#define SYS_ENOMEM  12 /* the kernel is out of memory */
 #define SYS_EFAULT  14 /* a pointer outside the caller's own memory */
+#define SYS_ENOSPC  28 /* no room for another key */
 #define SYS_EDEADLK 35 /* a message to itself: it could never be received */
 #define SYS_ENOSYS  38 /* no such system call */
+#define SYS_EBADMSG 74 /* a sealed message that is damaged or changed */
 
 #endif /* OS001_SYSCALL_H */

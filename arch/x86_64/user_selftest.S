@@ -271,6 +271,163 @@ lonely_msg:	.ascii "[user] send to an ended program failed\n"
 	.equ	lonely_len, . - lonely_msg
 user_lonely_end:
 
+/*
+ * The key store through system calls, as on AArch64: seal 32 bytes in a stack buffer
+ * and open them again; a changed message, another handle, a read-only buffer and an
+ * over-long one refused; a destroyed key refused; the per-program key limit; the keys
+ * still held are the kernel's to wipe. Exits 8, or 100 + the failed check (in r15).
+ */
+	.equ	VAULT_LEN, 32
+	.global user_vault_start, user_vault_end
+user_vault_start:
+	mov	$1, %r15d
+	sys	SYS_KEY_NEW
+	cmp	$-SYS_EAGAIN, %rax
+	jne	1f
+	print	vault_weak_msg, vault_weak_len
+	exit	8
+1:	test	%rax, %rax
+	jle	vault_fail
+	mov	%rax, %r12
+	mov	$2, %r15d
+	sys	SYS_KEY_NEW
+	test	%rax, %rax
+	jle	vault_fail
+	sub	$128, %rsp
+	mov	%rsp, %rbx
+
+	/* The data goes after the room for the nonce. */
+	lea	vault_data(%rip), %rsi
+	lea	SYS_KEY_DATA_OFFSET(%rbx), %rdi
+	mov	$VAULT_LEN, %ecx
+	cld
+	rep movsb
+
+	mov	$3, %r15d
+	mov	%r12, %rdi
+	mov	%rbx, %rsi
+	mov	$VAULT_LEN, %edx
+	sys	SYS_KEY_SEAL
+	test	%rax, %rax
+	jnz	vault_fail
+	mov	$4, %r15d
+	call	vault_compare
+	je	vault_fail		/* sealed data must differ from the data */
+	mov	$5, %r15d
+	mov	%r12, %rdi
+	mov	%rbx, %rsi
+	mov	$(VAULT_LEN + SYS_KEY_OVERHEAD), %edx
+	sys	SYS_KEY_OPEN
+	cmp	$VAULT_LEN, %rax
+	jne	vault_fail
+	mov	$6, %r15d
+	call	vault_compare
+	jne	vault_fail		/* opened data must equal the data */
+	print	vault_ok_msg, vault_ok_len
+
+	/* Sealed again, one byte changed: refused. */
+	mov	$7, %r15d
+	mov	%r12, %rdi
+	mov	%rbx, %rsi
+	mov	$VAULT_LEN, %edx
+	sys	SYS_KEY_SEAL
+	test	%rax, %rax
+	jnz	vault_fail
+	xorb	$1, 20(%rbx)
+	mov	$8, %r15d
+	mov	%r12, %rdi
+	mov	%rbx, %rsi
+	mov	$(VAULT_LEN + SYS_KEY_OVERHEAD), %edx
+	sys	SYS_KEY_OPEN
+	cmp	$-SYS_EBADMSG, %rax
+	jne	vault_fail
+	print	vault_changed_msg, vault_changed_len
+
+	/* Another handle (same slot, other generation), read-only and over-long buffers. */
+	mov	$9, %r15d
+	lea	0x100(%r12), %rdi
+	mov	%rbx, %rsi
+	mov	$(VAULT_LEN + SYS_KEY_OVERHEAD), %edx
+	sys	SYS_KEY_OPEN
+	cmp	$-SYS_EBADF, %rax
+	jne	vault_fail
+	mov	$10, %r15d
+	mov	%r12, %rdi
+	lea	user_vault_start(%rip), %rsi
+	mov	$VAULT_LEN, %edx
+	sys	SYS_KEY_SEAL
+	cmp	$-SYS_EFAULT, %rax
+	jne	vault_fail
+	mov	$11, %r15d
+	mov	%r12, %rdi
+	mov	%rbx, %rsi
+	mov	$(SYS_KEY_MAX_DATA + 1), %edx
+	sys	SYS_KEY_SEAL
+	cmp	$-SYS_E2BIG, %rax
+	jne	vault_fail
+	print	vault_refused_msg, vault_refused_len
+
+	/* Destroyed: the handle is dead. */
+	mov	$12, %r15d
+	mov	%r12, %rdi
+	sys	SYS_KEY_DESTROY
+	test	%rax, %rax
+	jnz	vault_fail
+	mov	$13, %r15d
+	mov	%r12, %rdi
+	mov	%rbx, %rsi
+	mov	$VAULT_LEN, %edx
+	sys	SYS_KEY_SEAL
+	cmp	$-SYS_EBADF, %rax
+	jne	vault_fail
+	print	vault_destroyed_msg, vault_destroyed_len
+
+	/* Holding one key, SYS_KEY_PER_PROGRAM - 1 more are allowed, then -ENOSPC. */
+	mov	$14, %r15d
+	xor	%r14d, %r14d
+2:	sys	SYS_KEY_NEW
+	test	%rax, %rax
+	jle	3f
+	inc	%r14d
+	cmp	$20, %r14d
+	jb	2b
+3:	cmp	$-SYS_ENOSPC, %rax
+	jne	vault_fail
+	cmp	$(SYS_KEY_PER_PROGRAM - 1), %r14d
+	jne	vault_fail
+	print	vault_limit_msg, vault_limit_len
+	add	$128, %rsp
+	exit	8
+
+/* ZF set if the VAULT_LEN bytes at rbx + 12 equal vault_data. */
+vault_compare:
+	lea	vault_data(%rip), %rsi
+	lea	SYS_KEY_DATA_OFFSET(%rbx), %rdi
+	mov	$VAULT_LEN, %ecx
+	cld
+	repe cmpsb
+	ret
+
+vault_fail:
+	lea	100(%r15), %rdi
+	sys	SYS_EXIT
+	ud2
+
+vault_data:	.ascii "Kept secret by the OS-001 kernel"
+vault_weak_msg:	.ascii "[user] no keys yet: the random generator is not strong\n"
+	.equ	vault_weak_len, . - vault_weak_msg
+vault_ok_msg:	.ascii "[user] key sealed and opened its data\n"
+	.equ	vault_ok_len, . - vault_ok_msg
+vault_changed_msg: .ascii "[user] changed sealed data refused\n"
+	.equ	vault_changed_len, . - vault_changed_msg
+vault_refused_msg: .ascii "[user] other handles and bad buffers refused\n"
+	.equ	vault_refused_len, . - vault_refused_msg
+vault_destroyed_msg: .ascii "[user] destroyed key refused\n"
+	.equ	vault_destroyed_len, . - vault_destroyed_msg
+vault_limit_msg: .ascii "[user] key limit per program enforced\n"
+	.equ	vault_limit_len, . - vault_limit_msg
+user_vault_end:
+
 /* Runs an instruction only the kernel may use (cli): must be killed by #GP. */
 	.global user_priv_start, user_priv_end
 user_priv_start:

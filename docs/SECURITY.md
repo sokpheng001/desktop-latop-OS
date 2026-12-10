@@ -91,6 +91,7 @@ Status: **Protected**: in place and tested. **Partial**: in place with a known l
 | Boot disk changed by the system | Nothing in OS-001 writes the boot disk: the disk driver is read-only | Protected | `pc-image` (the image must be unchanged after a boot) |
 | Tampered boot image (loader or kernel replaced on the disk) | The loader checks the kernel's SLH-DSA-SHAKE-256s signature (`\OS001\KERNEL.SIG`, context "OS-001 kernel") against the public key built into it, over the whole file and before parsing any of it; a changed, unsigned or otherwise-signed kernel is refused and the machine halts. The loader itself is not signed yet (Secure Boot must be off) | Kernel: protected. Loader: gap, Secure Boot signing (gap 6) | `pc` (signature checked on every boot), `pc-badsig`, `pc-nosig`, `pc-otherkey`, `slhsign_test` |
 | Disk driver damaging the disk | The PC disk driver is read-only: the block layer and the driver both refuse writes | Protected | `pc-disk` (and every `pc` run checks the disk image is unchanged) |
+| A program reading or misusing another program's keys | Keys stay in the kernel's key store; programs hold handles, each checked against its owner and the slot's generation; data is copied into the kernel, sealed there and copied back only on success; buffers must lie in the program's own writable memory; at most 8 keys per program and 1024 bytes per call; a program's keys are wiped when it ends | Protected | `keys_test`, `virt-user`, `pc-user` |
 | Misbehaving disk controller | Answers are checked (disk signature, IDENTIFY data, sector size, the byte count of every transfer); every wait has a time limit; a port whose command fails is never used again | Protected | `pc-disk` |
 
 ## 5. CPU side channels and hardware
@@ -158,6 +159,6 @@ Rules for the implementation:
    SLH-DSA signature, §7), and a decision on where the release signing key is kept.
 7. IOMMU, before drivers that use DMA on real hardware.
 8. KASLR, memory quotas per program.
-9. The post-quantum crypto service (§7; the kernel's key store is done, its system calls
-   follow), before disk encryption, signed programs or
-   networking.
+9. The post-quantum crypto service (§7): the kernel's key store and its system calls are
+   done (ChaCha20-Poly1305 with keys that never leave the kernel); ML-KEM and ML-DSA
+   operations through it follow, before disk encryption, signed programs or networking.

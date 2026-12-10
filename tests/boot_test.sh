@@ -34,7 +34,11 @@
 #          two copies of one program at the same addresses keep separate memory;
 #          a program that gave up the console permission is refused printing;
 #          a server answers two clients by message and a send to a program that
-#          ends without receiving fails
+#          ends without receiving fails; a program seals and opens data with a key
+#          from the kernel's key store, changed data, other handles and bad buffers
+#          are refused, a destroyed key is dead, one program holds at most 8 keys,
+#          and the keys a program still holds are wiped when it ends (rpi4: no keys
+#          yet, the random generator is not strong)
 #   pc     (board) x86_64 PC: OVMF firmware must start the OS-001 UEFI loader, which must
 #          check the kernel's signature (KERNEL.SIG, SLH-DSA, made by the build),
 #          load the kernel, leave the firmware and start it; the kernel must report the
@@ -756,8 +760,19 @@ for run in $RUNS; do
             "(perm) denied console" \
             "[user] server answered every request" \
             "[user] client got every reply" \
-            "[user] send to an ended program failed" \
-            "Self-test: user mode OK")
+            "[user] send to an ended program failed")
+        # The key store: only with a strong random generator (rpi4 has none yet).
+        if [ "$board" = rpi4 ]; then
+            expect=$(printf '%s\n' "$expect" \
+                "[user] no keys yet: the random generator is not strong")
+        else
+            expect=$(printf '%s\n' "$expect" "[user] key sealed and opened its data" \
+                "[user] changed sealed data refused" \
+                "[user] other handles and bad buffers refused" \
+                "[user] destroyed key refused" "[user] key limit per program enforced")
+        fi
+        # Last: the run ends as soon as the last expected line appears.
+        expect=$(printf '%s\n' "$expect" "Self-test: user mode OK")
         ;;
     shell)
         # The normal kernel: commands typed at its shell must give these answers.
