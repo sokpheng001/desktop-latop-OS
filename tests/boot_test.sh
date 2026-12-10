@@ -585,6 +585,8 @@ for run in $RUNS; do
         ;;
     uefi | uefidt)
         # virt only: the AArch64 UEFI loader on edk2, without a kernel yet (boots=0).
+        # (edk2's vendor string varies: "EDK II" from Homebrew, "Debian distribution of
+        # EDK II".)
         make_args="BOARD=virt uefi"
         uefi_aa64=1
         boots=0
@@ -600,7 +602,7 @@ for run in $RUNS; do
         fi
         expect=$(printf '%s\n' \
             "$(sed -n 's/^#define OS001_NAME *"\(.*\)"/\1/p' include/version.h) UEFI loader" \
-            "(AArch64)" "UEFI:   2." ", firmware EDK II" \
+            "(AArch64)" "UEFI:   2." ", firmware " "EDK II" \
             " MiB free in the firmware's memory map" "$tables" \
             "Loader: loading the kernel on AArch64 is not written yet, stopping")
         ;;
