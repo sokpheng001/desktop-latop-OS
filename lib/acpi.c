@@ -8,7 +8,7 @@
  * length and checksums, and every table's length and checksum, are checked before any
  * other field is used, and no read goes past a checked length. The SPCR follows
  * Microsoft's Serial Port Console Redirection Table specification (revision 2), the
- * MADT's GIC structures ACPI 6.5, 5.2.12.14 to 5.2.12.17.
+ * MADT's GIC structures ACPI 6.5, 5.2.12.14 to 5.2.12.17, the GTDT ACPI 6.5, 5.2.25.
  */
 
 #include "lib/acpi.h"
@@ -43,6 +43,11 @@
 #define GICD_LENGTH	24u
 #define GICR_BASE	4
 #define GICR_LENGTH	16u
+
+/* GTDT fields. */
+#define GTDT_EL1_NS_GSIV  56
+#define GTDT_EL1_NS_FLAGS 60
+#define GTDT_VIRT_GSIV	  64
 
 static u8 sum(const u8 *p, u32 len)
 {
@@ -205,4 +210,17 @@ bool acpi_madt_gic(const struct acpi_sdt_header *madt, struct acpi_gic *out)
 		off += len;
 	}
 	return dist && out->cpus;
+}
+
+bool acpi_gtdt(const struct acpi_sdt_header *gtdt, struct acpi_gtdt *out)
+{
+	const u8 *t = (const u8 *)gtdt;
+
+	*out = (struct acpi_gtdt){0};
+	if (gtdt->length < ACPI_GTDT_MIN_LENGTH)
+		return false;
+	out->el1_ns_gsiv = rd32(t + GTDT_EL1_NS_GSIV);
+	out->el1_ns_flags = rd32(t + GTDT_EL1_NS_FLAGS);
+	out->virt_gsiv = rd32(t + GTDT_VIRT_GSIV);
+	return true;
 }

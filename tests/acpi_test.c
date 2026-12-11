@@ -5,8 +5,8 @@
  *
  * Host tests for lib/acpi.c: good ACPI 1.0 and 2.0 tables are found; a bad signature,
  * checksum or length anywhere is refused, and a table that is refused is never used.
- * The SPCR's serial port and the MADT's GIC are read as QEMU's virt machine has them, and
- * broken MADT structures end the walk.
+ * The SPCR's serial port, the MADT's GIC and the GTDT's timers are read as QEMU's virt
+ * machine has them, and broken MADT structures end the walk.
  */
 
 /* Before the C library: types.h defines NULL as the kernel does. */
@@ -270,11 +270,31 @@ int main(void)
 		CHECK(!acpi_madt_gic((const void *)t, &g), "MADT shorter than 44 bytes refused");
 	}
 
+	/* GTDT: QEMU virt's timers (non-secure EL1 30, virtual 27, level, active high). */
+	{
+		unsigned char t[104] = {0};
+		struct acpi_gtdt g;
+
+		memcpy(t, "GTDT", 4);
+		put32(t + 4, 104);
+		put32(t + 48, 29); /* secure EL1 timer */
+		put32(t + 56, 30);
+		put32(t + 60, 0);
+		put32(t + 64, 27);
+		put32(t + 72, 26); /* EL2 timer */
+		CHECK(acpi_gtdt((const void *)t, &g) && g.el1_ns_gsiv == 30 &&
+			  g.el1_ns_flags == 0 && g.virt_gsiv == 27,
+		      "GTDT: non-secure EL1 timer 30, virtual timer 27");
+		put32(t + 60, ACPI_GTDT_EDGE | ACPI_GTDT_ACTIVE_LOW);
+		CHECK(acpi_gtdt((const void *)t, &g) && g.el1_ns_flags == 3, "GTDT: timer flags");
+		put32(t + 4, 79);
+		CHECK(!acpi_gtdt((const void *)t, &g), "GTDT shorter than 80 bytes refused");
+	}
+
 	if (failures) {
 		printf("acpi_test: %d failure(s)\n", failures);
 		return 1;
 	}
-	puts("  PASS    acpi: root pointer, root tables, table lengths and checksums, SPCR, MADT "
-	     "GIC");
+	puts("  PASS    acpi: root pointer, root tables, table checks, SPCR, MADT GIC, GTDT");
 	return 0;
 }

@@ -5,7 +5,8 @@
  *
  * Finding and checking ACPI tables (lib/acpi.c), for every architecture: the root
  * pointer, the root table and the tables it lists, and the two tables a 64-bit ARM
- * machine needs first: its serial port (SPCR) and its interrupt controller (MADT).
+ * machine needs first: its serial port (SPCR), its interrupt controller (MADT) and its
+ * timer (GTDT).
  */
 
 #ifndef OS001_LIB_ACPI_H
@@ -100,6 +101,20 @@ struct acpi_gic {
  * enabled CPU interface.
  */
 bool acpi_madt_gic(const struct acpi_sdt_header *madt, struct acpi_gic *out);
+
+/* Generic Timer Description Table (ACPI 6.5, 5.2.25). */
+#define ACPI_GTDT_MIN_LENGTH 80u       /* through the EL2 timer's flags */
+#define ACPI_GTDT_EDGE	     (1u << 0) /* timer flags: edge-triggered (else level) */
+#define ACPI_GTDT_ACTIVE_LOW (1u << 1)
+
+struct acpi_gtdt {
+	u32 el1_ns_gsiv;  /* the non-secure EL1 physical timer's interrupt, the kernel's */
+	u32 el1_ns_flags; /* ACPI_GTDT_EDGE, ACPI_GTDT_ACTIVE_LOW */
+	u32 virt_gsiv;	  /* the virtual timer's interrupt */
+};
+
+/* Read the timers' interrupts from a GTDT (already checked); false if it is too short. */
+bool acpi_gtdt(const struct acpi_sdt_header *gtdt, struct acpi_gtdt *out);
 
 #endif /* !__ASSEMBLY__ */
 

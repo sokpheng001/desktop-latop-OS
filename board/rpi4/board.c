@@ -144,10 +144,12 @@ static void screen_init(void)
 }
 
 /* The Pi 4 boots with a device tree from its firmware, never with ACPI. */
-void hal_acpi_devices(const struct acpi_spcr *spcr, const struct acpi_gic *gic)
+void hal_acpi_devices(const struct acpi_spcr *spcr, const struct acpi_gic *gic,
+		      const struct acpi_gtdt *gtdt)
 {
 	(void)spcr;
 	(void)gic;
+	(void)gtdt;
 }
 
 void hal_devices_init(uptr dtb)

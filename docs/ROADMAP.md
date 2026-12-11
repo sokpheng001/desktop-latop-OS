@@ -147,7 +147,8 @@ machines on Apple Silicon Macs have, finding its hardware through ACPI.
 - [x] UEFI on AArch64, part 4a: with ACPI only (no device tree), the loader starts the kernel anyway; the kernel takes its RAM from the UEFI memory map and checks and lists the ACPI tables, with the table reader shared with the PC (`lib/acpi.c`, host-tested)
 - [x] UEFI on AArch64, part 4b: the serial port from the SPCR and the GICv2 from the MADT, instead of the board's fixed addresses (only inside the board's device window)
 - [x] UEFI on AArch64, part 4c: a GICv3 driver (distributor, redistributors, the system-register CPU interface), as ARM laptops have, chosen by the distributor's ID and checked against the MADT; boot runs with `gic-version=3`
-- [ ] UEFI on AArch64, part 4d: the timer's interrupt from the GTDT, and the devices behind a device tree (virtio-mmio) found through ACPI instead
+- [x] UEFI on AArch64, part 4d: the timer's interrupt from the GTDT, and a boot check that the first tick arrives
+- [ ] UEFI on AArch64, part 4e: the devices a device tree lists (virtio-mmio disk and keyboard, fw_cfg) found through ACPI instead, from the DSDT's device objects and their resources
 - [ ] UEFI on AArch64, part 5: PCI Express (MCFG) with the PC's drivers (virtio, NVMe, xHCI, AHCI), and a bootable AArch64 disk image
 - [ ] Virtual machines on Apple Silicon Macs (UTM, Parallels)
 - [ ] ARM laptops (for example Snapdragon X)

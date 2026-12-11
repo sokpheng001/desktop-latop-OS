@@ -152,8 +152,32 @@ static void screen_init(uptr dtb)
 #define GICD_REG_SIZE  0x1000u
 #define GICC_REG_SIZE  0x2000u
 
-void hal_acpi_devices(const struct acpi_spcr *spcr, const struct acpi_gic *g)
+/* The tick timer's interrupt: the board's, or the GTDT's (hal_acpi_devices). */
+static u32 timer_irq = BOARD_TIMER_IRQ;
+
+/*
+ * The non-secure EL1 physical timer is a PPI (16-31) on every GIC; the GIC drivers leave
+ * PPIs level-sensitive, as the generic timer's output is (Arm ARM D11.2.4).
+ */
+static void acpi_timer(const struct acpi_gtdt *t)
 {
+	if (t->el1_ns_gsiv >= BOARD_GIC_FIRST_PPI && t->el1_ns_gsiv < BOARD_GIC_FIRST_SPI &&
+	    !(t->el1_ns_flags & ACPI_GTDT_EDGE)) {
+		timer_irq = t->el1_ns_gsiv;
+		kprintf("Timer:  EL1 physical timer on GSI %u, level, active %s (GTDT)\n",
+			timer_irq, (t->el1_ns_flags & ACPI_GTDT_ACTIVE_LOW) ? "low" : "high");
+	} else {
+		kprintf("Timer:  the GTDT's timer interrupt (GSI %u, flags %u) is not usable; "
+			"keeping GSI %u\n",
+			t->el1_ns_gsiv, t->el1_ns_flags, timer_irq);
+	}
+}
+
+void hal_acpi_devices(const struct acpi_spcr *spcr, const struct acpi_gic *g,
+		      const struct acpi_gtdt *gtdt)
+{
+	if (gtdt)
+		acpi_timer(gtdt);
 	if (spcr) {
 		if ((spcr->interface_type == ACPI_SPCR_PL011 ||
 		     spcr->interface_type == ACPI_SPCR_SBSA) &&
@@ -362,7 +386,7 @@ u32 hal_irq_count(void)
 
 u32 hal_timer_irq(void)
 {
-	return BOARD_TIMER_IRQ;
+	return timer_irq;
 }
 
 void hal_timer_start(u32 hz)

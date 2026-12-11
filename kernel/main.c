@@ -119,6 +119,10 @@ static void uefi_screen_init(void)
 		(void *)screen.base);
 }
 
+/* How long the first tick may take: five periods at TIME_TICK_HZ (100 Hz). */
+#define TICK_CHECK_MS	50u
+#define TICK_CHECK_TEXT "50"
+
 void kernel_main(uptr dtb, uptr boot_info)
 {
 	/* Before anything else, so every function that checks the stack canary sees one
@@ -160,8 +164,21 @@ void kernel_main(uptr dtb, uptr boot_info)
 	/* Each source is still disabled at the controller until a driver registers it. */
 	time_init();
 	arch_irq_enable();
-	kprintf("Timer:  %u Hz tick, counter %lu Hz, uptime %lu ms\n", TIME_TICK_HZ,
-		(unsigned long)hal_counter_freq(), (unsigned long)time_uptime_ms());
+
+	/*
+	 * The first tick must arrive within a few periods: if not, the timer's interrupt
+	 * number or the interrupt controller is wrong (say, from a firmware table), and
+	 * nothing that sleeps would ever wake. Waits on the counter, not on interrupts.
+	 */
+	u64 start = time_uptime_ms();
+
+	while (!time_ticks() && time_uptime_ms() - start < TICK_CHECK_MS)
+		;
+	kprintf("Timer:  %u Hz tick, counter %lu Hz, uptime %lu ms, %s\n", TIME_TICK_HZ,
+		(unsigned long)hal_counter_freq(), (unsigned long)time_uptime_ms(),
+		time_ticks() ? "ticking"
+			     : "NO TICK within " TICK_CHECK_TEXT " ms: check the timer "
+			       "interrupt");
 
 	selftest_run();
 #if !defined(KERNEL_SELFTEST)

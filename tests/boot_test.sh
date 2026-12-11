@@ -225,7 +225,7 @@ common_expect() {
     fi
     printf '%s\n' "Board:  $(board_name "$1")" "EL:     1" "$(board_ram "$1")" \
         "$(board_pages "$1")" "MMU:    on, caches on" "Hello from OS-001!" \
-        "Timer:  100 Hz tick"
+        "Timer:  100 Hz tick" " ms, ticking"
     case "$1" in
     virt) printf '%s\n' "Disk:   virtio block device at 0x" "131072 sectors (65536 KiB)" \
         "virtio: 32 slots, 2 in use" "Keys:   QEMU Virtio Keyboard at 0x" 'FS:     FAT32 volume "OS-001 TEST" on vda' \
@@ -668,7 +668,8 @@ for run in $RUNS; do
                     "$gicline" \
                     "Screen: 800x600 from UEFI (GOP), 32-bit pixels at 0x" \
                     "Console: 66x30 characters on the screen" "Hello from OS-001!" \
-                    "Timer:  100 Hz tick" "Shell:  type help for the commands" "$SHELL_PROMPT")
+                    "Timer:  100 Hz tick" " ms, ticking" "Timer:  EL1 physical timer on GSI 30, level, active high (GTDT)" \
+                    "Shell:  type help for the commands" "$SHELL_PROMPT")
             fi
         fi
         ;;
