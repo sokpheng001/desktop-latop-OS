@@ -5,7 +5,9 @@
  *
  * Host test for the \_S5 search in ACPI Machine Language (lib/aml.c): the values are
  * found in the usual encodings, and AML that is cut short, not a Name definition, or
- * holds values outside SLP_TYP is refused.
+ * holds values outside SLP_TYP is refused. Then the device search: QEMU virt's virtio
+ * devices (_HID "LNRO0005") with their registers and interrupts, and _CRS buffers that
+ * are cut short, overrun or lack registers are skipped.
  */
 
 #include "lib/aml.h"
@@ -39,6 +41,22 @@ static void expect(const u8 *aml, u32 len, int a, int b, const char *what)
 /* Some code first, then Name (_S5_, Package (0x04) {0x05, 0x05, Zero, Zero}). */
 static const u8 typical[] = {0x14, 0x08, 'F',  'O',  'O',  '_',	 0x00, 0xa4, 0x01, 0x00, 0x08,
 			     S5,   0x12, 0x08, 0x04, 0x0a, 0x05, 0x0a, 0x07, 0x00, 0x00};
+
+/*
+ * Device (VRnn) as QEMU virt writes it: _HID "LNRO0005", _UID, _CCA, then _CRS with a
+ * Memory32Fixed (0x0a000000 + 0x200 * n, 0x200 bytes) and an Interrupt (48 + n).
+ */
+#define HID_LNRO 0x08, '_', 'H', 'I', 'D', 0x0d, 'L', 'N', 'R', 'O', '0', '0', '0', '5', 0x00
+#define VR(n)                                                                                      \
+	0x5b, 0x82, 0x3a, 'V', 'R', '0', '0' + (n), HID_LNRO, 0x08, '_', 'U', 'I', 'D', 0x0a, (n), \
+	    0x08, '_', 'C', 'C', 'A', 0x01, 0x08, '_', 'C', 'R', 'S', 0x11, 0x1a, 0x0a, 0x17,      \
+	    0x86, 0x09, 0x00, 0x01, 0x00, 0x02 * (n), 0x00, 0x0a, 0x00, 0x02, 0x00, 0x00, 0x89,    \
+	    0x06, 0x00, 0x01, 0x01, 48 + (n), 0x00, 0x00, 0x00, 0x79, 0x00
+
+static const u8 two[] = {VR(0), VR(1)};
+
+/* The same with its Memory32Fixed's length field made 0x20, past the buffer. */
+static u8 overrun[sizeof(two)];
 
 int main(void)
 {
@@ -89,6 +107,40 @@ int main(void)
 
 	static const u8 lead[] = {S5, 0x12, 0x03, 0x01, 0x0a, 0x03};
 	expect(lead, sizeof(lead), -1, -1, "_S5_ at the very start has no NameOp");
+
+	/* Devices. */
+	struct aml_mmio_device d[4];
+	int n = aml_find_mmio_devices(two, sizeof(two), "LNRO0005", d, 4);
+
+	check(n == 2 && d[0].base == 0x0a000000u && d[0].size == 0x200 && d[0].has_irq &&
+		  d[0].gsiv == 48 && d[1].base == 0x0a000200u && d[1].gsiv == 49,
+	      "two virtio devices: registers and interrupts");
+	check(aml_find_mmio_devices(two, sizeof(two), "LNRO0005", d, 1) == 2 &&
+		  d[0].base == 0x0a000000u,
+	      "more devices than room: counted, only max stored");
+	check(aml_find_mmio_devices(two, sizeof(two), "QEMU0002", d, 4) == 0,
+	      "another _HID is not found");
+	check(aml_find_mmio_devices(two, sizeof(two), "LNRO000", d, 4) == 0,
+	      "a _HID that only starts the same is not found");
+	for (u32 len = 0; len < sizeof(two) / 2; len++)
+		check(aml_find_mmio_devices(two, len, "LNRO0005", d, 4) == 0,
+		      "a device cut short is skipped, never read past");
+	for (u32 i = 0; i < sizeof(two); i++)
+		overrun[i] = two[i];
+	overrun[45] = 0x20; /* first Memory32Fixed: descriptor length 0x0009 -> 0x0020 */
+	n = aml_find_mmio_devices(overrun, sizeof(overrun), "LNRO0005", d, 4);
+	check(n == 1 && d[0].base == 0x0a000200u, "a descriptor past its buffer: device skipped");
+
+	static const u8 noreg[] = {HID_LNRO, 0x08, '_',	 'C',  'R',  'S',  0x11,
+				   0x0e,     0x0a, 0x0b, 0x89, 0x06, 0x00, 0x01,
+				   0x01,     0x30, 0x00, 0x00, 0x00, 0x79, 0x00};
+	check(aml_find_mmio_devices(noreg, sizeof(noreg), "LNRO0005", d, 4) == 0,
+	      "a _CRS without registers is skipped");
+
+	/* A _HID without a _CRS, then another device's: the second device's only. */
+	static const u8 nocrs[] = {HID_LNRO, VR(2)};
+	n = aml_find_mmio_devices(nocrs, sizeof(nocrs), "LNRO0005", d, 4);
+	check(n == 1 && d[0].base == 0x0a000400u, "a _CRS is never taken from the next device");
 
 	if (failures == 0)
 		printf("aml_test: all passed\n");

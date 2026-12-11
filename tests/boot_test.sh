@@ -53,9 +53,9 @@
 #          addresses. uefi: with ACPI only, it must start the kernel without a device
 #          tree; the kernel must take its RAM from the UEFI memory map, check and list
 #          the ACPI tables (FACP, APIC, GTDT, SPCR among them), take its serial port
-#          from the SPCR and its GICv2 from the MADT, draw on the UEFI screen
-#          and reach the shell (no disk: virtio devices are found through a device tree
-#          only). Both runs: the page allocator from the map as below, and the boot
+#          from the SPCR, its GICv2 from the MADT, its timer from the GTDT and its
+#          virtio disk and keyboard from the DSDT, draw on the UEFI screen, start
+#          HELLO.BIN from the disk and reach the shell. Both runs: the page allocator from the map as below, and the boot
 #          messages on the 800x600 screen. uefidt: it must leave the firmware and start the
 #          kernel at EL1 with that device tree (the same address in the kernel's DTB
 #          line) and the UEFI memory map, which must boot as the normal virt run does,
@@ -653,9 +653,9 @@ for run in $RUNS; do
                     "Console: 66x30 characters on the screen" \
                     "$(first_program_expect virt)")
             else
-                # ACPI only: the kernel finds its RAM in the UEFI memory map and checks
-                # the ACPI tables; its devices still come from fixed addresses (virtio
-                # devices are found through a device tree only, so there is no disk).
+                # ACPI only: the kernel finds its RAM in the UEFI memory map, its serial
+                # port, GIC and timer in the ACPI tables and its virtio disk and keyboard
+                # in the DSDT, and starts HELLO.BIN from that disk.
                 expect=$(printf '%s\n' "$expect" \
                     "Loader: leaving UEFI, starting the kernel with the ACPI tables" \
                     "$BANNER" "Board:  $(board_name virt)" "EL:     1" \
@@ -669,7 +669,9 @@ for run in $RUNS; do
                     "Screen: 800x600 from UEFI (GOP), 32-bit pixels at 0x" \
                     "Console: 66x30 characters on the screen" "Hello from OS-001!" \
                     "Timer:  100 Hz tick" " ms, ticking" "Timer:  EL1 physical timer on GSI 30, level, active high (GTDT)" \
-                    "Shell:  type help for the commands" "$SHELL_PROMPT")
+                    "virtio: 32 slots, 2 in use (DSDT)" "Keys:   QEMU Virtio Keyboard at 0x" \
+                    "Disk:   virtio block device at 0x" "131072 sectors (65536 KiB)" \
+                    'FS:     FAT32 volume "OS-001 TEST" on vda' "$(first_program_expect virt)")
             fi
         fi
         ;;

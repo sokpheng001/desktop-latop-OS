@@ -8,20 +8,33 @@
  * PkgLength, 20.2.3 data objects) and 7.4.2 (the \_Sx objects). There is no AML
  * interpreter: the firmware's definition Name (_S5_, Package () {...}) is found by its
  * bytes, which is how every firmware writes it in practice; a \_S5 computed by a method
- * is not supported.
+ * is not supported. Devices are found the same way: Name (_HID, "...") with a string,
+ * then the next Name (_CRS, Buffer (...) {...}) before the next _HID, its resource
+ * descriptors read as 6.4 describes (6.4.3.4 Memory32Fixed, 6.4.3.6 Extended Interrupt).
  */
 
 #include "lib/aml.h"
 
-#define AML_NAME_OP	 0x08u
-#define AML_ROOT_CHAR	 0x5cu /* '\' */
-#define AML_PACKAGE_OP	 0x12u
-#define AML_ZERO_OP	 0x00u
-#define AML_ONE_OP	 0x01u
-#define AML_BYTE_PREFIX	 0x0au
-#define AML_WORD_PREFIX	 0x0bu
-#define AML_DWORD_PREFIX 0x0cu
-#define SLP_TYP_MAX	 7u /* SLP_TYPx is a 3-bit field (4.8.3.2.1) */
+#define AML_NAME_OP	  0x08u
+#define AML_ROOT_CHAR	  0x5cu /* '\' */
+#define AML_PACKAGE_OP	  0x12u
+#define AML_ZERO_OP	  0x00u
+#define AML_ONE_OP	  0x01u
+#define AML_BYTE_PREFIX	  0x0au
+#define AML_WORD_PREFIX	  0x0bu
+#define AML_DWORD_PREFIX  0x0cu
+#define SLP_TYP_MAX	  7u /* SLP_TYPx is a 3-bit field (4.8.3.2.1) */
+#define AML_STRING_PREFIX 0x0du
+#define AML_BUFFER_OP	  0x11u
+
+/* Resource descriptors (6.4): small items have bit 7 clear, large items set. */
+#define RES_LARGE	  0x80u
+#define RES_SMALL_END	  0x0fu /* small item name (bits 6:3) of the end tag */
+#define RES_MEM32_FIXED	  0x86u
+#define RES_EXT_IRQ	  0x89u
+#define MEM32_FIXED_LEN	  9u
+#define EXT_IRQ_LEN_MIN	  6u
+#define CRS_SEARCH_WINDOW 512u /* how far after a _HID its _CRS may be */
 
 /* One integer data object at aml[*at] (ZeroOp, OneOp or a byte, word or dword
  * constant); false if there is none or it runs past len. */
@@ -58,6 +71,29 @@ static bool read_int(const u8 *aml, u32 len, u32 *at, u32 *v)
 	for (u32 i = 0; i < n; i++)
 		*v |= (u32)aml[p + 1 + i] << (8 * i);
 	*at = p + 1 + n;
+	return true;
+}
+
+/* PkgLength at aml[*at] (20.2.4): its value, *at moved past it; false if it runs past len. */
+static bool read_pkglen(const u8 *aml, u32 len, u32 *at, u32 *v)
+{
+	u32 p = *at;
+
+	if (p >= len)
+		return false;
+
+	u32 extra = aml[p] >> 6u;
+
+	if (extra > len - p - 1)
+		return false;
+	if (!extra) {
+		*v = aml[p] & 0x3fu;
+	} else {
+		*v = aml[p] & 0x0fu;
+		for (u32 i = 0; i < extra; i++)
+			*v |= (u32)aml[p + 1 + i] << (4 + 8 * i);
+	}
+	*at = p + 1 + extra;
 	return true;
 }
 
@@ -98,4 +134,112 @@ bool aml_find_s5(const u8 *aml, u32 len, u8 *typ_a, u8 *typ_b)
 			return true;
 	}
 	return false;
+}
+
+static bool name_at(const u8 *aml, u32 len, u32 i, const char *name)
+{
+	if (i + 5 > len || aml[i] != AML_NAME_OP)
+		return false;
+	for (int k = 0; k < 4; k++)
+		if (aml[i + 1 + k] != (u8)name[k])
+			return false;
+	return true;
+}
+
+static u32 rd_le(const u8 *p, u32 n)
+{
+	u32 v = 0;
+
+	for (u32 i = 0; i < n; i++)
+		v |= (u32)p[i] << (8 * i);
+	return v;
+}
+
+/* Read the resource template of Name (_CRS, Buffer ...) at aml[at] into *d. */
+static bool read_crs(const u8 *aml, u32 len, u32 at, struct aml_mmio_device *d)
+{
+	u32 p = at + 5, pkg, start, size;
+
+	if (p >= len || aml[p] != AML_BUFFER_OP)
+		return false;
+	p++;
+	start = p;
+	if (!read_pkglen(aml, len, &p, &pkg) || pkg > len - start || !read_int(aml, len, &p, &size))
+		return false;
+
+	u32 end = start + pkg; /* the buffer's bytes end with its package */
+	bool mem = false;
+
+	if (size < end - p)
+		end = p + size;
+	*d = (struct aml_mmio_device){0};
+	while (p < end) {
+		u8 tag = aml[p];
+
+		if (!(tag & RES_LARGE)) {
+			if (((tag >> 3) & 0xfu) == RES_SMALL_END)
+				break;
+			p += 1 + (tag & 7u);
+			continue;
+		}
+		if (end - p < 3)
+			return false;
+
+		u32 n = rd_le(aml + p + 1, 2);
+
+		if (n > end - p - 3)
+			return false;
+
+		const u8 *b = aml + p + 3;
+
+		if (tag == RES_MEM32_FIXED && n >= MEM32_FIXED_LEN && !mem) {
+			d->base = rd_le(b + 1, 4);
+			d->size = rd_le(b + 5, 4);
+			mem = true;
+		} else if (tag == RES_EXT_IRQ && n >= EXT_IRQ_LEN_MIN && b[1] >= 1 && !d->has_irq) {
+			d->gsiv = rd_le(b + 2, 4);
+			d->has_irq = true;
+		}
+		p += 3 + n;
+	}
+	return mem && d->size;
+}
+
+int aml_find_mmio_devices(const u8 *aml, u32 len, const char *hid, struct aml_mmio_device *out,
+			  int max)
+{
+	u32 hlen = 0;
+	int found = 0;
+
+	while (hid[hlen])
+		hlen++;
+	for (u32 i = 0; i + 6 + hlen <= len; i++) {
+		if (!name_at(aml, len, i, "_HID") || aml[i + 5] != AML_STRING_PREFIX)
+			continue;
+
+		u32 k = 0;
+
+		while (k < hlen && aml[i + 6 + k] == (u8)hid[k])
+			k++;
+		if (k < hlen || i + 6 + hlen >= len || aml[i + 6 + hlen] != 0)
+			continue;
+
+		/* Its _CRS: the first one after it, before the next _HID. */
+		u32 limit = len - i > CRS_SEARCH_WINDOW ? i + CRS_SEARCH_WINDOW : len;
+		struct aml_mmio_device d;
+
+		for (u32 j = i + 6 + hlen + 1; j < limit; j++) {
+			if (name_at(aml, len, j, "_HID"))
+				break;
+			if (name_at(aml, len, j, "_CRS")) {
+				if (read_crs(aml, len, j, &d)) {
+					if (found < max)
+						out[found] = d;
+					found++;
+				}
+				break;
+			}
+		}
+	}
+	return found;
 }

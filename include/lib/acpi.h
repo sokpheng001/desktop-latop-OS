@@ -65,6 +65,12 @@ const struct acpi_sdt_header *acpi_table(const struct acpi_root *root, u32 i);
 const struct acpi_sdt_header *acpi_find(const struct acpi_root *root, const char *signature,
 					u32 min_length);
 
+/*
+ * The DSDT the FADT names (ACPI 6.5, 5.2.9: X_DSDT, or DSDT if that is 0), checked as
+ * acpi_table_at and with the signature "DSDT"; else NULL.
+ */
+const struct acpi_sdt_header *acpi_dsdt(const struct acpi_root *root);
+
 /* Serial Port Console Redirection table (Microsoft SPCR specification, revision 2). */
 #define ACPI_SPCR_MIN_LENGTH 80u
 #define ACPI_SPCR_PL011	     0x03u /* interface types */

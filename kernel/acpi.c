@@ -7,14 +7,19 @@
  * chapter 5), read through lib/acpi.c. The firmware places them in RAM (ACPI reclaim or
  * NVS memory in the UEFI memory map), which the kernel maps; a table outside RAM would
  * be unmapped, so it is refused before it is read. The board is then given the serial
- * port (SPCR), the interrupt controller (MADT) and the timer (GTDT) they name.
+ * port (SPCR), the interrupt controller (MADT), the timer (GTDT) and the virtio-mmio
+ * devices in the DSDT they name.
  */
 
 #include "acpi.h"
 #include "hal.h"
 #include "lib/acpi.h"
+#include "lib/aml.h"
 #include "lib/kprintf.h"
 #include "mem.h"
+
+/* Most virtio-mmio devices read from the DSDT (QEMU virt has 32 slots). */
+#define ACPI_VIRTIO_MAX 32u
 
 /* Most table signatures listed on the report line. */
 #define ACPI_REPORT_MAX 16u
@@ -68,7 +73,23 @@ bool acpi_tables_init(void)
 
 	if (madt && !have_gic)
 		kprintf("GIC:    the MADT names no distributor or no enabled CPU\n");
-	hal_acpi_devices(have_spcr ? &spcr : NULL, have_gic ? &gic : NULL,
-			 have_gtdt ? &gtdt : NULL);
+	/* virtio-mmio devices, as QEMU's virt machine lists them (_HID "LNRO0005"). */
+	static struct aml_mmio_device virtio[ACPI_VIRTIO_MAX];
+	const struct acpi_sdt_header *dsdt = acpi_dsdt(&root);
+	int nvirtio = dsdt ? aml_find_mmio_devices((const u8 *)dsdt + sizeof(*dsdt),
+						   dsdt->length - (u32)sizeof(*dsdt), "LNRO0005",
+						   virtio, ACPI_VIRTIO_MAX)
+			   : 0;
+	struct hal_acpi acpi = {
+	    .spcr = have_spcr ? &spcr : NULL,
+	    .gic = have_gic ? &gic : NULL,
+	    .gtdt = have_gtdt ? &gtdt : NULL,
+	    .virtio = dsdt ? virtio : NULL,
+	    .nvirtio = nvirtio < (int)ACPI_VIRTIO_MAX ? nvirtio : (int)ACPI_VIRTIO_MAX,
+	};
+
+	if (!dsdt)
+		kprintf("ACPI:   no usable DSDT\n");
+	hal_acpi_devices(&acpi);
 	return true;
 }

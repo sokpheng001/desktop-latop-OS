@@ -19,6 +19,7 @@
 #include "drivers/virtio.h"
 #include "hal.h"
 #include "lib/acpi.h"
+#include "lib/aml.h"
 #include "lib/fdt.h"
 #include "lib/kprintf.h"
 
@@ -173,11 +174,23 @@ static void acpi_timer(const struct acpi_gtdt *t)
 	}
 }
 
-void hal_acpi_devices(const struct acpi_spcr *spcr, const struct acpi_gic *g,
-		      const struct acpi_gtdt *gtdt)
+/* virtio-mmio devices from the DSDT, for hal_devices_init without a device tree. */
+static struct aml_mmio_device acpi_virtio[BOARD_VIRTIO_MAX];
+static int acpi_virtio_count = -1; /* -1: none from ACPI */
+
+void hal_acpi_devices(const struct hal_acpi *acpi)
 {
-	if (gtdt)
-		acpi_timer(gtdt);
+	const struct acpi_spcr *spcr = acpi->spcr;
+	const struct acpi_gic *g = acpi->gic;
+
+	if (acpi->virtio) {
+		acpi_virtio_count =
+		    acpi->nvirtio < BOARD_VIRTIO_MAX ? acpi->nvirtio : BOARD_VIRTIO_MAX;
+		for (int i = 0; i < acpi_virtio_count; i++)
+			acpi_virtio[i] = acpi->virtio[i];
+	}
+	if (acpi->gtdt)
+		acpi_timer(acpi->gtdt);
 	if (spcr) {
 		if ((spcr->interface_type == ACPI_SPCR_PL011 ||
 		     spcr->interface_type == ACPI_SPCR_SBSA) &&
@@ -248,27 +261,51 @@ static void gic_report(void)
 void hal_devices_init(uptr dtb)
 {
 	struct fdt_device dev[BOARD_VIRTIO_MAX];
-	int n =
-	    dtb ? fdt_find_compatible((const void *)dtb, "virtio,mmio", dev, BOARD_VIRTIO_MAX) : 0;
+	/* The virtio slots: from the device tree, or else from the ACPI tables' DSDT. */
+	struct {
+		u64 base, size;
+		u32 irq;
+	} slot[BOARD_VIRTIO_MAX];
+	const char *from = "";
+	int n = 0;
 
 	gic_report();
-
-	if (n < 0) {
-		kprintf("virtio: Device Tree unreadable, no devices\n");
-		return;
+	if (dtb) {
+		n = fdt_find_compatible((const void *)dtb, "virtio,mmio", dev, BOARD_VIRTIO_MAX);
+		if (n < 0) {
+			kprintf("virtio: Device Tree unreadable, no devices\n");
+			return;
+		}
+		if (n > BOARD_VIRTIO_MAX)
+			n = BOARD_VIRTIO_MAX;
+		for (int i = 0; i < n; i++) {
+			slot[i].base = dev[i].base;
+			slot[i].size = dev[i].size;
+			slot[i].irq = dt_irq(&dev[i]);
+		}
+	} else if (acpi_virtio_count >= 0) {
+		n = acpi_virtio_count;
+		for (int i = 0; i < n; i++) {
+			slot[i].base = acpi_virtio[i].base;
+			slot[i].size = acpi_virtio[i].size;
+			/* Only an SPI: the GIC routes nothing else to a device. */
+			slot[i].irq =
+			    acpi_virtio[i].has_irq && acpi_virtio[i].gsiv >= BOARD_GIC_FIRST_SPI
+				? acpi_virtio[i].gsiv
+				: 0;
+		}
+		from = " (DSDT)";
 	}
-	if (n > BOARD_VIRTIO_MAX)
-		n = BOARD_VIRTIO_MAX;
 
 	int used = 0;
 
 	for (int i = 0; i < n; i++) {
-		/* Never touch an address the Device Tree claims but the MMU does not map. */
-		if (!in_mmio(dev[i].base, dev[i].size))
+		/* Never touch an address the firmware claims but the MMU does not map. */
+		if (!in_mmio(slot[i].base, slot[i].size))
 			continue;
 
 		struct virtio_blk blk;
-		int id = virtio_mmio_probe((uptr)dev[i].base, dt_irq(&dev[i]), &blk);
+		int id = virtio_mmio_probe((uptr)slot[i].base, slot[i].irq, &blk);
 
 		if (id <= (int)VIRTIO_ID_NONE)
 			continue;
@@ -286,13 +323,13 @@ void hal_devices_init(uptr dtb)
 			    disk.read_only ? ", read-only" : "");
 		}
 		if (id == (int)VIRTIO_ID_INPUT && !have_keyboard &&
-		    virtio_input_probe((uptr)dev[i].base, dt_irq(&dev[i]), &keyboard)) {
+		    virtio_input_probe((uptr)slot[i].base, slot[i].irq, &keyboard)) {
 			have_keyboard = true;
 			kprintf("Keys:   %s at %p, irq %u\n", keyboard.name, (void *)keyboard.base,
 				keyboard.irq);
 		}
 	}
-	kprintf("virtio: %d slots, %d in use\n", n, used);
+	kprintf("virtio: %d slots, %d in use%s\n", n, used, from);
 	if (!have_disk)
 		kprintf("Disk:   none\n");
 	if (!have_keyboard)

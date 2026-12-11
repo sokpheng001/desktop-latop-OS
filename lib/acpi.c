@@ -44,6 +44,12 @@
 #define GICR_BASE	4
 #define GICR_LENGTH	16u
 
+/* FADT fields (5.2.9, Table 5.9). */
+#define FADT_DSDT	40
+#define FADT_X_DSDT	140
+#define FADT_LEN_DSDT	44u
+#define FADT_LEN_X_DSDT 148u
+
 /* GTDT fields. */
 #define GTDT_EL1_NS_GSIV  56
 #define GTDT_EL1_NS_FLAGS 60
@@ -223,4 +229,22 @@ bool acpi_gtdt(const struct acpi_sdt_header *gtdt, struct acpi_gtdt *out)
 	out->el1_ns_flags = rd32(t + GTDT_EL1_NS_FLAGS);
 	out->virt_gsiv = rd32(t + GTDT_VIRT_GSIV);
 	return true;
+}
+
+const struct acpi_sdt_header *acpi_dsdt(const struct acpi_root *root)
+{
+	const struct acpi_sdt_header *f = acpi_find(root, "FACP", FADT_LEN_DSDT);
+
+	if (!f)
+		return NULL;
+
+	const u8 *t = (const u8 *)f;
+	u64 addr = f->length >= FADT_LEN_X_DSDT ? rd64(t + FADT_X_DSDT) : 0;
+
+	if (!addr)
+		addr = rd32(t + FADT_DSDT);
+
+	const struct acpi_sdt_header *d = acpi_table_at(addr, root->map);
+
+	return d && same(d->signature, "DSDT", 4) ? d : NULL;
 }

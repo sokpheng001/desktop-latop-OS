@@ -63,15 +63,23 @@ void hal_devices_init(uptr dtb);
 struct acpi_spcr;
 struct acpi_gic;
 struct acpi_gtdt;
+struct aml_mmio_device;
+
+/* What the ACPI tables name (kernel/acpi.c); a pointer is NULL if the table has none. */
+struct hal_acpi {
+	const struct acpi_spcr *spcr;	      /* serial port */
+	const struct acpi_gic *gic;	      /* interrupt controller */
+	const struct acpi_gtdt *gtdt;	      /* timers */
+	const struct aml_mmio_device *virtio; /* virtio-mmio devices in the DSDT */
+	int nvirtio;
+};
 
 /*
- * The serial port, the interrupt controller and the timer the ACPI tables name
- * (kernel/acpi.c; any may be NULL): the board uses them instead of its fixed addresses
- * and interrupt numbers where it can, and reports what it did. Called once, before any
- * interrupt is enabled.
+ * The board uses what the ACPI tables name instead of its fixed addresses and interrupt
+ * numbers, and its device tree's devices, where it can, and reports what it did. Called
+ * once, before any interrupt is enabled; nothing in *acpi is kept after it returns.
  */
-void hal_acpi_devices(const struct acpi_spcr *spcr, const struct acpi_gic *gic,
-		      const struct acpi_gtdt *gtdt);
+void hal_acpi_devices(const struct hal_acpi *acpi);
 
 /*
  * Switch the machine off, or restart it. They return only if the board has no way to do

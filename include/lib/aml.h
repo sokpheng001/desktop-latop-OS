@@ -3,8 +3,9 @@
  * Date: 2026-12-09
  * Authors: kwan, oda, sokpheng001
  *
- * The one thing the kernel reads from ACPI Machine Language (lib/aml.c): the sleep type
- * values of the \_S5 (soft off) object, which switching the machine off needs.
+ * What the kernel reads from ACPI Machine Language (lib/aml.c): the sleep type values of
+ * the \_S5 (soft off) object, which switching the machine off needs, and the registers
+ * and interrupt of simple memory-mapped devices (their _HID and _CRS).
  */
 
 #ifndef OS001_LIB_AML_H
@@ -22,6 +23,24 @@
  * SLP_TYP field are refused. Returns false if there is no usable \_S5.
  */
 bool aml_find_s5(const u8 *aml, u32 len, u8 *typ_a, u8 *typ_b);
+
+/* A device's registers and interrupt from its _CRS. */
+struct aml_mmio_device {
+	u64 base;
+	u64 size;
+	u32 gsiv; /* its interrupt (GSI), if has_irq */
+	bool has_irq;
+};
+
+/*
+ * Find the devices defined as Name (_HID, "hid") with a Name (_CRS, Buffer) after it, in
+ * the same device, holding a Memory32Fixed register range and optionally an Extended
+ * Interrupt; store up to max of them in out. The same untrusted-input rules as above:
+ * nothing past len is read, and a _CRS that does not parse is skipped. Returns how many
+ * were found (may be more than max).
+ */
+int aml_find_mmio_devices(const u8 *aml, u32 len, const char *hid, struct aml_mmio_device *out,
+			  int max);
 
 #endif /* !__ASSEMBLY__ */
 
