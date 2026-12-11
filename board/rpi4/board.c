@@ -143,6 +143,13 @@ static void screen_init(void)
 		screen.height, (void *)screen.base);
 }
 
+/* The Pi 4 boots with a device tree from its firmware, never with ACPI. */
+void hal_acpi_devices(const struct acpi_spcr *spcr, const struct acpi_gic *gic)
+{
+	(void)spcr;
+	(void)gic;
+}
+
 void hal_devices_init(uptr dtb)
 {
 	/* The controllers sit at fixed addresses on the BCM2711: no Device Tree needed. */

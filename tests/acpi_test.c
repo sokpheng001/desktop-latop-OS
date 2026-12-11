@@ -5,6 +5,8 @@
  *
  * Host tests for lib/acpi.c: good ACPI 1.0 and 2.0 tables are found; a bad signature,
  * checksum or length anywhere is refused, and a table that is refused is never used.
+ * The SPCR's serial port and the MADT's GIC are read as QEMU's virt machine has them, and
+ * broken MADT structures end the walk.
  */
 
 /* Before the C library: types.h defines NULL as the kernel does. */
@@ -194,10 +196,85 @@ int main(void)
 		  strcmp(why, "bad root table") == 0 && asked == 0x12345000,
 	      "ACPI 1.0: the RSDT is read from its 32-bit address");
 
+	/* SPCR: a PL011 at 0x09000000, GIC interrupt 33 (as QEMU virt). */
+	{
+		unsigned char t[80] = {0};
+		struct acpi_spcr sp;
+
+		memcpy(t, "SPCR", 4);
+		put32(t + 4, 80);
+		t[36] = 0x03;
+		t[40] = 0; /* memory space */
+		put64(t + 44, 0x09000000ull);
+		t[52] = 1u << 3;
+		put32(t + 54, 33);
+		CHECK(acpi_spcr((const void *)t, &sp) && sp.interface_type == ACPI_SPCR_PL011 &&
+			  sp.space == ACPI_SPACE_MEMORY && sp.base == 0x09000000ull &&
+			  sp.has_gsiv && sp.gsiv == 33,
+		      "SPCR: PL011 at 0x09000000, GSI 33");
+		t[52] = 1; /* an 8259 interrupt only: no GIC number */
+		CHECK(acpi_spcr((const void *)t, &sp) && !sp.has_gsiv && sp.gsiv == 0,
+		      "SPCR: no GIC interrupt");
+		put32(t + 4, 79);
+		CHECK(!acpi_spcr((const void *)t, &sp), "SPCR shorter than 80 bytes refused");
+	}
+
+	/* MADT: two CPU interfaces (one disabled), a distributor (GICv2), as QEMU virt. */
+	{
+		unsigned char t[44 + 80 + 80 + 24 + 16] = {0};
+		unsigned char *e = t + 44;
+		struct acpi_gic g;
+		unsigned len;
+
+		memcpy(t, "APIC", 4);
+		e[0] = 0x0b; /* GICC, disabled */
+		e[1] = 80;
+		put64(e + 32, 0xdead0000ull);
+		e += 80;
+		e[0] = 0x0b; /* GICC, enabled */
+		e[1] = 80;
+		put32(e + 12, 1);
+		put64(e + 32, 0x08010000ull);
+		e += 80;
+		e[0] = 0x0c; /* GICD */
+		e[1] = 24;
+		put64(e + 8, 0x08000000ull);
+		e[20] = 2;
+		e += 24;
+		len = (unsigned)(e - t);
+		put32(t + 4, len);
+		CHECK(acpi_madt_gic((const void *)t, &g) && g.version == 2 &&
+			  g.dist_base == 0x08000000ull && g.cpu_base == 0x08010000ull &&
+			  g.cpus == 1 && g.redist_base == 0,
+		      "MADT: GICv2, distributor, first enabled CPU interface, 1 CPU");
+
+		/* A GICv3 redistributor range. */
+		e[0] = 0x0e;
+		e[1] = 16;
+		put64(e + 4, 0x080a0000ull);
+		put32(t + 4, len + 16);
+		CHECK(acpi_madt_gic((const void *)t, &g) && g.redist_base == 0x080a0000ull,
+		      "MADT: GICR range read");
+
+		/* A structure running past the end of the table ends the walk. */
+		put32(t + 4, len - 1);
+		CHECK(!acpi_madt_gic((const void *)t, &g) && g.dist_base == 0,
+		      "MADT: structure past the end not read");
+		/* A zero length ends the walk instead of looping. */
+		put32(t + 4, len);
+		t[44 + 80 + 1] = 0;
+		CHECK(!acpi_madt_gic((const void *)t, &g) && g.cpus == 0,
+		      "MADT: zero-length structure ends the walk");
+		t[44 + 80 + 1] = 80;
+		put32(t + 4, 43);
+		CHECK(!acpi_madt_gic((const void *)t, &g), "MADT shorter than 44 bytes refused");
+	}
+
 	if (failures) {
 		printf("acpi_test: %d failure(s)\n", failures);
 		return 1;
 	}
-	puts("  PASS    acpi: root pointer, root tables, table lengths and checksums");
+	puts("  PASS    acpi: root pointer, root tables, table lengths and checksums, SPCR, MADT "
+	     "GIC");
 	return 0;
 }

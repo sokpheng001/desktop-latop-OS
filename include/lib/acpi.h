@@ -4,7 +4,8 @@
  * Authors: kwan, oda, sokpheng001
  *
  * Finding and checking ACPI tables (lib/acpi.c), for every architecture: the root
- * pointer, the root table and the tables it lists. What a table means is up to its user.
+ * pointer, the root table and the tables it lists, and the two tables a 64-bit ARM
+ * machine needs first: its serial port (SPCR) and its interrupt controller (MADT).
  */
 
 #ifndef OS001_LIB_ACPI_H
@@ -62,6 +63,43 @@ const struct acpi_sdt_header *acpi_table(const struct acpi_root *root, u32 i);
 /* The first good table with this signature and at least min_length bytes; else NULL. */
 const struct acpi_sdt_header *acpi_find(const struct acpi_root *root, const char *signature,
 					u32 min_length);
+
+/* Serial Port Console Redirection table (Microsoft SPCR specification, revision 2). */
+#define ACPI_SPCR_MIN_LENGTH 80u
+#define ACPI_SPCR_PL011	     0x03u /* interface types */
+#define ACPI_SPCR_SBSA_32BIT 0x0du
+#define ACPI_SPCR_SBSA	     0x0eu
+#define ACPI_SPACE_MEMORY    0u	       /* Generic Address Structure spaces (ACPI 5.2.3.2) */
+#define ACPI_SPCR_IRQ_GIC    (1u << 3) /* interrupt type: an ARM GIC interrupt */
+
+struct acpi_spcr {
+	u8 interface_type;
+	u8 space; /* address space of base: ACPI_SPACE_MEMORY for MMIO */
+	u64 base;
+	bool has_gsiv; /* the interrupt is a GIC interrupt: */
+	u32 gsiv;      /* its number */
+};
+
+/* Read the serial port from an SPCR table (already checked); false if it is too short. */
+bool acpi_spcr(const struct acpi_sdt_header *spcr, struct acpi_spcr *out);
+
+/* The GIC from a MADT ("APIC", ACPI 6.5, 5.2.12): structures 0x0b-0x0e. */
+#define ACPI_MADT_MIN_LENGTH 44u
+
+struct acpi_gic {
+	u8 version;	 /* from the distributor entry: 0 if unspecified, else 1-4 */
+	u64 dist_base;	 /* distributor (GICD) */
+	u64 cpu_base;	 /* CPU interface (GICC) of the first enabled CPU; GICv1/v2 only */
+	u64 redist_base; /* first redistributor range (GICR); GICv3/v4 only, else 0 */
+	u32 cpus;	 /* enabled CPU interfaces */
+};
+
+/*
+ * Read the GIC from a MADT (already checked). Every structure must lie inside the table;
+ * the walk stops at the first one that does not. False if there is no distributor or no
+ * enabled CPU interface.
+ */
+bool acpi_madt_gic(const struct acpi_sdt_header *madt, struct acpi_gic *out);
 
 #endif /* !__ASSEMBLY__ */
 

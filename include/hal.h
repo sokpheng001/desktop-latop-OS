@@ -60,6 +60,16 @@ int hal_mmio_ranges(const struct hal_mmio_range **ranges);
  */
 void hal_devices_init(uptr dtb);
 
+struct acpi_spcr;
+struct acpi_gic;
+
+/*
+ * The serial port and the interrupt controller the ACPI tables name (kernel/acpi.c;
+ * either may be NULL): the board uses them instead of its fixed addresses where it can,
+ * and reports what it did. Called once, before any interrupt is enabled.
+ */
+void hal_acpi_devices(const struct acpi_spcr *spcr, const struct acpi_gic *gic);
+
 /*
  * Switch the machine off, or restart it. They return only if the board has no way to do
  * it, or the machine did not react (the caller reports it).

@@ -17,17 +17,19 @@
 #include "drivers/ramfb.h"
 #include "drivers/virtio.h"
 #include "hal.h"
+#include "lib/acpi.h"
 #include "lib/fdt.h"
 #include "lib/kprintf.h"
 
 #define CONSOLE_BAUD 115200u
 
-static const struct gicv2 gic = {
+/* Not const: with ACPI firmware the tables' addresses replace these (hal_acpi_devices). */
+static struct gicv2 gic = {
     .dist_base = BOARD_GICD_BASE,
     .cpu_base = BOARD_GICC_BASE,
 };
 
-static const struct pl011 console = {
+static struct pl011 console = {
     .base = BOARD_UART_BASE,
     .clock_hz = BOARD_UART_CLOCK_HZ,
 };
@@ -124,6 +126,50 @@ static void screen_init(uptr dtb)
 	fb_register(&screen);
 	kprintf("Screen: %ux%u ramfb, 32-bit pixels at %p\n", screen.width, screen.height,
 		(void *)screen.base);
+}
+
+/* Size of a PL011's and a GICv2 CPU interface's registers (PL011 TRM 3.2; GIC v2 4.1.1). */
+#define PL011_REG_SIZE 0x1000u
+#define GICD_REG_SIZE  0x1000u
+#define GICC_REG_SIZE  0x2000u
+
+void hal_acpi_devices(const struct acpi_spcr *spcr, const struct acpi_gic *g)
+{
+	if (spcr) {
+		if ((spcr->interface_type == ACPI_SPCR_PL011 ||
+		     spcr->interface_type == ACPI_SPCR_SBSA) &&
+		    spcr->space == ACPI_SPACE_MEMORY && in_mmio(spcr->base, PL011_REG_SIZE)) {
+			if (console.base != spcr->base) {
+				console.base = (uptr)spcr->base;
+				pl011_init(&console, CONSOLE_BAUD);
+			}
+			kprintf("Serial: PL011 at %p, GSI %u (SPCR), the console\n",
+				(void *)console.base, spcr->has_gsiv ? spcr->gsiv : 0);
+		} else {
+			kprintf("Serial: the SPCR's port (type %u at %p) is not usable; keeping "
+				"the PL011 at %p\n",
+				spcr->interface_type, (void *)(uptr)spcr->base,
+				(void *)console.base);
+		}
+	}
+	if (!g)
+		return;
+	/* Version 0: unspecified; without redistributors that is a GICv2 here. */
+	if ((g->version == 2 || (g->version == 0 && !g->redist_base)) &&
+	    in_mmio(g->dist_base, GICD_REG_SIZE) && in_mmio(g->cpu_base, GICC_REG_SIZE)) {
+		if (gic.dist_base != g->dist_base || gic.cpu_base != g->cpu_base) {
+			gic.dist_base = (uptr)g->dist_base;
+			gic.cpu_base = (uptr)g->cpu_base;
+			gicv2_init(&gic);
+		}
+		kprintf("GIC:    v2, distributor at %p, CPU interface at %p, %u CPU%s (MADT)\n",
+			(void *)gic.dist_base, (void *)gic.cpu_base, g->cpus,
+			g->cpus == 1 ? "" : "s");
+	} else {
+		kprintf("GIC:    the MADT's GIC (version %u at %p) is not supported yet; keeping "
+			"the GICv2 at %p\n",
+			g->version, (void *)(uptr)g->dist_base, (void *)gic.dist_base);
+	}
 }
 
 void hal_devices_init(uptr dtb)

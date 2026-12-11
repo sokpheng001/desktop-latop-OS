@@ -6,7 +6,9 @@
  * ACPI table finding and checking (ACPI Specification 6.5, 5.2.5 and 5.2.6). The tables
  * come from the firmware, so nothing in them is trusted: the root pointer's signature,
  * length and checksums, and every table's length and checksum, are checked before any
- * other field is used, and no read goes past a checked length.
+ * other field is used, and no read goes past a checked length. The SPCR follows
+ * Microsoft's Serial Port Console Redirection Table specification (revision 2), the
+ * MADT's GIC structures ACPI 6.5, 5.2.12.14 to 5.2.12.17.
  */
 
 #include "lib/acpi.h"
@@ -20,6 +22,27 @@
 #define RSDP_LENGTH    20
 #define RSDP_XSDT      24
 #define OEM_ID_LENGTH  6
+
+/* SPCR fields. */
+#define SPCR_INTERFACE 36
+#define SPCR_BASE      40 /* Generic Address Structure: space, then the address at +4 */
+#define SPCR_IRQ_TYPE  52
+#define SPCR_GSIV      54
+
+/* MADT structures for the GIC: type, length, then their fields. */
+#define MADT_ENTRIES	44
+#define MADT_GICC	0x0b
+#define MADT_GICD	0x0c
+#define MADT_GICR	0x0e
+#define GICC_FLAGS	12
+#define GICC_BASE	32
+#define GICC_LENGTH_MIN 40u /* through the CPU interface's base address */
+#define GICC_ENABLED	(1u << 0)
+#define GICD_BASE	8
+#define GICD_VERSION	20
+#define GICD_LENGTH	24u
+#define GICR_BASE	4
+#define GICR_LENGTH	16u
 
 static u8 sum(const u8 *p, u32 len)
 {
@@ -137,4 +160,49 @@ const struct acpi_sdt_header *acpi_find(const struct acpi_root *root, const char
 			return t;
 	}
 	return NULL;
+}
+
+bool acpi_spcr(const struct acpi_sdt_header *spcr, struct acpi_spcr *out)
+{
+	const u8 *t = (const u8 *)spcr;
+
+	*out = (struct acpi_spcr){0};
+	if (spcr->length < ACPI_SPCR_MIN_LENGTH)
+		return false;
+	out->interface_type = t[SPCR_INTERFACE];
+	out->space = t[SPCR_BASE];
+	out->base = rd64(t + SPCR_BASE + 4);
+	out->has_gsiv = t[SPCR_IRQ_TYPE] & ACPI_SPCR_IRQ_GIC;
+	out->gsiv = out->has_gsiv ? rd32(t + SPCR_GSIV) : 0;
+	return true;
+}
+
+bool acpi_madt_gic(const struct acpi_sdt_header *madt, struct acpi_gic *out)
+{
+	const u8 *t = (const u8 *)madt;
+	bool dist = false;
+
+	*out = (struct acpi_gic){0};
+	if (madt->length < ACPI_MADT_MIN_LENGTH)
+		return false;
+	for (u32 off = MADT_ENTRIES; off + 2 <= madt->length;) {
+		const u8 *e = t + off;
+		u32 len = e[1];
+
+		if (len < 2 || len > madt->length - off)
+			break; /* a broken structure: nothing after it can be trusted */
+		if (e[0] == MADT_GICC && len >= GICC_LENGTH_MIN &&
+		    (rd32(e + GICC_FLAGS) & GICC_ENABLED)) {
+			if (!out->cpus++)
+				out->cpu_base = rd64(e + GICC_BASE);
+		} else if (e[0] == MADT_GICD && len >= GICD_LENGTH && !dist) {
+			out->dist_base = rd64(e + GICD_BASE);
+			out->version = e[GICD_VERSION];
+			dist = true;
+		} else if (e[0] == MADT_GICR && len >= GICR_LENGTH && !out->redist_base) {
+			out->redist_base = rd64(e + GICR_BASE);
+		}
+		off += len;
+	}
+	return dist && out->cpus;
 }

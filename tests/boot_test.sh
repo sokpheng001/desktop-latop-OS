@@ -52,7 +52,8 @@
 #          tree (uefidt), checks the kernel's signature and loads the kernel at its
 #          addresses. uefi: with ACPI only, it must start the kernel without a device
 #          tree; the kernel must take its RAM from the UEFI memory map, check and list
-#          the ACPI tables (FACP, APIC, GTDT, SPCR among them), draw on the UEFI screen
+#          the ACPI tables (FACP, APIC, GTDT, SPCR among them), take its serial port
+#          from the SPCR and its GICv2 from the MADT, draw on the UEFI screen
 #          and reach the shell (no disk: virtio devices are found through a device tree
 #          only). Both runs: the page allocator from the map as below, and the boot
 #          messages on the 800x600 screen. uefidt: it must leave the firmware and start the
@@ -655,6 +656,8 @@ for run in $RUNS; do
                     "(4 KB each), from the UEFI memory map in " "MMU:    on, caches on" \
                     "$(random_expect rpi4)" \
                     "ACPI:   revision 2, OEM BOCHS , " " tables: FACP APIC " " GTDT " " SPCR " \
+                    "Serial: PL011 at 0x0000000009000000, GSI 33 (SPCR), the console" \
+                    "GIC:    v2, distributor at 0x0000000008000000, CPU interface at 0x0000000008010000, 1 CPU (MADT)" \
                     "Screen: 800x600 from UEFI (GOP), 32-bit pixels at 0x" \
                     "Console: 66x30 characters on the screen" "Hello from OS-001!" \
                     "Timer:  100 Hz tick" "Shell:  type help for the commands" "$SHELL_PROMPT")

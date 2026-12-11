@@ -6,10 +6,12 @@
  * ACPI tables on 64-bit ARM machines with UEFI firmware (ACPI Specification 6.5,
  * chapter 5), read through lib/acpi.c. The firmware places them in RAM (ACPI reclaim or
  * NVS memory in the UEFI memory map), which the kernel maps; a table outside RAM would
- * be unmapped, so it is refused before it is read.
+ * be unmapped, so it is refused before it is read. The board is then given the serial
+ * port (SPCR) and the interrupt controller (MADT) they name.
  */
 
 #include "acpi.h"
+#include "hal.h"
 #include "lib/acpi.h"
 #include "lib/kprintf.h"
 #include "mem.h"
@@ -51,5 +53,17 @@ bool acpi_tables_init(void)
 		kprintf(" %s", sig);
 	}
 	kprintf(root.count > ACPI_REPORT_MAX ? " ...\n" : "\n");
+
+	/* The serial port and the interrupt controller, for the board to use. */
+	const struct acpi_sdt_header *t = acpi_find(&root, "SPCR", ACPI_SPCR_MIN_LENGTH);
+	const struct acpi_sdt_header *madt = acpi_find(&root, "APIC", ACPI_MADT_MIN_LENGTH);
+	struct acpi_spcr spcr;
+	struct acpi_gic gic;
+	bool have_spcr = t && acpi_spcr(t, &spcr);
+	bool have_gic = madt && acpi_madt_gic(madt, &gic);
+
+	if (madt && !have_gic)
+		kprintf("GIC:    the MADT names no distributor or no enabled CPU\n");
+	hal_acpi_devices(have_spcr ? &spcr : NULL, have_gic ? &gic : NULL);
 	return true;
 }
