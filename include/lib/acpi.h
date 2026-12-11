@@ -1,0 +1,68 @@
+/*
+ * Project: OS-001
+ * Date: 2026-12-11
+ * Authors: kwan, oda, sokpheng001
+ *
+ * Finding and checking ACPI tables (lib/acpi.c), for every architecture: the root
+ * pointer, the root table and the tables it lists. What a table means is up to its user.
+ */
+
+#ifndef OS001_LIB_ACPI_H
+#define OS001_LIB_ACPI_H
+
+#include "compiler.h"
+#include "types.h"
+
+#ifndef __ASSEMBLY__
+
+/* Tables larger than this are refused (the largest real ones are DSDTs of some 100 KiB). */
+#define ACPI_TABLE_MAX_LENGTH 0x100000u
+
+/* Every system description table starts with this header (ACPI 6.5, 5.2.6). */
+struct acpi_sdt_header {
+	char signature[4];
+	u32 length;
+	u8 revision;
+	u8 checksum; /* over the whole table */
+	char oem_id[6];
+	char oem_table_id[8];
+	u32 oem_revision;
+	u32 creator_id;
+	u32 creator_revision;
+} ATTR_PACKED;
+
+/*
+ * Makes [addr, addr + len) readable before it is read: the x86_64 kernel maps firmware
+ * memory on demand. NULL where all of it can be read already.
+ */
+typedef bool (*acpi_map_fn)(u64 addr, u64 len);
+
+/* The root table, once checked. */
+struct acpi_root {
+	u8 revision;	 /* of the root pointer: 0 for ACPI 1.0, 2 for 2.0 and later */
+	char oem_id[7];	 /* firmware maker, printable, NUL-terminated */
+	bool xsdt;	 /* XSDT (64-bit entries) rather than RSDT (32-bit) */
+	u64 table;	 /* the root table's address */
+	u32 count;	 /* tables it lists */
+	acpi_map_fn map; /* as passed to acpi_root_init */
+};
+
+/*
+ * Check the root pointer (5.2.5.3) at rsdp and the root table it names (XSDT on ACPI 2.0
+ * and later, else the RSDT). Returns false with a reason in *why if either is bad.
+ */
+bool acpi_root_init(u64 rsdp, acpi_map_fn map, struct acpi_root *root, const char **why);
+
+/* The table at addr if its length and checksum are good; else NULL. */
+const struct acpi_sdt_header *acpi_table_at(u64 addr, acpi_map_fn map);
+
+/* The root table's entry i (0 <= i < count), checked as acpi_table_at; else NULL. */
+const struct acpi_sdt_header *acpi_table(const struct acpi_root *root, u32 i);
+
+/* The first good table with this signature and at least min_length bytes; else NULL. */
+const struct acpi_sdt_header *acpi_find(const struct acpi_root *root, const char *signature,
+					u32 min_length);
+
+#endif /* !__ASSEMBLY__ */
+
+#endif /* OS001_LIB_ACPI_H */

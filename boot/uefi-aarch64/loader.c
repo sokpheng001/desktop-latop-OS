@@ -12,8 +12,8 @@
  * the firmware, it leaves the firmware (ExitBootServices), turns the MMU and caches off
  * and starts the kernel at the EL the firmware ran it in, as the arm64 boot protocol the
  * kernel follows expects (x0: the device tree), with the UEFI memory map in a struct
- * boot_info (x1). Without one (ACPI only), it stops: that
- * needs the kernel to find its hardware through ACPI (docs/ROADMAP.md, Phase 9).
+ * boot_info (x1). Without one (ACPI only), x0 is 0 and the kernel finds the ACPI tables
+ * through the boot_info (docs/ROADMAP.md, Phase 9).
  */
 
 #include "kload.h"
@@ -234,10 +234,11 @@ efi_status efi_main(efi_handle image, struct efi_system_table *st)
 
 	u64 entry = kload_elf(st, file, size, ELF_MACHINE_AARCH64, &lo, &hi);
 
-	if (!fdt)
-		loader_fail(st, "no device tree from the firmware: finding the hardware through "
-				"ACPI is not written yet");
-	puts_console("Loader: leaving UEFI, starting the kernel with the device tree\n");
+	if (!fdt && !rsdp)
+		loader_fail(st, "neither a device tree nor ACPI tables from the firmware");
+	/* With both, the device tree: the kernel cannot use ACPI alone yet (Phase 9). */
+	puts_console(fdt ? "Loader: leaving UEFI, starting the kernel with the device tree\n"
+			 : "Loader: leaving UEFI, starting the kernel with the ACPI tables\n");
 
 	/*
 	 * Leave the firmware (7.4, ExitBootServices). It needs the key of the current memory
@@ -273,6 +274,7 @@ efi_status efi_main(efi_handle image, struct efi_system_table *st)
 
 	clean_to_poc((u64)(uptr)&boot_info, (u64)(uptr)&boot_info + sizeof(boot_info));
 	clean_to_poc(lo, hi);
-	clean_to_poc((u64)(uptr)fdt, (u64)(uptr)fdt + fdt_size(fdt));
+	if (fdt)
+		clean_to_poc((u64)(uptr)fdt, (u64)(uptr)fdt + fdt_size(fdt));
 	start_kernel(entry, (u64)(uptr)fdt, (u64)(uptr)&boot_info);
 }

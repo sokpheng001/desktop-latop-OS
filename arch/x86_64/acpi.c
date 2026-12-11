@@ -18,37 +18,9 @@
 #include "arch/x86_64/mem.h"
 #include "compiler.h"
 #include "hal.h"
+#include "lib/acpi.h"
 #include "lib/aml.h"
 #include "mmio.h"
-
-/* Root pointer (5.2.5.3). */
-#define RSDP_V1_LENGTH 20u
-#define RSDP_V2_LENGTH 36u
-
-struct rsdp {
-	char signature[8]; /* "RSD PTR " */
-	u8 checksum;	   /* over the first 20 bytes */
-	char oem_id[6];
-	u8 revision;
-	u32 rsdt_address;
-	u32 length; /* revision 2 and later */
-	u64 xsdt_address;
-	u8 extended_checksum; /* over the whole structure */
-	u8 reserved[3];
-} ATTR_PACKED;
-
-/* Every system description table starts with this header (5.2.6). */
-struct sdt_header {
-	char signature[4];
-	u32 length;
-	u8 revision;
-	u8 checksum; /* over the whole table */
-	char oem_id[6];
-	char oem_table_id[8];
-	u32 oem_revision;
-	u32 creator_id;
-	u32 creator_revision;
-} ATTR_PACKED;
 
 /* MADT (5.2.12): header, then the local APIC address and flags, then entries. */
 #define MADT_FIXED_LENGTH    44u
@@ -71,9 +43,6 @@ struct sdt_header {
 #define MCFG_FIXED_LENGTH 44u
 #define MCFG_ENTRY_LENGTH 16u
 #define ECAM_BUS_SHIFT	  20 /* each bus has 1 MiB of configuration space */
-
-/* Tables larger than this are refused (a MADT is a few hundred bytes). */
-#define TABLE_MAX_LENGTH 0x100000u
 
 /* FADT field offsets (5.2.9, Table 5.9) and the table length each needs. */
 #define FADT_DSDT	     40
@@ -113,16 +82,6 @@ struct sdt_header {
 #define ACPI_ENABLE_POLLS 1000000u
 #define POWER_WAIT_MS	  1000u /* how long a switch-off or reset may take to happen */
 
-static u8 sum(const void *p, u32 len)
-{
-	const u8 *b = p;
-	u8 s = 0;
-
-	for (u32 i = 0; i < len; i++)
-		s = (u8)(s + b[i]);
-	return s;
-}
-
 static bool same(const char *a, const char *b, int n)
 {
 	for (int i = 0; i < n; i++)
@@ -141,20 +100,7 @@ static u32 rd32(const u8 *p)
 	return (u32)p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16) | ((u32)p[3] << 24);
 }
 
-/* Maps a table, checks its header, then maps and checks all of it. NULL if bad. */
-static const struct sdt_header *table_at(u64 addr)
-{
-	if (!addr || !x86_mmu_map_firmware(addr, sizeof(struct sdt_header)))
-		return NULL;
-	const struct sdt_header *h = (const struct sdt_header *)(uptr)addr;
-	u32 len = h->length;
-
-	if (len < sizeof(*h) || len > TABLE_MAX_LENGTH || !x86_mmu_map_firmware(addr, len))
-		return NULL;
-	return sum(h, len) == 0 ? h : NULL;
-}
-
-static void read_madt(const struct sdt_header *madt, struct acpi_info *info)
+static void read_madt(const struct acpi_sdt_header *madt, struct acpi_info *info)
 {
 	const u8 *t = (const u8 *)madt;
 	u32 off = MADT_FIXED_LENGTH;
@@ -196,7 +142,7 @@ static void read_madt(const struct sdt_header *madt, struct acpi_info *info)
 
 /* Takes the MCFG entry for segment 0. Entries that are not 1 MiB aligned or have their
  * end bus below their start bus are ignored. */
-static void read_mcfg(const struct sdt_header *mcfg, struct acpi_info *info)
+static void read_mcfg(const struct acpi_sdt_header *mcfg, struct acpi_info *info)
 {
 	const u8 *t = (const u8 *)mcfg;
 
@@ -236,7 +182,7 @@ static bool gas_usable(const u8 *gas, u8 *space, u64 *addr)
 }
 
 /* A PM1 control block: the extended field if it is an I/O port, else the 32-bit one. */
-static u16 pm1_port(const struct sdt_header *fadt, u32 legacy, u32 extended)
+static u16 pm1_port(const struct acpi_sdt_header *fadt, u32 legacy, u32 extended)
 {
 	const u8 *t = (const u8 *)fadt;
 	u8 space;
@@ -250,7 +196,7 @@ static u16 pm1_port(const struct sdt_header *fadt, u32 legacy, u32 extended)
 	return port <= IO_PORT_MAX ? (u16)port : 0;
 }
 
-static void read_fadt(const struct sdt_header *fadt, struct acpi_info *info)
+static void read_fadt(const struct acpi_sdt_header *fadt, struct acpi_info *info)
 {
 	const u8 *t = (const u8 *)fadt;
 	struct acpi_power *pw = &info->power;
@@ -284,7 +230,7 @@ static void read_fadt(const struct sdt_header *fadt, struct acpi_info *info)
 
 	if (fadt->length >= FADT_LEN_X_DSDT && rd64(t + FADT_X_DSDT))
 		dsdt_addr = rd64(t + FADT_X_DSDT);
-	const struct sdt_header *dsdt = table_at(dsdt_addr);
+	const struct acpi_sdt_header *dsdt = acpi_table_at(dsdt_addr, x86_mmu_map_firmware);
 
 	if (dsdt && same(dsdt->signature, "DSDT", 4))
 		pw->s5_known =
@@ -355,54 +301,18 @@ bool acpi_init(u64 rsdp_addr, struct acpi_info *info, const char **why)
 	for (u32 i = 0; i < ACPI_ISA_IRQS; i++)
 		info->isa_gsi[i] = i;
 
-	if (!rsdp_addr || !x86_mmu_map_firmware(rsdp_addr, RSDP_V1_LENGTH)) {
-		*why = "no root pointer from the loader";
+	struct acpi_root root;
+
+	if (!acpi_root_init(rsdp_addr, x86_mmu_map_firmware, &root, why))
 		return false;
-	}
-	const struct rsdp *r = (const struct rsdp *)(uptr)rsdp_addr;
-
-	if (!same(r->signature, "RSD PTR ", 8) || sum(r, RSDP_V1_LENGTH) != 0) {
-		*why = "bad root pointer";
-		return false;
-	}
-	info->revision = r->revision;
-	for (int i = 0; i < 6; i++)
-		info->oem_id[i] =
-		    (r->oem_id[i] >= 0x20 && r->oem_id[i] < 0x7f) ? r->oem_id[i] : '?';
-
-	/* ACPI 2.0 and later: the XSDT with 64-bit entries; else the RSDT with 32-bit ones. */
-	u64 root_addr = r->rsdt_address;
-	u32 entry_size = 4;
-
-	if (r->revision >= 2) {
-		if (!x86_mmu_map_firmware(rsdp_addr, RSDP_V2_LENGTH) ||
-		    r->length < RSDP_V2_LENGTH || r->length > TABLE_MAX_LENGTH ||
-		    !x86_mmu_map_firmware(rsdp_addr, r->length) || sum(r, r->length) != 0) {
-			*why = "bad extended root pointer";
-			return false;
-		}
-		if (r->xsdt_address) {
-			root_addr = r->xsdt_address;
-			entry_size = 8;
-		}
-	}
-	const struct sdt_header *root = table_at(root_addr);
-
-	if (!root || !same(root->signature, entry_size == 8 ? "XSDT" : "RSDT", 4)) {
-		*why = "bad root table";
-		return false;
-	}
-	const u8 *entries = (const u8 *)root + sizeof(*root);
-	u32 n = (root->length - (u32)sizeof(*root)) / entry_size;
+	info->revision = root.revision;
+	for (int i = 0; i < 7; i++)
+		info->oem_id[i] = root.oem_id[i];
 
 	bool madt = false, mcfg = false, fadt = false;
 
-	for (u32 i = 0; i < n && !(madt && mcfg && fadt); i++) {
-		u64 addr = rd32(entries + i * entry_size);
-
-		if (entry_size == 8)
-			addr |= (u64)rd32(entries + i * entry_size + 4) << 32;
-		const struct sdt_header *t = table_at(addr);
+	for (u32 i = 0; i < root.count && !(madt && mcfg && fadt); i++) {
+		const struct acpi_sdt_header *t = acpi_table(&root, i);
 
 		if (!t)
 			continue;

@@ -6,6 +6,7 @@
  * kernel_main: architecture-independent kernel entry after early boot.
  */
 
+#include "acpi.h"
 #include "arch.h"
 #include "block.h"
 #include "boot_info.h"
@@ -143,6 +144,7 @@ void kernel_main(uptr dtb, uptr boot_info)
 	random_init((void *)dtb, canary);
 	heap_init();
 	thread_init();
+	acpi_tables_init();
 	uefi_screen_init();
 	hal_devices_init(dtb);
 	if (fb_get()) {

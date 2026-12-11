@@ -50,8 +50,12 @@
 #          (make BOARD=virt uefi), which reports the UEFI version, 900-1024 MiB of free
 #          memory and the firmware's ACPI tables (uefi) or, with ACPI off, its device
 #          tree (uefidt), checks the kernel's signature and loads the kernel at its
-#          addresses. uefi: with ACPI only it must stop (the kernel cannot find its
-#          hardware through ACPI yet). uefidt: it must leave the firmware and start the
+#          addresses. uefi: with ACPI only, it must start the kernel without a device
+#          tree; the kernel must take its RAM from the UEFI memory map, check and list
+#          the ACPI tables (FACP, APIC, GTDT, SPCR among them), draw on the UEFI screen
+#          and reach the shell (no disk: virtio devices are found through a device tree
+#          only). Both runs: the page allocator from the map as below, and the boot
+#          messages on the 800x600 screen. uefidt: it must leave the firmware and start the
 #          kernel at EL1 with that device tree (the same address in the kernel's DTB
 #          line) and the UEFI memory map, which must boot as the normal virt run does,
 #          up to the shell; the page allocator must take its RAM from that map (900 MiB
@@ -279,13 +283,14 @@ random_expect() {
 # the screen (the pc), it has scrolled: the three lines that should now be at the top
 # are taken from the serial log, which gets the same text. Sets screen_bad.
 check_screen() {
-    if [ -z "$variant" ] || [ "$variant" = el2 ] || [ "$run" = virt-uefidt ]; then
+    if [ -z "$variant" ] || [ "$variant" = el2 ] || [ "$run" = virt-uefidt ] ||
+        [ "$run" = virt-uefi ]; then
         ref="$LOG_DIR/screen-ref-$run.ppm"
         # pc: the screen mode OVMF picks in QEMU (1280x800); virt-uefidt: the one edk2
         # gives its ramfb screen (800x600), which the kernel keeps; the others: board.h.
         sw=$SCREEN_W sh_=$SCREEN_H
         [ "$board" = pc ] && sw=1280 sh_=800
-        [ "$run" = virt-uefidt ] && sw=800 sh_=600
+        [ "$board" = virt ] && [ -n "$uefi_aa64" ] && sw=800 sh_=600
         top1="" top2="$BANNER" top3="Board:  $(board_name "$board")"
         # the screen rows the kernel has used: its lines from the empty one before the
         # banner (a line longer than the screen is wide takes several rows), the last
@@ -607,10 +612,10 @@ for run in $RUNS; do
         fi
         tables="Tables: ACPI 0x"
         screen="Loader: screen 800x600 at 0x"
+        [ "$variant" = uefibad ] || boots=1
         if [ "$variant" = uefidt ]; then
             machine_opts=",acpi=off"
             tables="Tables: ACPI none, device tree 0x"
-            boots=1
         fi
         expect=$(printf '%s\n' \
             "$(sed -n 's/^#define OS001_NAME *"\(.*\)"/\1/p' include/version.h) UEFI loader" \
@@ -639,8 +644,20 @@ for run in $RUNS; do
                     "Console: 66x30 characters on the screen" \
                     "$(first_program_expect virt)")
             else
+                # ACPI only: the kernel finds its RAM in the UEFI memory map and checks
+                # the ACPI tables; its devices still come from fixed addresses (virtio
+                # devices are found through a device tree only, so there is no disk).
                 expect=$(printf '%s\n' "$expect" \
-                    "Loader: no device tree from the firmware: finding the hardware through ACPI is not written yet, halting")
+                    "Loader: leaving UEFI, starting the kernel with the ACPI tables" \
+                    "$BANNER" "Board:  $(board_name virt)" "EL:     1" \
+                    "DTB:    not passed by the loader" " MiB in " " regions, from the UEFI memory map" \
+                    "UEFI:   memory map from the loader, " " KiB kept for the firmware" \
+                    "(4 KB each), from the UEFI memory map in " "MMU:    on, caches on" \
+                    "$(random_expect rpi4)" \
+                    "ACPI:   revision 2, OEM BOCHS , " " tables: FACP APIC " " GTDT " " SPCR " \
+                    "Screen: 800x600 from UEFI (GOP), 32-bit pixels at 0x" \
+                    "Console: 66x30 characters on the screen" "Hello from OS-001!" \
+                    "Timer:  100 Hz tick" "Shell:  type help for the commands" "$SHELL_PROMPT")
             fi
         fi
         ;;
@@ -1130,6 +1147,8 @@ f.seek(n); b = f.read(1); f.seek(n); f.write(bytes([b[0] ^ 1]))' "$refused/OS001
             missing=$(printf '%s\n' "$missing" "the kernel's DTB at the loader's device tree (${dt:-none}, got ${kdt:-none})")
             missing=${missing#"${missing%%[![:space:]]*}"}
         fi
+    fi
+    if [ "$run" = virt-uefidt ] || [ "$run" = virt-uefi ]; then
         # ...and the UEFI memory map: the firmware's runtime memory kept, and nearly all
         # of the RAM free (900 MiB = 230400 pages).
         kept=$(tr -d '\r' < "$log" | sed -n 's/.* \([0-9]*\) KiB kept for the firmware.*/\1/p' | head -n 1)

@@ -108,16 +108,28 @@ static int uefi_usable(const struct boot_info *bi, struct pmm_range *out)
 	return n;
 }
 
-/* Bytes of the UEFI map inside RAM that are neither usable nor the loader's. */
+/*
+ * Bytes of the UEFI map between the lowest and the highest RAM address that are neither
+ * usable nor the loader's: the firmware's runtime code and data, reserved memory and its
+ * ACPI tables. (Without a device tree these lie between the RAM regions, not in them.)
+ */
 static u64 uefi_firmware_bytes(const struct boot_info *bi)
 {
+	u64 lo = regions[0].base,
+	    hi = regions[region_count - 1].base + regions[region_count - 1].size;
 	u64 sum = 0;
 
+	for (int i = 0; i < region_count; i++) {
+		if (regions[i].base < lo)
+			lo = regions[i].base;
+		if (regions[i].base + regions[i].size > hi)
+			hi = regions[i].base + regions[i].size;
+	}
 	for (u32 i = 0; i < bi->nregions; i++) {
 		const struct boot_mem_region *r = &bi->regions[i];
 
 		if (r->type != BOOT_MEM_USABLE && r->type != BOOT_MEM_LOADER &&
-		    r->base + r->size > r->base && in_ram(r->base, r->size))
+		    r->base + r->size > r->base && r->base >= lo && r->base + r->size <= hi)
 			sum += r->size;
 	}
 	return sum;
@@ -166,7 +178,8 @@ static int uefi_pages_init(const struct boot_info *bi, uptr dtb, struct pmm_rang
 		add_reserved(reserved, nres, bi->fb.base, (u64)bi->fb.stride * bi->fb.height);
 	add_reserved(reserved, nres, (u64)(uptr)kernel_start,
 		     (u64)(uptr)kernel_end - (u64)(uptr)kernel_start);
-	add_reserved(reserved, nres, dtb, fdt_total_size((const void *)dtb));
+	if (dtb)
+		add_reserved(reserved, nres, dtb, fdt_total_size((const void *)dtb));
 	if (!pmm_init(all, n, reserved, *nres)) {
 		kprintf("Pages:  allocator not started (no room for its bitmap)\n");
 		return n;
@@ -203,6 +216,10 @@ static void pages_init(uptr dtb, uptr boot_info)
 			add_reserved(reserved, &nres, regions[i].base, kstart - regions[i].base);
 	}
 	add_reserved(reserved, &nres, kstart, (u64)(uptr)kernel_end - kstart);
+	if (!dtb) {
+		kprintf("Pages:  allocator not started (the UEFI memory map is not usable)\n");
+		return;
+	}
 	add_reserved(reserved, &nres, dtb, fdt_total_size((const void *)dtb));
 
 	int nrsv = fdt_reserved_regions((const void *)dtb, rsv, MEM_MAX_RSVMAP);
@@ -221,25 +238,100 @@ static void pages_init(uptr dtb, uptr boot_info)
 		(unsigned long)pmm_total_count(), (unsigned long)(PMM_PAGE_SIZE / 1024));
 }
 
+/*
+ * Without a device tree (ACPI firmware), RAM is what the UEFI memory map says is RAM:
+ * usable, the loader's and the ACPI tables', sorted and merged. Beyond MEM_MAX_REGIONS,
+ * neighbours with the smallest gap are joined (the gap is then mapped like RAM but never
+ * handed out: the allocator only takes usable regions). Returns the number of regions,
+ * or 0 if there is no struct boot_info at addr.
+ */
+static int uefi_ram(uptr addr)
+{
+	const struct boot_info *bi = (const struct boot_info *)addr;
+	struct fdt_mem_region all[BOOT_INFO_MAX_REGIONS];
+	int n = 0;
+
+	/* Nothing else says where RAM is, so it cannot be checked to lie in RAM first. */
+	if (!addr || (addr & 7) || bi->magic != BOOT_INFO_MAGIC ||
+	    bi->nregions > BOOT_INFO_MAX_REGIONS)
+		return 0;
+	for (u32 i = 0; i < bi->nregions; i++) {
+		const struct boot_mem_region *r = &bi->regions[i];
+
+		if ((r->type != BOOT_MEM_USABLE && r->type != BOOT_MEM_LOADER &&
+		     r->type != BOOT_MEM_ACPI_RECLAIM && r->type != BOOT_MEM_ACPI_NVS) ||
+		    !r->size || r->base + r->size < r->base)
+			continue;
+
+		int j = n++;
+
+		for (; j > 0 && all[j - 1].base > r->base; j--)
+			all[j] = all[j - 1];
+		all[j].base = r->base;
+		all[j].size = r->size;
+	}
+	/* Merge neighbours and overlaps. */
+	int m = 0;
+
+	for (int i = 0; i < n; i++) {
+		if (m && all[i].base <= all[m - 1].base + all[m - 1].size) {
+			u64 end = all[i].base + all[i].size;
+
+			if (end > all[m - 1].base + all[m - 1].size)
+				all[m - 1].size = end - all[m - 1].base;
+		} else {
+			all[m++] = all[i];
+		}
+	}
+	while (m > MEM_MAX_REGIONS) {
+		int best = 0;
+		u64 best_gap = ~0ull;
+
+		for (int i = 0; i + 1 < m; i++) {
+			u64 gap = all[i + 1].base - (all[i].base + all[i].size);
+
+			if (gap < best_gap) {
+				best_gap = gap;
+				best = i;
+			}
+		}
+		all[best].size = all[best + 1].base + all[best + 1].size - all[best].base;
+		for (int i = best + 1; i + 1 < m; i++)
+			all[i] = all[i + 1];
+		m--;
+	}
+	for (int i = 0; i < m; i++)
+		regions[i] = all[i];
+	return m;
+}
+
 void mem_init(uptr dtb, uptr boot_info)
 {
-	if (!dtb || !fdt_valid((const void *)dtb)) {
-		kprintf("RAM:    unknown (no valid Device Tree from the loader)\n");
-		return;
-	}
+	int n;
+	const char *from = "";
 
-	int n = fdt_memory_regions((const void *)dtb, regions, MEM_MAX_REGIONS);
-
-	if (n <= 0) {
-		kprintf("RAM:    unknown (no memory node in the Device Tree)\n");
-		return;
+	if (dtb && fdt_valid((const void *)dtb)) {
+		n = fdt_memory_regions((const void *)dtb, regions, MEM_MAX_REGIONS);
+		if (n <= 0) {
+			kprintf("RAM:    unknown (no memory node in the Device Tree)\n");
+			return;
+		}
+	} else {
+		dtb = 0;
+		n = uefi_ram(boot_info);
+		if (n <= 0) {
+			kprintf("RAM:    unknown (no valid Device Tree or UEFI memory map from the "
+				"loader)\n");
+			return;
+		}
+		from = ", from the UEFI memory map";
 	}
 	region_count = n;
 	for (int i = 0; i < n; i++)
 		total_bytes += regions[i].size;
 
-	kprintf("RAM:    %lu MiB in %d region%s\n", (unsigned long)(total_bytes / MIB), n,
-		n == 1 ? "" : "s");
+	kprintf("RAM:    %lu MiB in %d region%s%s\n", (unsigned long)(total_bytes / MIB), n,
+		n == 1 ? "" : "s", from);
 	for (int i = 0; i < n; i++)
 		kprintf("        %p - %p (%lu MiB)\n", (void *)regions[i].base,
 			(void *)(regions[i].base + regions[i].size - 1),

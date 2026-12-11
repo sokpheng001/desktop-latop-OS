@@ -1,0 +1,203 @@
+/*
+ * Project: OS-001
+ * Date: 2026-12-11
+ * Authors: kwan, oda, sokpheng001
+ *
+ * Host tests for lib/acpi.c: good ACPI 1.0 and 2.0 tables are found; a bad signature,
+ * checksum or length anywhere is refused, and a table that is refused is never used.
+ */
+
+/* Before the C library: types.h defines NULL as the kernel does. */
+#include "lib/acpi.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static int failures;
+
+#define CHECK(cond, what)                                                                          \
+	do {                                                                                       \
+		if (!(cond)) {                                                                     \
+			printf("acpi_test: FAILED: %s\n", what);                                   \
+			failures++;                                                                \
+		}                                                                                  \
+	} while (0)
+
+static unsigned char rsdp[36] __attribute__((aligned(16)));
+static unsigned char root[64] __attribute__((aligned(16)));
+static unsigned char apic[64] __attribute__((aligned(16)));
+static unsigned char spcr[80] __attribute__((aligned(16)));
+
+static void put32(unsigned char *p, unsigned long v)
+{
+	for (int i = 0; i < 4; i++)
+		p[i] = (unsigned char)(v >> (8 * i));
+}
+
+static void put64(unsigned char *p, unsigned long long v)
+{
+	for (int i = 0; i < 8; i++)
+		p[i] = (unsigned char)(v >> (8 * i));
+}
+
+static unsigned char fix(const unsigned char *p, unsigned len)
+{
+	unsigned char s = 0;
+
+	for (unsigned i = 0; i < len; i++)
+		s = (unsigned char)(s + p[i]);
+	return (unsigned char)-s;
+}
+
+static void table(unsigned char *t, const char *sig, unsigned len)
+{
+	memset(t, 0, len);
+	memcpy(t, sig, 4);
+	put32(t + 4, len);
+	t[8] = 1;
+	memcpy(t + 10, "OS001 ", 6);
+	t[9] = fix(t, len);
+}
+
+/* ACPI 2.0 (revision 2, XSDT) when xsdt, else 1.0 (revision 0, RSDT). */
+static void build(int xsdt)
+{
+	table(apic, "APIC", 44);
+	table(spcr, "SPCR", 80);
+	memset(root, 0, sizeof(root));
+	if (xsdt) {
+		memcpy(root, "XSDT", 4);
+		put32(root + 4, 36 + 16);
+		put64(root + 36, (unsigned long long)(uptr)apic);
+		put64(root + 44, (unsigned long long)(uptr)spcr);
+		root[9] = fix(root, 52);
+	}
+
+	memset(rsdp, 0, sizeof(rsdp));
+	memcpy(rsdp, "RSD PTR ", 8);
+	memcpy(rsdp + 9, "OS001\x01", 6);
+	rsdp[15] = xsdt ? 2 : 0;
+	if (xsdt) {
+		put32(rsdp + 20, 36);
+		put64(rsdp + 24, (unsigned long long)(uptr)root);
+	}
+	rsdp[8] = fix(rsdp, 20);
+	if (xsdt)
+		rsdp[32] = fix(rsdp, 36);
+}
+
+static int refused_map_calls;
+
+static bool refuse_map(u64 addr, u64 len)
+{
+	(void)addr;
+	(void)len;
+	refused_map_calls++;
+	return false;
+}
+
+/* Lets the root pointer be read; records and refuses anything else. */
+static u64 asked;
+
+static bool rsdt_map(u64 addr, u64 len)
+{
+	(void)len;
+	if (addr == (u64)(uptr)rsdp)
+		return true;
+	asked = addr;
+	return false;
+}
+
+static bool init(const char *want_why)
+{
+	struct acpi_root r;
+	const char *why = "";
+	bool ok = acpi_root_init((u64)(uptr)rsdp, NULL, &r, &why);
+
+	if (!ok && want_why && strcmp(why, want_why) != 0) {
+		printf("FAIL: reason \"%s\", expected \"%s\"\n", why, want_why);
+		failures++;
+	}
+	return ok;
+}
+
+int main(void)
+{
+	struct acpi_root r;
+	const char *why = "";
+
+	/* Good ACPI 2.0 tables. */
+	build(1);
+	CHECK(acpi_root_init((u64)(uptr)rsdp, NULL, &r, &why), "good XSDT accepted");
+	CHECK(r.revision == 2 && r.xsdt && r.count == 2, "XSDT: revision 2, 2 entries");
+	CHECK(strcmp(r.oem_id, "OS001?") == 0, "OEM ID printable");
+	CHECK(acpi_find(&r, "APIC", 44) == (const void *)apic, "APIC found");
+	CHECK(acpi_find(&r, "SPCR", 80) == (const void *)spcr, "SPCR found");
+	CHECK(acpi_find(&r, "SPCR", 81) == NULL, "too short a table not found");
+	CHECK(acpi_find(&r, "GTDT", 0) == NULL, "missing table not found");
+	CHECK(acpi_table(&r, 2) == NULL, "entry past the end refused");
+
+	/* A table whose checksum is off is never returned. */
+	spcr[40] ^= 1;
+	CHECK(acpi_find(&r, "SPCR", 0) == NULL, "bad table checksum refused");
+	build(1);
+	put32(spcr + 4, 35); /* shorter than its header */
+	spcr[9] = 0;
+	spcr[9] = fix(spcr, 35);
+	CHECK(acpi_find(&r, "SPCR", 0) == NULL, "table shorter than its header refused");
+	build(1);
+	put32(apic + 4, ACPI_TABLE_MAX_LENGTH + 1);
+	CHECK(acpi_find(&r, "APIC", 0) == NULL, "table longer than the limit refused");
+	CHECK(acpi_table_at(0, NULL) == NULL, "address 0 refused");
+	CHECK(acpi_table_at(~0ull - 8, NULL) == NULL, "address range that wraps refused");
+
+	/* Bad root pointers and root tables. */
+	build(1);
+	rsdp[0] = 'X';
+	CHECK(!init("bad root pointer"), "bad root pointer signature refused");
+	build(1);
+	rsdp[8] ^= 1;
+	CHECK(!init("bad root pointer"), "bad root pointer checksum refused");
+	build(1);
+	rsdp[32] ^= 1;
+	CHECK(!init("bad extended root pointer"), "bad extended checksum refused");
+	build(1);
+	put32(rsdp + 20, 35);
+	rsdp[8] = 0;
+	rsdp[8] = fix(rsdp, 20);
+	rsdp[32] = 0;
+	rsdp[32] = fix(rsdp, 36);
+	CHECK(!init("bad extended root pointer"), "extended length below 36 refused");
+	build(1);
+	root[40] ^= 1;
+	CHECK(!init("bad root table"), "bad XSDT checksum refused");
+	build(1);
+	memcpy(root, "RSDT", 4);
+	root[9] = 0;
+	root[9] = fix(root, 52);
+	CHECK(!init("bad root table"), "XSDT named RSDT refused");
+	CHECK(!acpi_root_init(0, NULL, &r, &why) && strcmp(why, "no root pointer") == 0,
+	      "no root pointer");
+	CHECK(!acpi_root_init((u64)(uptr)rsdp, refuse_map, &r, &why) && refused_map_calls == 1,
+	      "memory the map function refuses is not read");
+
+	/*
+	 * ACPI 1.0: the RSDT, at the 32-bit address in the root pointer. Host memory lies
+	 * above 4 GiB, so the map function only records which address is asked for.
+	 */
+	build(0);
+	put32(rsdp + 16, 0x12345000);
+	rsdp[8] = 0;
+	rsdp[8] = fix(rsdp, 20);
+	asked = 0;
+	CHECK(!acpi_root_init((u64)(uptr)rsdp, rsdt_map, &r, &why) &&
+		  strcmp(why, "bad root table") == 0 && asked == 0x12345000,
+	      "ACPI 1.0: the RSDT is read from its 32-bit address");
+
+	if (failures) {
+		printf("acpi_test: %d failure(s)\n", failures);
+		return 1;
+	}
+	puts("  PASS    acpi: root pointer, root tables, table lengths and checksums");
+	return 0;
+}
