@@ -9,6 +9,7 @@
 #ifndef OS001_MEM_H
 #define OS001_MEM_H
 
+#include "boot_info.h"
 #include "lib/fdt.h"
 #include "types.h"
 
@@ -29,6 +30,12 @@ void mem_init(uptr dtb, uptr boot_info);
 int mem_region_count(void);
 const struct fdt_mem_region *mem_region(int i);
 u64 mem_total(void);
+
+/* The loader's struct boot_info if mem_init found a valid one, else NULL. */
+const struct boot_info *mem_boot_info(void);
+
+/* True if [base, base + size) lies inside one recorded RAM range. */
+bool mem_in_ram(u64 base, u64 size);
 
 #endif /* !__ASSEMBLY__ */
 

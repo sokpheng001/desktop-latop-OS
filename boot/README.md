@@ -19,7 +19,8 @@ Boot loaders for machines whose firmware does not start the kernel directly.
   then reads, checks and loads the board's kernel (signed like the PC's). Given a device tree
   (QEMU with `acpi=off`, as `uefi-run` uses), it leaves the firmware, turns the MMU and caches
   off and starts the kernel with that device tree in `x0`, as the arm64 boot protocol expects,
-  and a `struct boot_info` with the UEFI memory map in `x1` (0 under that protocol);
+  and a `struct boot_info` with the UEFI memory map, the screen (GOP) and the ACPI root pointer
+  in `x1` (0 under that protocol);
   with ACPI tables only, it stops until the kernel can find its hardware through ACPI.
 - `uefi/kload.c`: what both loaders share: reading `\OS001\KERNEL.ELF` and `KERNEL.SIG` from the
   boot disk, the SLH-DSA signature check over the whole file before any of it is parsed, and

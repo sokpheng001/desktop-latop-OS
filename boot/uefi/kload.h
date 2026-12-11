@@ -59,4 +59,10 @@ u64 kload_elf(struct efi_system_table *st, const u8 *file, u64 size, u16 machine
  */
 void kload_regions(struct boot_info *bi, const u8 *map, u64 map_size, u64 desc_size);
 
+/*
+ * The screen the firmware set up into bi->fb, if it has a linear 32-bit framebuffer;
+ * otherwise bi->fb.format is BOOT_FB_NONE.
+ */
+void kload_find_screen(struct efi_system_table *st, struct boot_info *bi);
+
 #endif /* OS001_BOOT_KLOAD_H */

@@ -279,11 +279,13 @@ random_expect() {
 # the screen (the pc), it has scrolled: the three lines that should now be at the top
 # are taken from the serial log, which gets the same text. Sets screen_bad.
 check_screen() {
-    if [ -z "$variant" ] || [ "$variant" = el2 ]; then
-        ref="$LOG_DIR/screen-ref-$board.ppm"
-        # pc: the screen mode OVMF picks in QEMU (1280x800); the others: board.h.
+    if [ -z "$variant" ] || [ "$variant" = el2 ] || [ "$run" = virt-uefidt ]; then
+        ref="$LOG_DIR/screen-ref-$run.ppm"
+        # pc: the screen mode OVMF picks in QEMU (1280x800); virt-uefidt: the one edk2
+        # gives its ramfb screen (800x600), which the kernel keeps; the others: board.h.
         sw=$SCREEN_W sh_=$SCREEN_H
         [ "$board" = pc ] && sw=1280 sh_=800
+        [ "$run" = virt-uefidt ] && sw=800 sh_=600
         top1="" top2="$BANNER" top3="Board:  $(board_name "$board")"
         # the screen rows the kernel has used: its lines from the empty one before the
         # banner (a line longer than the screen is wide takes several rows), the last
@@ -604,6 +606,7 @@ for run in $RUNS; do
             continue
         fi
         tables="Tables: ACPI 0x"
+        screen="Loader: screen 800x600 at 0x"
         if [ "$variant" = uefidt ]; then
             machine_opts=",acpi=off"
             tables="Tables: ACPI none, device tree 0x"
@@ -612,7 +615,7 @@ for run in $RUNS; do
         expect=$(printf '%s\n' \
             "$(sed -n 's/^#define OS001_NAME *"\(.*\)"/\1/p' include/version.h) UEFI loader" \
             "(AArch64)" "UEFI:   2." ", firmware " "EDK II" \
-            " MiB free in the firmware's memory map" "$tables")
+            " MiB free in the firmware's memory map" "$tables" "$screen")
         if [ "$variant" = uefibad ]; then
             # A copy of the ESP folder with the kernel changed (made below).
             refused=$LOG_DIR/esp-$run
@@ -628,9 +631,12 @@ for run in $RUNS; do
             if [ "$variant" = uefidt ]; then
                 expect=$(printf '%s\n' "$expect" \
                     "Loader: leaving UEFI, starting the kernel with the device tree" \
-                    "$(common_expect virt | grep -vF "$(board_pages virt)")" \
+                    "$(common_expect virt | grep -vF -e "$(board_pages virt)" -e "Screen: " \
+                        -e "Console: ")" \
                     "UEFI:   memory map from the loader, " " KiB kept for the firmware" \
                     "(4 KB each), from the UEFI memory map in " "$(random_expect virt)" \
+                    "Screen: 800x600 from UEFI (GOP), 32-bit pixels at 0x" \
+                    "Console: 66x30 characters on the screen" \
                     "$(first_program_expect virt)")
             else
                 expect=$(printf '%s\n' "$expect" \

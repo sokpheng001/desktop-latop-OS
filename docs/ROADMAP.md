@@ -143,7 +143,7 @@ machines on Apple Silicon Macs have, finding its hardware through ACPI.
 - [x] UEFI on AArch64, part 2: the loader shares its file reading, signature check and ELF loading with the PC loader, and loads and checks the AArch64 kernel (`KERNEL.ELF` and `KERNEL.SIG`)
 - [x] UEFI on AArch64, part 3a: with a device tree from the firmware, the loader leaves the firmware (`ExitBootServices`), turns the MMU and caches off and starts the kernel with that device tree; the kernel boots as from QEMU directly, up to the shell
 - [x] UEFI on AArch64, part 3b: the loader also hands over the UEFI memory map (`struct boot_info`, shared with the PC); the kernel's page allocator takes its RAM from it, keeping the firmware's runtime regions
-- [ ] UEFI on AArch64, part 3c: the loader also hands over the screen (GOP) and the ACPI root pointer; the kernel uses the UEFI screen when the device tree names none
+- [x] UEFI on AArch64, part 3c: the loader also hands over the screen (GOP) and the ACPI root pointer; the kernel draws on the firmware's screen, as an ARM PC has no other
 - [ ] UEFI on AArch64, part 4: hardware found through ACPI instead of a device tree: the serial port (SPCR), the interrupt controller (MADT: GICv2 and GICv3), the timer (GTDT)
 - [ ] UEFI on AArch64, part 5: PCI Express (MCFG) with the PC's drivers (virtio, NVMe, xHCI, AHCI), and a bootable AArch64 disk image
 - [ ] Virtual machines on Apple Silicon Macs (UTM, Parallels)

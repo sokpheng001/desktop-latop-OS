@@ -110,6 +110,8 @@ static void screen_init(uptr dtb)
 	struct fdt_device dev;
 	struct fw_cfg fw;
 
+	if (fb_get())
+		return; /* the screen the UEFI firmware set up (kernel/main.c) */
 	if (!dtb || fdt_find_compatible((const void *)dtb, "qemu,fw-cfg-mmio", &dev, 1) < 1 ||
 	    !in_mmio(dev.base, dev.size) || !fw_cfg_probe(&fw, (uptr)dev.base)) {
 		kprintf("Screen: none (no fw_cfg device)\n");

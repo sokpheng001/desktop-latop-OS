@@ -8,6 +8,7 @@
 
 #include "arch.h"
 #include "block.h"
+#include "boot_info.h"
 #include "console.h"
 #include "exec.h"
 #include "fb.h"
@@ -78,6 +79,45 @@ static void run_first_program(void)
 }
 #endif
 
+/*
+ * The screen the UEFI loader handed over, if the kernel can draw on it: a linear
+ * framebuffer of 32-bit XRGB pixels. Taken before the board sets up a screen of its own,
+ * which it then leaves alone (an ARM PC has only this one; on QEMU virt it is edk2's
+ * ramfb screen).
+ */
+static void uefi_screen_init(void)
+{
+	static struct fb screen;
+	const struct boot_info *bi = mem_boot_info();
+
+	if (!bi || bi->fb.format == BOOT_FB_NONE)
+		return;
+
+	u64 base = bi->fb.base, size = (u64)bi->fb.stride * bi->fb.height;
+
+	if (bi->fb.format != BOOT_FB_XRGB8888) {
+		kprintf("Screen: the UEFI screen's pixel format is not supported\n");
+		return;
+	}
+	if (!base || !bi->fb.width || !bi->fb.height ||
+	    bi->fb.stride / FB_BYTES_PER_PIXEL < bi->fb.width || base + size < base) {
+		kprintf("Screen: the UEFI screen is not valid\n");
+		return;
+	}
+	/* In RAM it is mapped already; outside RAM it is device memory to map. */
+	if (!mem_in_ram(base, size) && !vm_map_framebuffer((uptr)base, (usize)size)) {
+		kprintf("Screen: the UEFI screen at %p cannot be mapped\n", (void *)(uptr)base);
+		return;
+	}
+	screen.base = (uptr)base;
+	screen.width = bi->fb.width;
+	screen.height = bi->fb.height;
+	screen.stride = bi->fb.stride;
+	fb_register(&screen);
+	kprintf("Screen: %ux%u from UEFI (GOP), 32-bit pixels at %p\n", screen.width, screen.height,
+		(void *)screen.base);
+}
+
 void kernel_main(uptr dtb, uptr boot_info)
 {
 	/* Before anything else, so every function that checks the stack canary sees one
@@ -103,6 +143,7 @@ void kernel_main(uptr dtb, uptr boot_info)
 	random_init((void *)dtb, canary);
 	heap_init();
 	thread_init();
+	uefi_screen_init();
 	hal_devices_init(dtb);
 	if (fb_get()) {
 		if (console_attach_screen(fb_get()))

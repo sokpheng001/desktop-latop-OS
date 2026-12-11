@@ -28,6 +28,7 @@ extern char kernel_start[];
 extern char kernel_end[];
 
 static struct fdt_mem_region regions[MEM_MAX_REGIONS];
+static const struct boot_info *boot_info_valid;
 static int region_count;
 static u64 total_bytes;
 
@@ -159,7 +160,10 @@ static int uefi_pages_init(const struct boot_info *bi, uptr dtb, struct pmm_rang
 			all[i] = all[i + 1];
 		n--;
 	}
-	/* The kernel and the device tree may lie in memory UEFI calls usable. */
+	/* The kernel, the device tree and the screen may lie in memory UEFI calls usable. */
+	if (bi->fb.format != BOOT_FB_NONE &&
+	    in_ram(bi->fb.base, (u64)bi->fb.stride * bi->fb.height))
+		add_reserved(reserved, nres, bi->fb.base, (u64)bi->fb.stride * bi->fb.height);
 	add_reserved(reserved, nres, (u64)(uptr)kernel_start,
 		     (u64)(uptr)kernel_end - (u64)(uptr)kernel_start);
 	add_reserved(reserved, nres, dtb, fdt_total_size((const void *)dtb));
@@ -183,6 +187,7 @@ static void pages_init(uptr dtb, uptr boot_info)
 	u64 kstart = (u64)(uptr)kernel_start;
 	const struct boot_info *bi = uefi_boot_info(boot_info);
 
+	boot_info_valid = bi;
 	if (bi && uefi_pages_init(bi, dtb, reserved, &nres))
 		return;
 	nres = 0;
@@ -251,6 +256,16 @@ int mem_region_count(void)
 const struct fdt_mem_region *mem_region(int i)
 {
 	return (i >= 0 && i < region_count) ? &regions[i] : NULL;
+}
+
+const struct boot_info *mem_boot_info(void)
+{
+	return boot_info_valid;
+}
+
+bool mem_in_ram(u64 base, u64 size)
+{
+	return in_ram(base, size);
 }
 
 u64 mem_total(void)

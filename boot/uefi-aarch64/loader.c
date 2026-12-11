@@ -213,6 +213,21 @@ efi_status efi_main(efi_handle image, struct efi_system_table *st)
 		puts_console("none");
 	puts_console("\n");
 
+	/* The screen and the ACPI root pointer go to the kernel too (include/boot_info.h). */
+	kload_find_screen(st, &boot_info);
+	boot_info.acpi_rsdp = (u64)(uptr)rsdp;
+	if (boot_info.fb.format != BOOT_FB_NONE) {
+		puts_console("Loader: screen ");
+		loader_put_dec(boot_info.fb.width);
+		puts_console("x");
+		loader_put_dec(boot_info.fb.height);
+		puts_console(" at ");
+		loader_put_hex(boot_info.fb.base);
+		puts_console(" (GOP)\n");
+	} else {
+		puts_console("Loader: no screen with a linear framebuffer from the firmware\n");
+	}
+
 	u8 *file;
 	u64 lo, hi;
 	u64 size = kload_read_kernel(image, st, &file);

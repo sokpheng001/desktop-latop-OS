@@ -100,31 +100,6 @@ static void find_boot_partition(efi_handle image, struct efi_system_table *st, s
 	puts_serial("\n");
 }
 
-/* The screen the firmware set up, if it has a linear 32-bit framebuffer. */
-static void find_screen(struct efi_system_table *st, struct boot_info *bi)
-{
-	static const struct efi_guid gop_guid = EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID;
-	struct efi_graphics_output *gop;
-
-	bi->fb.format = BOOT_FB_NONE;
-	if (st->boot_services->locate_protocol(&gop_guid, NULL, (void **)&gop) != EFI_SUCCESS ||
-	    !gop->mode || !gop->mode->info)
-		return;
-
-	const struct efi_gop_mode_info *info = gop->mode->info;
-
-	if (info->pixel_format == EFI_PIXEL_BGR_RESERVED_8BIT)
-		bi->fb.format = BOOT_FB_XRGB8888;
-	else if (info->pixel_format == EFI_PIXEL_RGB_RESERVED_8BIT)
-		bi->fb.format = BOOT_FB_XBGR8888;
-	else
-		return; /* only a bitmask format or no framebuffer at all (Blt only) */
-	bi->fb.base = gop->mode->frame_buffer_base;
-	bi->fb.width = info->horizontal_resolution;
-	bi->fb.height = info->vertical_resolution;
-	bi->fb.stride = info->pixels_per_scan_line * 4u;
-}
-
 /* Room for the firmware's memory map (descriptors are about 48 bytes each). */
 #define MEMORY_MAP_SIZE 16384u
 
@@ -188,7 +163,7 @@ efi_status efi_main(efi_handle image, struct efi_system_table *st)
 	u64 entry =
 	    kload_elf(st, file, size, ELF_MACHINE_X86_64, &bi->kernel_base, &bi->kernel_end);
 
-	find_screen(st, bi);
+	kload_find_screen(st, bi);
 	find_boot_partition(image, st, bi);
 	bi->acpi_rsdp = find_acpi(st);
 	puts_serial("Loader: ACPI root pointer at ");
