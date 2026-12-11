@@ -39,6 +39,12 @@ _start:
 	.long	0			/* res5: no PE/COFF header */
 
 boot_entry:
+	/*
+	 * x1 is 0 under the arm64 boot protocol; OS-001's AArch64 UEFI loader passes its
+	 * struct boot_info there (include/boot_info.h). Keep it before x1 is reused.
+	 */
+	mov	x20, x1
+
 	/* Only core 0 boots the kernel for now; SMP comes in a later phase. */
 	mrs	x1, mpidr_el1
 	and	x1, x1, #MPIDR_AFF0_MASK
@@ -103,6 +109,7 @@ el1_entry:
 	b	1b
 
 2:	mov	x0, x19
+	mov	x1, x20
 	bl	kernel_main
 
 	/* kernel_main must not return; if it does, stop this core too. */

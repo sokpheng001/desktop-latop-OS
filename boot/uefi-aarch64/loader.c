@@ -11,7 +11,8 @@
  * their physical addresses (kload.c, shared with the PC's loader). Given a device tree by
  * the firmware, it leaves the firmware (ExitBootServices), turns the MMU and caches off
  * and starts the kernel at the EL the firmware ran it in, as the arm64 boot protocol the
- * kernel follows expects (x0: the device tree). Without one (ACPI only), it stops: that
+ * kernel follows expects (x0: the device tree), with the UEFI memory map in a struct
+ * boot_info (x1). Without one (ACPI only), it stops: that
  * needs the kernel to find its hardware through ACPI (docs/ROADMAP.md, Phase 9).
  */
 
@@ -22,6 +23,9 @@
 #define MEMORY_MAP_SIZE 16384u
 
 static u8 memory_map[MEMORY_MAP_SIZE] __attribute__((aligned(16)));
+
+/* What the kernel is handed in x1 (include/boot_info.h). */
+static struct boot_info boot_info;
 static struct efi_system_table *sys;
 
 /* An ASCII string on the firmware's text console (converted to UCS-2, "\n" as CR LF). */
@@ -134,14 +138,15 @@ static void clean_to_poc(u64 start, u64 end)
 /*
  * Turn the MMU and caches off at the current EL (SCTLR_ELx.M, C and I, at EL1 or EL2:
  * UEFI's identity mapping means the next instruction is at the same address either way),
- * invalidate the instruction cache and TLBs, and branch to the kernel with x0 = fdt.
- * Only registers are used once the caches are off.
+ * invalidate the instruction cache and TLBs, and branch to the kernel with x0 = fdt and
+ * x1 = bi (the boot_info). Only registers are used once the caches are off.
  */
-static void __attribute__((noreturn)) start_kernel(u64 entry, u64 fdt)
+static void __attribute__((noreturn)) start_kernel(u64 entry, u64 fdt, u64 bi)
 {
 	__asm__ volatile("msr daifset, #0xf\n"
 			 "mov x9, %0\n"
 			 "mov x10, %1\n"
+			 "mov x12, %2\n"
 			 "mrs x11, CurrentEL\n"
 			 "cmp x11, #8\n" /* EL2 (CurrentEL bits [3:2] = 2) */
 			 "b.eq 1f\n"
@@ -162,13 +167,13 @@ static void __attribute__((noreturn)) start_kernel(u64 entry, u64 fdt)
 			 "dsb sy\n"
 			 "isb\n"
 			 "mov x0, x10\n"
-			 "mov x1, xzr\n"
+			 "mov x1, x12\n"
 			 "mov x2, xzr\n"
 			 "mov x3, xzr\n"
 			 "br x9\n"
 			 :
-			 : "r"(entry), "r"(fdt)
-			 : "x0", "x1", "x2", "x3", "x9", "x10", "x11", "memory");
+			 : "r"(entry), "r"(fdt), "r"(bi)
+			 : "x0", "x1", "x2", "x3", "x9", "x10", "x11", "x12", "memory");
 	__builtin_unreachable();
 }
 
@@ -225,10 +230,12 @@ efi_status efi_main(efi_handle image, struct efi_system_table *st)
 	 * stale the map is read again once. No firmware service may be called afterwards.
 	 */
 	efi_status s = EFI_INVALID_PARAMETER;
+	u64 map_size = 0, key, desc_size = 0;
 
 	for (int tries = 0; tries < 2 && s != EFI_SUCCESS; tries++) {
-		u64 map_size = sizeof(memory_map), key, desc_size;
 		u32 desc_version;
+
+		map_size = sizeof(memory_map);
 
 		if (st->boot_services->get_memory_map(
 			&map_size, (struct efi_memory_descriptor *)memory_map, &key, &desc_size,
@@ -239,7 +246,18 @@ efi_status efi_main(efi_handle image, struct efi_system_table *st)
 	if (s != EFI_SUCCESS)
 		loader_fail(st, "the firmware would not hand over the machine");
 
+	/*
+	 * The kernel's memory map: firmware services are gone, but the map read for
+	 * ExitBootServices is the final one (7.4). boot_info lies in the loader's own
+	 * memory, which the kernel keeps.
+	 */
+	kload_regions(&boot_info, memory_map, map_size, desc_size);
+	boot_info.kernel_base = lo;
+	boot_info.kernel_end = hi;
+	boot_info.magic = BOOT_INFO_MAGIC;
+
+	clean_to_poc((u64)(uptr)&boot_info, (u64)(uptr)&boot_info + sizeof(boot_info));
 	clean_to_poc(lo, hi);
 	clean_to_poc((u64)(uptr)fdt, (u64)(uptr)fdt + fdt_size(fdt));
-	start_kernel(entry, (u64)(uptr)fdt);
+	start_kernel(entry, (u64)(uptr)fdt, (u64)(uptr)&boot_info);
 }

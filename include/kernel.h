@@ -17,9 +17,9 @@
 /*
  * First C function, called by arch boot code on the primary core with the MMU off,
  * a valid stack and .bss cleared. dtb is the Device Tree address, or 0 if the loader
- * did not pass one.
+ * did not pass one; boot_info is the struct boot_info from OS-001's UEFI loader, or 0.
  */
-void kernel_main(uptr dtb) ATTR_NORETURN;
+void kernel_main(uptr dtb, uptr boot_info) ATTR_NORETURN;
 
 #endif /* !__ASSEMBLY__ */
 

@@ -78,7 +78,7 @@ static void run_first_program(void)
 }
 #endif
 
-void kernel_main(uptr dtb)
+void kernel_main(uptr dtb, uptr boot_info)
 {
 	/* Before anything else, so every function that checks the stack canary sees one
 	 * value from start to end. */
@@ -97,7 +97,7 @@ void kernel_main(uptr dtb)
 		kprintf("DTB:    %p\n", (void *)dtb);
 	else
 		kprintf("DTB:    not passed by the loader\n");
-	mem_init(dtb);
+	mem_init(dtb, boot_info);
 	vm_init();
 	/* After the MMU: the Device Tree's seed is wiped in place, in mapped RAM. */
 	random_init((void *)dtb, canary);

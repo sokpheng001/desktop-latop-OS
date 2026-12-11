@@ -234,3 +234,44 @@ u64 kload_elf(struct efi_system_table *st, const u8 *file, u64 size, u16 machine
 	*hi_out = hi;
 	return eh->entry;
 }
+
+/* Memory types simplified for the kernel (UEFI 2.10, 7.2, Table 7.10). */
+static u32 region_type(u32 efi_type)
+{
+	switch (efi_type) {
+	case EFI_CONVENTIONAL_MEMORY:
+	case EFI_BOOT_SERVICES_CODE:
+	case EFI_BOOT_SERVICES_DATA:
+		return BOOT_MEM_USABLE; /* the firmware is gone once the kernel runs */
+	case EFI_LOADER_CODE:
+	case EFI_LOADER_DATA:
+		return BOOT_MEM_LOADER;
+	case EFI_ACPI_RECLAIM_MEMORY:
+		return BOOT_MEM_ACPI_RECLAIM;
+	case EFI_ACPI_MEMORY_NVS:
+		return BOOT_MEM_ACPI_NVS;
+	default:
+		return BOOT_MEM_RESERVED;
+	}
+}
+
+void kload_regions(struct boot_info *bi, const u8 *map, u64 map_size, u64 desc_size)
+{
+	bi->nregions = 0;
+	for (u64 off = 0; off + desc_size <= map_size; off += desc_size) {
+		const struct efi_memory_descriptor *d = (const void *)(map + off);
+		u32 type = region_type(d->type);
+		u64 base = d->physical_start, len = d->number_of_pages * EFI_PAGE_SIZE;
+		struct boot_mem_region *last = bi->nregions ? &bi->regions[bi->nregions - 1] : NULL;
+
+		if (last && last->type == type && last->base + last->size == base) {
+			last->size += len;
+		} else if (bi->nregions < BOOT_INFO_MAX_REGIONS) {
+			bi->regions[bi->nregions].base = base;
+			bi->regions[bi->nregions].size = len;
+			bi->regions[bi->nregions].type = type;
+			bi->regions[bi->nregions].reserved = 0;
+			bi->nregions++;
+		}
+	}
+}

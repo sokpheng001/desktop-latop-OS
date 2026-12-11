@@ -12,6 +12,7 @@
 #ifndef OS001_BOOT_KLOAD_H
 #define OS001_BOOT_KLOAD_H
 
+#include "boot_info.h"
 #include "efi.h"
 
 /* Where the kernel is, on the disk the loader came from (UCS-2, '\' separated). */
@@ -51,5 +52,11 @@ u64 kload_read_kernel(efi_handle image, struct efi_system_table *st, u8 **out);
  * page-aligned range [*lo, *hi) the kernel occupies, and prints both.
  */
 u64 kload_elf(struct efi_system_table *st, const u8 *file, u64 size, u16 machine, u64 *lo, u64 *hi);
+
+/*
+ * Turn the final memory map (map_size bytes of desc_size-byte descriptors, as
+ * GetMemoryMap returned them) into bi's regions, merging neighbours of one type.
+ */
+void kload_regions(struct boot_info *bi, const u8 *map, u64 map_size, u64 desc_size);
 
 #endif /* OS001_BOOT_KLOAD_H */

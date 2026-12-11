@@ -53,7 +53,9 @@
 #          addresses. uefi: with ACPI only it must stop (the kernel cannot find its
 #          hardware through ACPI yet). uefidt: it must leave the firmware and start the
 #          kernel at EL1 with that device tree (the same address in the kernel's DTB
-#          line), which must boot as the normal virt run does, up to the shell
+#          line) and the UEFI memory map, which must boot as the normal virt run does,
+#          up to the shell; the page allocator must take its RAM from that map (900 MiB
+#          or more free) and keep memory for the firmware (more than 0 KiB)
 #   uefibad (virt only) the same with one bit of KERNEL.ELF changed: refused
 #   badsig, nosig, otherkey (pc only) the loader must refuse to start the kernel and
 #          halt, before parsing it: one byte of KERNEL.ELF changed; KERNEL.SIG removed;
@@ -626,7 +628,9 @@ for run in $RUNS; do
             if [ "$variant" = uefidt ]; then
                 expect=$(printf '%s\n' "$expect" \
                     "Loader: leaving UEFI, starting the kernel with the device tree" \
-                    "$(common_expect virt)" "$(random_expect virt)" \
+                    "$(common_expect virt | grep -vF "$(board_pages virt)")" \
+                    "UEFI:   memory map from the loader, " " KiB kept for the firmware" \
+                    "(4 KB each), from the UEFI memory map in " "$(random_expect virt)" \
                     "$(first_program_expect virt)")
             else
                 expect=$(printf '%s\n' "$expect" \
@@ -1118,6 +1122,18 @@ f.seek(n); b = f.read(1); f.seek(n); f.write(bytes([b[0] ^ 1]))' "$refused/OS001
         kdt=$(tr -d '\r' < "$log" | sed -n 's/^DTB: *\(0x[0-9a-f]*\).*/\1/p' | head -n 1)
         if [ -z "$dt" ] || [ "$dt" != "$kdt" ]; then
             missing=$(printf '%s\n' "$missing" "the kernel's DTB at the loader's device tree (${dt:-none}, got ${kdt:-none})")
+            missing=${missing#"${missing%%[![:space:]]*}"}
+        fi
+        # ...and the UEFI memory map: the firmware's runtime memory kept, and nearly all
+        # of the RAM free (900 MiB = 230400 pages).
+        kept=$(tr -d '\r' < "$log" | sed -n 's/.* \([0-9]*\) KiB kept for the firmware.*/\1/p' | head -n 1)
+        if [ -z "$kept" ] || [ "$kept" -eq 0 ]; then
+            missing=$(printf '%s\n' "$missing" "memory kept for the firmware (got ${kept:-none} KiB)")
+            missing=${missing#"${missing%%[![:space:]]*}"}
+        fi
+        pages=$(tr -d '\r' < "$log" | sed -n 's/^Pages: *\([0-9]*\) free of .*/\1/p' | head -n 1)
+        if [ -z "$pages" ] || [ "$pages" -lt 230400 ] || [ "$pages" -gt 262144 ]; then
+            missing=$(printf '%s\n' "$missing" "230400-262144 free pages (got ${pages:-none})")
             missing=${missing#"${missing%%[![:space:]]*}"}
         fi
     fi

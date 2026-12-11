@@ -14,7 +14,7 @@
  * mapping of memory stays in place, so the kernel runs at its physical addresses.
  */
 
-#include "arch/x86_64/boot_info.h"
+#include "boot_info.h"
 #include "arch/x86_64/devpath.h"
 #include "drivers/uart16550.h"
 #include "kload.h"
@@ -130,47 +130,6 @@ static void find_screen(struct efi_system_table *st, struct boot_info *bi)
 
 static u8 memory_map[MEMORY_MAP_SIZE] __attribute__((aligned(16)));
 
-static u32 region_type(u32 efi_type)
-{
-	switch (efi_type) {
-	case EFI_CONVENTIONAL_MEMORY:
-	case EFI_BOOT_SERVICES_CODE:
-	case EFI_BOOT_SERVICES_DATA:
-		return BOOT_MEM_USABLE; /* the firmware is gone once the kernel runs */
-	case EFI_LOADER_CODE:
-	case EFI_LOADER_DATA:
-		return BOOT_MEM_LOADER;
-	case EFI_ACPI_RECLAIM_MEMORY:
-		return BOOT_MEM_ACPI_RECLAIM;
-	case EFI_ACPI_MEMORY_NVS:
-		return BOOT_MEM_ACPI_NVS;
-	default:
-		return BOOT_MEM_RESERVED;
-	}
-}
-
-/* Turn the final memory map into boot_info regions, merging neighbours of one type. */
-static void fill_regions(struct boot_info *bi, u64 map_size, u64 desc_size)
-{
-	bi->nregions = 0;
-	for (u64 off = 0; off + desc_size <= map_size; off += desc_size) {
-		const struct efi_memory_descriptor *d = (const void *)(memory_map + off);
-		u32 type = region_type(d->type);
-		u64 base = d->physical_start, len = d->number_of_pages * EFI_PAGE_SIZE;
-		struct boot_mem_region *last = bi->nregions ? &bi->regions[bi->nregions - 1] : NULL;
-
-		if (last && last->type == type && last->base + last->size == base) {
-			last->size += len;
-		} else if (bi->nregions < BOOT_INFO_MAX_REGIONS) {
-			bi->regions[bi->nregions].base = base;
-			bi->regions[bi->nregions].size = len;
-			bi->regions[bi->nregions].type = type;
-			bi->regions[bi->nregions].reserved = 0;
-			bi->nregions++;
-		}
-	}
-}
-
 /* The kernel's entry point uses the System V calling convention (it is an ELF program). */
 typedef void __attribute__((sysv_abi)) (*kernel_entry_fn)(struct boot_info *bi);
 
@@ -257,7 +216,7 @@ efi_status efi_main(efi_handle image, struct efi_system_table *st)
 		loader_fail(st, "the firmware would not hand over the machine");
 
 	/* From here on no firmware service may be called; COM1 is ours alone. */
-	fill_regions(bi, map_size, desc_size);
+	kload_regions(bi, memory_map, map_size, desc_size);
 	bi->magic = BOOT_INFO_MAGIC;
 	puts_serial("Loader: left UEFI, starting the kernel\n");
 	__asm__ volatile("cli");

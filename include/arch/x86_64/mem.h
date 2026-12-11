@@ -9,7 +9,7 @@
 #ifndef OS001_ARCH_X86_64_MEM_H
 #define OS001_ARCH_X86_64_MEM_H
 
-#include "arch/x86_64/boot_info.h"
+#include "boot_info.h"
 
 #ifndef __ASSEMBLY__
 

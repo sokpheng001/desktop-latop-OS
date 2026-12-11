@@ -9,7 +9,7 @@
  * the interrupt controllers, the timer and the keyboard, and idles.
  */
 
-#include "arch/x86_64/boot_info.h"
+#include "boot_info.h"
 #include "arch/x86_64/acpi.h"
 #include "arch/x86_64/cpu.h"
 #include "arch/x86_64/io.h"

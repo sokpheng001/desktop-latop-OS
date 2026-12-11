@@ -3,13 +3,14 @@
  * Date: 2026-12-01
  * Authors: kwan, oda, sokpheng001
  *
- * What the UEFI loader (boot/uefi/) hands the x86_64 kernel: the memory map, the
- * screen and where the kernel was loaded. The loader fills it in after leaving the
- * firmware and passes its address as the kernel entry's first argument.
+ * What the UEFI loaders hand the kernel: the memory map, the screen and where the
+ * kernel was loaded. A loader fills it in after leaving the firmware and passes its
+ * address: the x86_64 loader (boot/uefi/) as the kernel entry's first argument, the
+ * AArch64 loader (boot/uefi-aarch64/) in x1, next to the device tree in x0.
  */
 
-#ifndef OS001_ARCH_X86_64_BOOT_INFO_H
-#define OS001_ARCH_X86_64_BOOT_INFO_H
+#ifndef OS001_BOOT_INFO_H
+#define OS001_BOOT_INFO_H
 
 #include "types.h"
 
@@ -66,4 +67,4 @@ struct boot_info {
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_ARCH_X86_64_BOOT_INFO_H */
+#endif /* OS001_BOOT_INFO_H */

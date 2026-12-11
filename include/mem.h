@@ -19,9 +19,11 @@
 
 /*
  * Read the RAM ranges from the Device Tree at dtb (0 if the loader passed none) and
- * start the page allocator (pmm.h) on the RAM nothing else is using.
+ * start the page allocator (pmm.h) on the RAM nothing else is using. boot_info is the
+ * struct boot_info from OS-001's UEFI loader (0 if none): then only the RAM its memory
+ * map calls usable is handed out, and the firmware's runtime regions are kept.
  */
-void mem_init(uptr dtb);
+void mem_init(uptr dtb, uptr boot_info);
 
 /* Recorded RAM ranges and their total size in bytes (0 if unknown). */
 int mem_region_count(void);
