@@ -83,6 +83,18 @@ boot_entry:
 	msr	cnthctl_el2, x1
 	msr	cntvoff_el2, xzr
 
+	/*
+	 * With a GICv3 CPU interface (ID_AA64PFR0_EL1.GIC, bits 27:24, non-zero), EL1 may
+	 * use its system registers only if EL2 allows it: ICC_SRE_EL2.SRE and .Enable
+	 * (Arm IHI 0069H, 12.2.17).
+	 */
+	mrs	x1, id_aa64pfr0_el1
+	ubfx	x1, x1, #ID_AA64PFR0_GIC_SHIFT, #4
+	cbz	x1, 3f
+	mov	x1, #(ICC_SRE_EL2_SRE | ICC_SRE_EL2_ENABLE)
+	msr	S3_4_C12_C9_5, x1	/* ICC_SRE_EL2 */
+	isb
+3:
 	mov	x1, #CPTR_EL2_RES1
 	msr	cptr_el2, x1
 	msr	hstr_el2, xzr

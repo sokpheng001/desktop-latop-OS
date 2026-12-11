@@ -61,7 +61,10 @@
 #          line) and the UEFI memory map, which must boot as the normal virt run does,
 #          up to the shell; the page allocator must take its RAM from that map (900 MiB
 #          or more free) and keep memory for the firmware (more than 0 KiB)
+#   uefigic3 (virt only) as uefi on a GICv3 machine: the GICv3 from the MADT
 #   uefibad (virt only) the same with one bit of KERNEL.ELF changed: refused
+#   gic3   (virt only) the normal boot on a GICv3 machine, entered at EL2
+#   irqgic3 (virt only) the irq self-test below on a GICv3 machine
 #   badsig, nosig, otherkey (pc only) the loader must refuse to start the kernel and
 #          halt, before parsing it: one byte of KERNEL.ELF changed; KERNEL.SIG removed;
 #          KERNEL.SIG made with a new key pair instead of the one the loader trusts
@@ -112,7 +115,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefidt virt-uefibad virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefidt virt-uefibad virt-uefigic3 virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -599,7 +602,7 @@ for run in $RUNS; do
             "Exec:   starting HELLO.BIN from ahci0p1" "$HELLO_BIN_LINE" \
             "Shell:  type help for the commands" "$SHELL_PROMPT")
         ;;
-    uefi | uefidt | uefibad)
+    uefi | uefidt | uefibad | uefigic3)
         # virt only: the AArch64 UEFI loader on edk2; only uefidt starts the kernel.
         # (edk2's vendor string varies: "EDK II" from Homebrew, "Debian distribution of
         # EDK II".)
@@ -617,6 +620,11 @@ for run in $RUNS; do
         if [ "$variant" = uefidt ]; then
             machine_opts=",acpi=off"
             tables="Tables: ACPI none, device tree 0x"
+        fi
+        gicline="GIC:    v2, distributor at 0x0000000008000000, CPU interface at 0x0000000008010000, 1 CPU (MADT)"
+        if [ "$variant" = uefigic3 ]; then
+            machine_opts=",gic-version=3"
+            gicline="GIC:    v3, distributor at 0x0000000008000000, redistributors at 0x00000000080a0000, 1 CPU (MADT)"
         fi
         expect=$(printf '%s\n' \
             "$(sed -n 's/^#define OS001_NAME *"\(.*\)"/\1/p' include/version.h) UEFI loader" \
@@ -657,7 +665,7 @@ for run in $RUNS; do
                     "$(random_expect rpi4)" \
                     "ACPI:   revision 2, OEM BOCHS , " " tables: FACP APIC " " GTDT " " SPCR " \
                     "Serial: PL011 at 0x0000000009000000, GSI 33 (SPCR), the console" \
-                    "GIC:    v2, distributor at 0x0000000008000000, CPU interface at 0x0000000008010000, 1 CPU (MADT)" \
+                    "$gicline" \
                     "Screen: 800x600 from UEFI (GOP), 32-bit pixels at 0x" \
                     "Console: 66x30 characters on the screen" "Hello from OS-001!" \
                     "Timer:  100 Hz tick" "Shell:  type help for the commands" "$SHELL_PROMPT")
@@ -692,6 +700,23 @@ for run in $RUNS; do
         machine_opts=",virtualization=on"
         expect=$(printf '%s\n' "$expect" "$(random_expect "$board")" \
             "$(first_program_expect "$board")")
+        ;;
+    gic3)
+        # virt only: a GICv3 machine, entered at EL2 (EL2 must let EL1 use the GICv3's
+        # system registers); the normal boot must reach the shell with its devices'
+        # interrupts on the GICv3.
+        machine_opts=",gic-version=3,virtualization=on"
+        expect=$(printf '%s\n' "$expect" \
+            "GIC:    v3, distributor at 0x0000000008000000, this core's redistributor at 0x00000000080a0000" \
+            "$(random_expect "$board")" "$(first_program_expect "$board")")
+        ;;
+    irqgic3)
+        # virt only: the interrupt self-test (as irq) on a GICv3.
+        machine_opts=",gic-version=3"
+        make_args="$make_args KERNEL_TEST=irq"
+        build_dir="build/$board-test-irq"
+        expect=$(printf '%s\n' "$expect" "GIC:    v3, " "Self-test: IRQ 1 received and returned" \
+            "has no handler; disabling it" "reported once and disabled")
         ;;
     fault)
         make_args="$make_args KERNEL_TEST=fault"
@@ -1151,7 +1176,7 @@ f.seek(n); b = f.read(1); f.seek(n); f.write(bytes([b[0] ^ 1]))' "$refused/OS001
             missing=${missing#"${missing%%[![:space:]]*}"}
         fi
     fi
-    if [ "$run" = virt-uefidt ] || [ "$run" = virt-uefi ]; then
+    if [ "$run" = virt-uefidt ] || [ "$run" = virt-uefi ] || [ "$run" = virt-uefigic3 ]; then
         # ...and the UEFI memory map: the firmware's runtime memory kept, and nearly all
         # of the RAM free (900 MiB = 230400 pages).
         kept=$(tr -d '\r' < "$log" | sed -n 's/.* \([0-9]*\) KiB kept for the firmware.*/\1/p' | head -n 1)

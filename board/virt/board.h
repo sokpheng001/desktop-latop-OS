@@ -32,6 +32,9 @@
 #define BOARD_GICD_BASE 0x08000000ul
 #define BOARD_GICC_BASE 0x08010000ul
 
+/* GICv3 (gic-version=3): the same distributor, redistributors from 0x080a0000. */
+#define BOARD_GICR_BASE 0x080a0000ul
+
 /*
  * EL1 non-secure physical timer: PPI 14, GIC interrupt ID 30. This assignment is
  * the one Arm recommends for the generic timer (Arm Server Base System Architecture)

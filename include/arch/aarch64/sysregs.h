@@ -34,6 +34,13 @@
 /* CPTR_EL2 with only its RES1 bits set (bits 13:12 and 9:0): FP/SIMD not trapped to EL2. */
 #define CPTR_EL2_RES1 UL(0x33ff)
 
+/* ID_AA64PFR0_EL1.GIC [27:24]: non-zero if the GICv3 system-register CPU interface is
+ * there. ICC_SRE_EL2 (Arm IHI 0069H, 12.2.17): SRE [0] system registers at EL2, Enable
+ * [3] lets EL1 use ICC_SRE_EL1. */
+#define ID_AA64PFR0_GIC_SHIFT 24
+#define ICC_SRE_EL2_SRE	      UL(1)
+#define ICC_SRE_EL2_ENABLE    UL(8)
+
 /*
  * SCTLR_EL1 with only its RES1 bits for Armv8.0 (bits 29, 28, 23, 22, 20, 11):
  * MMU, caches and alignment checking off, little-endian. arch_mmu_init turns the MMU on.

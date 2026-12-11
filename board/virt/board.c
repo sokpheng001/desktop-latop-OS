@@ -13,6 +13,7 @@
 #include "drivers/arm_gtimer.h"
 #include "drivers/fw_cfg.h"
 #include "drivers/gicv2.h"
+#include "drivers/gicv3.h"
 #include "drivers/pl011.h"
 #include "drivers/ramfb.h"
 #include "drivers/virtio.h"
@@ -29,6 +30,19 @@ static struct gicv2 gic = {
     .cpu_base = BOARD_GICC_BASE,
 };
 
+/* A GICv3 machine (gic-version=3) instead, told apart by the distributor's ID. */
+static struct gicv3 gic3 = {
+    .dist_base = BOARD_GICD_BASE,
+    .redist_base = BOARD_GICR_BASE,
+};
+static u32 gic_version;	  /* 2 or 3; 0 if no GIC could be set up */
+static bool gic_reported; /* the GIC line was printed (from the MADT) */
+
+/* GICv3 INTIDs 1020-1023 are special: nothing to handle (IHI 0069H, 2.2.1). */
+#define GICV3_SPECIAL_FIRST 1020u
+/* A GICv3's redistributor frames for one core (RD_base and SGI_base). */
+#define GICR_REG_SIZE	    0x20000u
+
 static struct pl011 console = {
     .base = BOARD_UART_BASE,
     .clock_hz = BOARD_UART_CLOCK_HZ,
@@ -37,7 +51,12 @@ static struct pl011 console = {
 void hal_init(void)
 {
 	pl011_init(&console, CONSOLE_BAUD);
-	gicv2_init(&gic);
+	if (gic_arch_version(BOARD_GICD_BASE) >= 3) {
+		gic_version = gicv3_init(&gic3) ? 3 : 0;
+	} else {
+		gicv2_init(&gic);
+		gic_version = 2;
+	}
 }
 
 void hal_console_putc(char c)
@@ -154,8 +173,22 @@ void hal_acpi_devices(const struct acpi_spcr *spcr, const struct acpi_gic *g)
 	}
 	if (!g)
 		return;
+	gic_reported = true;
+	if (gic_version == 3 && (g->version >= 3 || (g->version == 0 && g->redist_base)) &&
+	    in_mmio(g->dist_base, GICD_REG_SIZE) && in_mmio(g->redist_base, GICR_REG_SIZE)) {
+		if (gic3.dist_base != g->dist_base || gic3.redist_base != g->redist_base) {
+			gic3.dist_base = (uptr)g->dist_base;
+			gic3.redist_base = (uptr)g->redist_base;
+			if (!gicv3_init(&gic3))
+				gic_version = 0;
+		}
+		kprintf("GIC:    v3, distributor at %p, redistributors at %p, %u CPU%s (MADT)\n",
+			(void *)gic3.dist_base, (void *)gic3.redist_base, g->cpus,
+			g->cpus == 1 ? "" : "s");
+		return;
+	}
 	/* Version 0: unspecified; without redistributors that is a GICv2 here. */
-	if ((g->version == 2 || (g->version == 0 && !g->redist_base)) &&
+	if (gic_version == 2 && (g->version == 2 || (g->version == 0 && !g->redist_base)) &&
 	    in_mmio(g->dist_base, GICD_REG_SIZE) && in_mmio(g->cpu_base, GICC_REG_SIZE)) {
 		if (gic.dist_base != g->dist_base || gic.cpu_base != g->cpu_base) {
 			gic.dist_base = (uptr)g->dist_base;
@@ -166,10 +199,26 @@ void hal_acpi_devices(const struct acpi_spcr *spcr, const struct acpi_gic *g)
 			(void *)gic.dist_base, (void *)gic.cpu_base, g->cpus,
 			g->cpus == 1 ? "" : "s");
 	} else {
-		kprintf("GIC:    the MADT's GIC (version %u at %p) is not supported yet; keeping "
-			"the GICv2 at %p\n",
-			g->version, (void *)(uptr)g->dist_base, (void *)gic.dist_base);
+		kprintf(
+		    "GIC:    the MADT's GIC (version %u at %p) does not match the GICv%u found; "
+		    "keeping it\n",
+		    g->version, (void *)(uptr)g->dist_base, gic_version);
 	}
+}
+
+/* The interrupt controller hal_init set up, unless the MADT line already said so. */
+static void gic_report(void)
+{
+	if (gic_reported)
+		return;
+	if (gic_version == 3)
+		kprintf("GIC:    v3, distributor at %p, this core's redistributor at %p\n",
+			(void *)gic3.dist_base, (void *)gic3.rd_base);
+	else if (gic_version == 2)
+		kprintf("GIC:    v2, distributor at %p, CPU interface at %p\n",
+			(void *)gic.dist_base, (void *)gic.cpu_base);
+	else
+		kprintf("GIC:    none set up (no redistributor for this core): no interrupts\n");
 }
 
 void hal_devices_init(uptr dtb)
@@ -177,6 +226,8 @@ void hal_devices_init(uptr dtb)
 	struct fdt_device dev[BOARD_VIRTIO_MAX];
 	int n =
 	    dtb ? fdt_find_compatible((const void *)dtb, "virtio,mmio", dev, BOARD_VIRTIO_MAX) : 0;
+
+	gic_report();
 
 	if (n < 0) {
 		kprintf("virtio: Device Tree unreadable, no devices\n");
@@ -241,16 +292,33 @@ const char *hal_board_name(void)
 
 void hal_irq_enable(u32 irq)
 {
-	gicv2_enable(&gic, irq);
+	if (gic_version == 3)
+		gicv3_enable(&gic3, irq);
+	else if (gic_version == 2)
+		gicv2_enable(&gic, irq);
 }
 
 void hal_irq_disable(u32 irq)
 {
-	gicv2_disable(&gic, irq);
+	if (gic_version == 3)
+		gicv3_disable(&gic3, irq);
+	else if (gic_version == 2)
+		gicv2_disable(&gic, irq);
 }
 
 int hal_irq_claim(u32 *token)
 {
+	if (gic_version == 3) {
+		u32 intid = gicv3_ack();
+
+		if (intid >= GICV3_SPECIAL_FIRST)
+			return -1;
+		*token = intid;
+		return (int)intid;
+	}
+	if (gic_version != 2)
+		return -1;
+
 	u32 iar = gicv2_ack(&gic);
 	u32 irq = gicv2_iar_irq(iar);
 
@@ -262,11 +330,23 @@ int hal_irq_claim(u32 *token)
 
 void hal_irq_complete(u32 token)
 {
-	gicv2_eoi(&gic, token);
+	if (gic_version == 3)
+		gicv3_eoi(token);
+	else if (gic_version == 2)
+		gicv2_eoi(&gic, token);
 }
 
 void hal_irq_raise(u32 irq)
 {
+	if (gic_version == 3) {
+		if (irq < GICV2_NUM_SGIS)
+			gicv3_send_sgi_self(irq);
+		else
+			gicv3_set_pending(&gic3, irq);
+		return;
+	}
+	if (gic_version != 2)
+		return;
 	if (irq < GICV2_NUM_SGIS)
 		gicv2_send_sgi_self(&gic, irq);
 	else
@@ -275,7 +355,9 @@ void hal_irq_raise(u32 irq)
 
 u32 hal_irq_count(void)
 {
-	return gicv2_num_irqs(&gic);
+	if (gic_version == 3)
+		return gicv3_num_irqs(&gic3);
+	return gic_version == 2 ? gicv2_num_irqs(&gic) : 0;
 }
 
 u32 hal_timer_irq(void)
