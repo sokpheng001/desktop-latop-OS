@@ -8,7 +8,8 @@
  * NVS memory in the UEFI memory map), which the kernel maps; a table outside RAM would
  * be unmapped, so it is refused before it is read. The board is then given the serial
  * port (SPCR), the interrupt controller (MADT), the timer (GTDT), the virtio-mmio
- * devices in the DSDT they name and the PCI Express configuration space (MCFG).
+ * devices in the DSDT they name, the PCI Express configuration space (MCFG) and the PCI
+ * host bridge's memory windows (its _CRS in the DSDT).
  */
 
 #include "acpi.h"
@@ -20,6 +21,9 @@
 
 /* Most virtio-mmio devices read from the DSDT (QEMU virt has 32 slots). */
 #define ACPI_VIRTIO_MAX 32u
+
+/* Most PCI host bridge memory windows read from the DSDT. */
+#define ACPI_PCI_WINDOWS_MAX 8u
 
 /* Most table signatures listed on the report line. */
 #define ACPI_REPORT_MAX 16u
@@ -86,6 +90,11 @@ bool acpi_tables_init(void)
 						   dsdt->length - (u32)sizeof(*dsdt), "LNRO0005",
 						   virtio, ACPI_VIRTIO_MAX)
 			   : 0;
+	static struct aml_window windows[ACPI_PCI_WINDOWS_MAX];
+	int nwin = dsdt ? aml_find_pci_windows((const u8 *)dsdt + sizeof(*dsdt),
+					       dsdt->length - (u32)sizeof(*dsdt), windows,
+					       ACPI_PCI_WINDOWS_MAX)
+			: 0;
 	struct hal_acpi acpi = {
 	    .spcr = have_spcr ? &spcr : NULL,
 	    .gic = have_gic ? &gic : NULL,
@@ -93,6 +102,8 @@ bool acpi_tables_init(void)
 	    .virtio = dsdt ? virtio : NULL,
 	    .nvirtio = nvirtio < (int)ACPI_VIRTIO_MAX ? nvirtio : (int)ACPI_VIRTIO_MAX,
 	    .mcfg = have_mcfg ? &mcfg : NULL,
+	    .pci_windows = windows,
+	    .npci_windows = nwin < (int)ACPI_PCI_WINDOWS_MAX ? nwin : (int)ACPI_PCI_WINDOWS_MAX,
 	};
 
 	if (!dsdt)

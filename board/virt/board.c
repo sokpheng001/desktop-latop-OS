@@ -187,6 +187,29 @@ static int acpi_virtio_count = -1; /* -1: none from ACPI */
 static struct acpi_mcfg acpi_pci;
 static bool have_acpi_pci;
 
+/*
+ * The host bridge's memory windows (from the DSDT or the device tree), where PCI
+ * addresses are the CPU's: every BAR a driver maps must lie inside one. -1: unknown.
+ */
+#define PCI_WINDOWS_MAX 8
+
+static struct {
+	u64 base, size;
+} pci_windows[PCI_WINDOWS_MAX];
+static int pci_window_count = -1;
+
+static void pci_add_window(u64 base, u64 size, u64 translation)
+{
+	if (pci_window_count < 0)
+		pci_window_count = 0;
+	/* Drivers take a BAR's PCI address as the CPU's: only untranslated windows. */
+	if (translation != 0 || pci_window_count == PCI_WINDOWS_MAX || base + size < base)
+		return;
+	pci_windows[pci_window_count].base = base;
+	pci_windows[pci_window_count].size = size;
+	pci_window_count++;
+}
+
 void hal_acpi_devices(const struct hal_acpi *acpi)
 {
 	const struct acpi_spcr *spcr = acpi->spcr;
@@ -202,6 +225,9 @@ void hal_acpi_devices(const struct hal_acpi *acpi)
 		acpi_pci = *acpi->mcfg;
 		have_acpi_pci = true;
 	}
+	for (int i = 0; acpi->pci_windows && i < acpi->npci_windows; i++)
+		pci_add_window(acpi->pci_windows[i].base, acpi->pci_windows[i].size,
+			       acpi->pci_windows[i].translation);
 	if (acpi->gtdt)
 		acpi_timer(acpi->gtdt);
 	if (spcr) {
@@ -314,6 +340,39 @@ static bool pci_map(u64 addr, u64 size)
  * one non-prefetchable window whose PCI addresses are the CPU's, inside the device
  * window the kernel maps. False (reported) if there is none or it is too small.
  */
+/*
+ * Map a device's BAR for its driver: only inside one of the host bridge's memory
+ * windows, so a device (or firmware) cannot point a driver at RAM, the kernel or another
+ * device's registers. With the windows unknown, only pci_map's checks apply (reported).
+ */
+static bool pci_map_bar(u64 addr, u64 size)
+{
+	bool inside = pci_window_count < 0;
+
+	for (int i = 0; i < pci_window_count && !inside; i++)
+		inside = addr >= pci_windows[i].base && size <= pci_windows[i].size &&
+			 addr - pci_windows[i].base <= pci_windows[i].size - size;
+	if (!inside) {
+		kprintf("PCI:    BAR %p (%lu bytes) outside the host bridge's windows, refused\n",
+			(void *)addr, (unsigned long)size);
+		return false;
+	}
+	return pci_map(addr, size);
+}
+
+/* The memory windows of the device tree's host bridge, where PCI and CPU addresses match. */
+static void pci_windows_from_dt(const struct fdt_device *host)
+{
+	struct fdt_pci_range w[PCI_DT_RANGES_MAX];
+	int n = fdt_pci_ranges(host, w, PCI_DT_RANGES_MAX);
+
+	if (n > PCI_DT_RANGES_MAX)
+		n = PCI_DT_RANGES_MAX;
+	for (int i = 0; i < n; i++)
+		if (w[i].space == FDT_PCI_SPACE_MEM32 || w[i].space == FDT_PCI_SPACE_MEM64)
+			pci_add_window(w[i].pci_addr, w[i].size, w[i].cpu_addr - w[i].pci_addr);
+}
+
 static bool pci_assign_from_dt(const struct fdt_device *host, const struct pci_ecam *ecam)
 {
 	struct fdt_pci_range w[PCI_DT_RANGES_MAX];
@@ -365,6 +424,7 @@ static void pci_init(uptr dtb)
 		ecam.base = host.base;
 		ecam.bus_start = 0;
 		ecam.bus_end = (u8)((buses > PCI_ECAM_BUSES ? PCI_ECAM_BUSES : buses) - 1);
+		pci_windows_from_dt(&host);
 		/* Started without firmware (no UEFI): nobody numbered the buses or placed the
 		 * BARs, so the kernel does, in the host bridge's 32-bit memory window. */
 		if (!mem_boot_info() && !pci_assign_from_dt(&host, &ecam))
@@ -389,6 +449,16 @@ static void pci_init(uptr dtb)
 	kprintf("PCI:    %d device%s, configuration space at %p, buses %u-%u%s\n", n,
 		n == 1 ? "" : "s", (void *)ecam.base, ecam.bus_start, ecam.bus_end, from);
 	pci_count = n;
+	if (pci_window_count < 0) {
+		kprintf("PCI:    host bridge windows unknown: BARs checked only against RAM\n");
+	} else {
+		kprintf("PCI:    %d memory window%s:", pci_window_count,
+			pci_window_count == 1 ? "" : "s");
+		for (int i = 0; i < pci_window_count; i++)
+			kprintf(" %p %lu MiB", (void *)pci_windows[i].base,
+				(unsigned long)(pci_windows[i].size >> 20));
+		kprintf("\n");
+	}
 }
 
 /*
@@ -411,7 +481,7 @@ static void pci_drivers(void)
 		const char *why;
 
 		if (!have_disk && virtio_pci_is_blk(p)) {
-			if (virtio_pci_blk_probe(p, pci_map, &disk, &why) != 0) {
+			if (virtio_pci_blk_probe(p, pci_map_bar, &disk, &why) != 0) {
 				kprintf("Disk:   virtio disk %02x:%02x.%u cannot be used (%s)\n",
 					p->bus, p->dev, p->func, why);
 				continue;
@@ -427,7 +497,7 @@ static void pci_drivers(void)
 				(unsigned long)(disk.sectors * VIRTIO_BLK_SECTOR_SIZE / 1024),
 				disk.read_only ? ", read-only" : "");
 		} else if (!have_keyboard && virtio_pci_is_input(p)) {
-			if (virtio_pci_input_probe(p, pci_map, &pci_keyboard, &why) != 0) {
+			if (virtio_pci_input_probe(p, pci_map_bar, &pci_keyboard, &why) != 0) {
 				kprintf("Keys:   virtio input %02x:%02x.%u not used (%s)\n", p->bus,
 					p->dev, p->func, why);
 				continue;

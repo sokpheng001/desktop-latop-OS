@@ -65,6 +65,7 @@ struct acpi_gic;
 struct acpi_gtdt;
 struct acpi_mcfg;
 struct aml_mmio_device;
+struct aml_window;
 
 /* What the ACPI tables name (kernel/acpi.c); a pointer is NULL if the table has none. */
 struct hal_acpi {
@@ -73,7 +74,9 @@ struct hal_acpi {
 	const struct acpi_gtdt *gtdt;	      /* timers */
 	const struct aml_mmio_device *virtio; /* virtio-mmio devices in the DSDT */
 	int nvirtio;
-	const struct acpi_mcfg *mcfg; /* PCI Express configuration space */
+	const struct acpi_mcfg *mcfg;	      /* PCI Express configuration space */
+	const struct aml_window *pci_windows; /* the PCI host bridges' memory windows */
+	int npci_windows;
 };
 
 /*

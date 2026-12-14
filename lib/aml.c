@@ -34,7 +34,16 @@
 #define RES_EXT_IRQ	  0x89u
 #define MEM32_FIXED_LEN	  9u
 #define EXT_IRQ_LEN_MIN	  6u
-#define CRS_SEARCH_WINDOW 512u /* how far after a _HID its _CRS may be */
+#define CRS_SEARCH_WINDOW 512u	/* how far after a _HID its _CRS may be */
+#define AML_EXT_OP	  0x5bu /* DeviceOp is ExtOpPrefix 0x82 (ACPI 6.5, 20.2.5.2) */
+#define AML_DEVICE_OP	  0x82u
+#define RES_WORD_ADDR	  0x88u /* address space descriptors (6.4.3.5.1-3) */
+#define RES_DWORD_ADDR	  0x87u
+#define RES_QWORD_ADDR	  0x8au
+#define WORD_ADDR_LEN	  0x0du
+#define DWORD_ADDR_LEN	  0x17u
+#define QWORD_ADDR_LEN	  0x2bu
+#define ADDR_TYPE_MEMORY  0u
 
 /* One integer data object at aml[*at] (ZeroOp, OneOp or a byte, word or dword
  * constant); false if there is none or it runs past len. */
@@ -237,6 +246,142 @@ int aml_find_mmio_devices(const u8 *aml, u32 len, const char *hid, struct aml_mm
 						out[found] = d;
 					found++;
 				}
+				break;
+			}
+		}
+	}
+	return found;
+}
+
+/*
+ * The Device whose body holds aml[i]: the innermost DeviceOp before i whose package
+ * reaches past i. Its body is [*start, *end). False if i is in no device.
+ */
+static bool device_around(const u8 *aml, u32 len, u32 i, u32 *start, u32 *end)
+{
+	bool found = false;
+
+	for (u32 k = 0; k + 2 < i; k++) {
+		u32 p = k + 2, pkg;
+
+		if (aml[k] != AML_EXT_OP || aml[k + 1] != AML_DEVICE_OP)
+			continue;
+		if (!read_pkglen(aml, len, &p, &pkg) || pkg > len - (k + 2) || k + 2 + pkg <= i)
+			continue;
+		/* Later matches are nested deeper (they start inside the earlier ones). */
+		*start = p;
+		*end = k + 2 + pkg;
+		found = true;
+	}
+	return found;
+}
+
+/* Read one address space descriptor's memory window (b: after the 3-byte header). */
+static bool read_window(u8 tag, const u8 *b, u32 n, struct aml_window *w)
+{
+	u32 f; /* field size: 2, 4 or 8 bytes */
+
+	if (tag == RES_WORD_ADDR && n >= WORD_ADDR_LEN)
+		f = 2;
+	else if (tag == RES_DWORD_ADDR && n >= DWORD_ADDR_LEN)
+		f = 4;
+	else if (tag == RES_QWORD_ADDR && n >= QWORD_ADDR_LEN)
+		f = 8;
+	else
+		return false;
+	if (b[0] != ADDR_TYPE_MEMORY)
+		return false;
+
+	/* Granularity, minimum, maximum, translation offset, length; after 3 flag bytes. */
+	const u8 *m = b + 3 + f;
+	u64 min = rd_le(m, f > 4 ? 4 : f) | (f > 4 ? (u64)rd_le(m + 4, 4) << 32 : 0);
+	u64 tra =
+	    rd_le(m + 2 * f, f > 4 ? 4 : f) | (f > 4 ? (u64)rd_le(m + 2 * f + 4, 4) << 32 : 0);
+	u64 size =
+	    rd_le(m + 3 * f, f > 4 ? 4 : f) | (f > 4 ? (u64)rd_le(m + 3 * f + 4, 4) << 32 : 0);
+
+	if (size == 0 || min + size < min)
+		return false;
+	*w = (struct aml_window){.base = min, .size = size, .translation = tra};
+	return true;
+}
+
+/* The memory windows in the resource template of Name (_CRS, Buffer ...) at aml[at]. */
+static int read_windows(const u8 *aml, u32 len, u32 at, struct aml_window *out, int max, int found)
+{
+	u32 p = at + 5, pkg, start, size;
+
+	if (p >= len || aml[p] != AML_BUFFER_OP)
+		return found;
+	p++;
+	start = p;
+	if (!read_pkglen(aml, len, &p, &pkg) || pkg > len - start || !read_int(aml, len, &p, &size))
+		return found;
+
+	u32 end = start + pkg;
+
+	if (size < end - p)
+		end = p + size;
+	while (p < end) {
+		u8 tag = aml[p];
+
+		if (!(tag & RES_LARGE)) {
+			if (((tag >> 3) & 0xfu) == RES_SMALL_END)
+				break;
+			p += 1 + (tag & 7u);
+			continue;
+		}
+		if (end - p < 3)
+			break;
+
+		u32 n = rd_le(aml + p + 1, 2);
+		struct aml_window w;
+
+		if (n > end - p - 3)
+			break;
+		if (read_window(tag, aml + p + 3, n, &w)) {
+			if (found < max)
+				out[found] = w;
+			found++;
+		}
+		p += 3 + n;
+	}
+	return found;
+}
+
+static bool hid_is(const u8 *aml, u32 len, u32 i, const char *hid)
+{
+	u32 k = 0;
+
+	if (i + 6 > len || aml[i + 5] != AML_STRING_PREFIX)
+		return false;
+	while (hid[k] && i + 6 + k < len && aml[i + 6 + k] == (u8)hid[k])
+		k++;
+	return !hid[k] && i + 6 + k < len && aml[i + 6 + k] == 0;
+}
+
+int aml_find_pci_windows(const u8 *aml, u32 len, struct aml_window *out, int max)
+{
+	int found = 0;
+
+	for (u32 i = 0; i + 6 < len; i++) {
+		u32 start, end;
+
+		if (!name_at(aml, len, i, "_HID") ||
+		    !(hid_is(aml, len, i, "PNP0A08") || hid_is(aml, len, i, "PNP0A03")) ||
+		    !device_around(aml, len, i, &start, &end))
+			continue;
+		/* Its own _CRS: in its body, skipping the devices nested inside it. */
+		for (u32 j = start; j < end; j++) {
+			u32 p = j + 2, pkg;
+
+			if (aml[j] == AML_EXT_OP && j + 1 < end && aml[j + 1] == AML_DEVICE_OP &&
+			    read_pkglen(aml, len, &p, &pkg) && pkg <= end - (j + 2) && pkg > 0) {
+				j += 1 + pkg; /* the loop's j++ lands after the nested device */
+				continue;
+			}
+			if (name_at(aml, len, j, "_CRS")) {
+				found = read_windows(aml, len, j, out, max, found);
 				break;
 			}
 		}

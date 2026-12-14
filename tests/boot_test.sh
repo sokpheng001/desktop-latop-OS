@@ -383,6 +383,7 @@ for run in $RUNS; do
             expect=$(printf '%s\n' "$expect" "virtio: 32 slots, 0 in use" \
                 "PCI:    set up without firmware: 1 bridge bus, memory window 0x0000000010000000, 751 MiB" \
                 "PCI:    5 devices, configuration space at 0x0000004010000000, buses 0-255" \
+                "PCI:    2 memory windows: 0x0000000010000000 751 MiB 0x0000008000000000 524288 MiB" \
                 'Keys:   virtio keyboard "QEMU Virtio Keyboard" at 00:03.0, polled' \
                 "Disk:   virtio block device at 01:00.0, 131072 sectors (65536 KiB)" \
                 "PCI:    00:00.0 1b36:0008 host bridge, needs no driver" \
@@ -728,6 +729,7 @@ for run in $RUNS; do
                         -e "virtio: 32 slots" -e "Keys:   QEMU" -e "Disk:   virtio block device at 0x")
                     expect=$(printf '%s\n' "$expect" \
                         "PCI:    4 devices, configuration space at 0x0000004010000000, buses 0-255 (MCFG)" \
+                        "PCI:    2 memory windows: 0x0000000010000000 751 MiB 0x0000008000000000 524288 MiB" \
                         "MMU:    on, caches on, W^X, 48-bit identity map" \
                         "virtio: 32 slots, 0 in use (DSDT)" \
                         "Disk:   virtio block device at 00:01.0, 131072 sectors (65536 KiB)" \

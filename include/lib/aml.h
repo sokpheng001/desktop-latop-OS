@@ -42,6 +42,22 @@ struct aml_mmio_device {
 int aml_find_mmio_devices(const u8 *aml, u32 len, const char *hid, struct aml_mmio_device *out,
 			  int max);
 
+/* A memory window of a PCI host bridge: CPU address = PCI address + translation. */
+struct aml_window {
+	u64 base, size;	 /* PCI addresses */
+	u64 translation; /* added to reach the CPU's */
+};
+
+/*
+ * Find the memory windows of the PCI host bridges: every Device with Name (_HID,
+ * "PNP0A08") (PCI Express) or "PNP0A03" (PCI), and its own Name (_CRS, Buffer) (not one
+ * of a device nested inside it), reading its Word, DWord and QWord Address Space
+ * descriptors of the memory type (ACPI 6.5, 6.4.3.5). Same untrusted-input rules as
+ * above; a _CRS that is a method, not a buffer, gives nothing. Returns how many windows
+ * were found (may be more than max).
+ */
+int aml_find_pci_windows(const u8 *aml, u32 len, struct aml_window *out, int max);
+
 #endif /* !__ASSEMBLY__ */
 
 #endif /* OS001_LIB_AML_H */
