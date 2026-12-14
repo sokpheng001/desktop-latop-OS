@@ -257,6 +257,8 @@ struct fdt_node_state {
 	u32 reg_len;
 	const u8 *irq;
 	u32 irq_len;
+	const u8 *ranges;
+	u32 ranges_len;
 };
 
 /* Store node n, whose parent sets cells p, as a device in d. False if reg is malformed. */
@@ -274,7 +276,46 @@ static bool fill_device(const struct fdt_node_state *n, const struct fdt_node_st
 		d->irq[i] = be32(n->irq + i * CELL_SIZE);
 		d->irq_cells = i + 1;
 	}
+	d->ranges = n->ranges;
+	d->ranges_len = n->ranges_len;
+	d->child_addr_cells = n->addr_cells;
+	d->child_size_cells = n->size_cells;
+	d->parent_addr_cells = ac;
 	return true;
+}
+
+/* PCI address cells (PCI Bus Binding 2.2.1.1): phys.hi holds the space and flags. */
+#define PCI_ADDR_CELLS	   3u
+#define PCI_HI_SPACE_SHIFT 24
+#define PCI_HI_SPACE_MASK  3u
+#define PCI_HI_PREFETCH	   (1u << 30)
+
+int fdt_pci_ranges(const struct fdt_device *d, struct fdt_pci_range *out, int max)
+{
+	u32 pac = d->parent_addr_cells, sc = d->child_size_cells;
+	u32 entry = (PCI_ADDR_CELLS + pac + sc) * CELL_SIZE;
+
+	if (!d->ranges || d->child_addr_cells != PCI_ADDR_CELLS || pac == 0 ||
+	    pac > FDT_MAX_CELLS || sc == 0 || sc > FDT_MAX_CELLS || d->ranges_len % entry)
+		return -1;
+
+	int count = 0;
+
+	for (u32 off = 0; off < d->ranges_len; off += entry, count++) {
+		const u8 *e = d->ranges + off;
+		u32 hi = be32(e);
+
+		if (count >= max)
+			continue;
+		out[count] = (struct fdt_pci_range){
+		    .space = (hi >> PCI_HI_SPACE_SHIFT) & PCI_HI_SPACE_MASK,
+		    .prefetch = (hi & PCI_HI_PREFETCH) != 0,
+		    .pci_addr = read_cells(e + CELL_SIZE, 2),
+		    .cpu_addr = read_cells(e + PCI_ADDR_CELLS * CELL_SIZE, pac),
+		    .size = read_cells(e + (PCI_ADDR_CELLS + pac) * CELL_SIZE, sc),
+		};
+	}
+	return count;
 }
 
 int fdt_find_compatible(const void *blob, const char *compat, struct fdt_device *out, int max)
@@ -370,6 +411,9 @@ int fdt_find_compatible(const void *blob, const char *compat, struct fdt_device 
 			} else if (str_eq(pname, "interrupts")) {
 				n->irq = value;
 				n->irq_len = len;
+			} else if (str_eq(pname, "ranges")) {
+				n->ranges = value;
+				n->ranges_len = len;
 			}
 			pos = align4(pos + 2 * CELL_SIZE + len);
 			break;

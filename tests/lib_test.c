@@ -190,6 +190,35 @@ static void test_fdt(const char *path)
 	check(fdt_find_compatible(fdt_buf, "virtio", dev, 4) == 0,
 	      "FAIL fdt_find_compatible matches a prefix");
 
+	/* PCI host bridge windows (QEMU virt's), and a "ranges" one cell short. */
+	{
+		struct fdt_pci_range w[3];
+
+		check(fdt_find_compatible(fdt_buf, "pci-host-ecam-generic", dev, 1) == 1 &&
+			  dev[0].base == 0x4010000000ull && dev[0].size == 0x10000000,
+		      "FAIL fdt PCI host bridge reg");
+		check(fdt_pci_ranges(&dev[0], w, 3) == 3, "FAIL fdt_pci_ranges count");
+		check(w[0].space == FDT_PCI_SPACE_IO && !w[0].prefetch && w[0].pci_addr == 0 &&
+			  w[0].cpu_addr == 0x3eff0000 && w[0].size == 0x10000,
+		      "FAIL fdt_pci_ranges I/O window");
+		check(w[1].space == FDT_PCI_SPACE_MEM32 && !w[1].prefetch &&
+			  w[1].pci_addr == 0x10000000 && w[1].cpu_addr == 0x10000000 &&
+			  w[1].size == 0x2eff0000,
+		      "FAIL fdt_pci_ranges 32-bit memory window");
+		check(w[2].space == FDT_PCI_SPACE_MEM64 && w[2].prefetch &&
+			  w[2].pci_addr == 0x8000000000ull && w[2].cpu_addr == 0x8000000000ull &&
+			  w[2].size == 0x8000000000ull,
+		      "FAIL fdt_pci_ranges 64-bit prefetchable window");
+		check(fdt_pci_ranges(&dev[0], w, 1) == 3,
+		      "FAIL fdt_pci_ranges reports every entry even past max");
+		check(fdt_find_compatible(fdt_buf, "vendor,bad-pci", dev, 1) == 1 &&
+			  fdt_pci_ranges(&dev[0], w, 3) == -1,
+		      "FAIL fdt_pci_ranges takes a ranges that is not whole entries");
+		check(fdt_find_compatible(fdt_buf, "virtio,mmio", dev, 1) == 2 &&
+			  fdt_pci_ranges(&dev[0], w, 3) == -1,
+		      "FAIL fdt_pci_ranges takes a node without PCI address cells");
+	}
+
 	u32 len = 0;
 	u8 *seed = fdt_chosen_property(fdt_buf, "rng-seed", &len);
 

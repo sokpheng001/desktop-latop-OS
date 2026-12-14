@@ -279,17 +279,66 @@ static void gic_report(void)
  */
 #define PCI_ECAM_BUS_SHIFT 20 /* 1 MiB of configuration space per bus (PCIe 6.0, 7.2.2) */
 #define PCI_ECAM_BUSES	   256u
+#define PCI_DT_RANGES_MAX  8 /* host bridge windows read from the device tree */
 
 static struct pci_dev pci_devs[PCI_MAX_DEVICES];
 static int pci_count;
+
+/* Ranges pci_map has mapped, so a second request for one (the assignment, then the
+ * scan) succeeds without mapping it twice. */
+#define PCI_MAPPED_MAX 64
+
+static struct {
+	u64 addr, size;
+} pci_mapped[PCI_MAPPED_MAX];
+static int pci_mapped_count;
 
 static bool pci_map(u64 addr, u64 size)
 {
 	if (in_mmio(addr, size))
 		return true;
-	if (mem_in_ram(addr, 1) || mem_in_ram(addr + size - 1, 1))
+	for (int i = 0; i < pci_mapped_count; i++)
+		if (pci_mapped[i].addr == addr && pci_mapped[i].size == size)
+			return true;
+	if (pci_mapped_count == PCI_MAPPED_MAX || mem_in_ram(addr, 1) ||
+	    mem_in_ram(addr + size - 1, 1) || !vm_map_device((uptr)addr, (usize)size))
 		return false;
-	return vm_map_device((uptr)addr, (usize)size);
+	pci_mapped[pci_mapped_count].addr = addr;
+	pci_mapped[pci_mapped_count].size = size;
+	pci_mapped_count++;
+	return true;
+}
+
+/*
+ * Number the buses and place the BARs in the device tree's 32-bit memory window: the
+ * one non-prefetchable window whose PCI addresses are the CPU's, inside the device
+ * window the kernel maps. False (reported) if there is none or it is too small.
+ */
+static bool pci_assign_from_dt(const struct fdt_device *host, const struct pci_ecam *ecam)
+{
+	struct fdt_pci_range w[PCI_DT_RANGES_MAX];
+	int n = fdt_pci_ranges(host, w, PCI_DT_RANGES_MAX);
+	const struct fdt_pci_range *mem = NULL;
+	const char *why;
+
+	for (int i = 0; i < n && i < PCI_DT_RANGES_MAX; i++)
+		if (w[i].space == FDT_PCI_SPACE_MEM32 && !w[i].prefetch &&
+		    w[i].pci_addr == w[i].cpu_addr && in_mmio(w[i].cpu_addr, w[i].size))
+			mem = &w[i];
+	if (!mem) {
+		kprintf("PCI:    no 32-bit memory window in the device tree; no PCI devices\n");
+		return false;
+	}
+	int buses = pci_assign(ecam, mem->cpu_addr, mem->size, &why);
+
+	if (buses < 0) {
+		kprintf("PCI:    cannot set up the devices (%s); no PCI devices\n", why);
+		return false;
+	}
+	kprintf("PCI:    set up without firmware: %d bridge bus%s, memory window %p, %lu MiB\n",
+		buses, buses == 1 ? "" : "es", (void *)mem->cpu_addr,
+		(unsigned long)(mem->size >> 20));
+	return true;
 }
 
 static void pci_init(uptr dtb)
@@ -316,6 +365,10 @@ static void pci_init(uptr dtb)
 		ecam.base = host.base;
 		ecam.bus_start = 0;
 		ecam.bus_end = (u8)((buses > PCI_ECAM_BUSES ? PCI_ECAM_BUSES : buses) - 1);
+		/* Started without firmware (no UEFI): nobody numbered the buses or placed the
+		 * BARs, so the kernel does, in the host bridge's 32-bit memory window. */
+		if (!mem_boot_info() && !pci_assign_from_dt(&host, &ecam))
+			return;
 	} else if (have_acpi_pci) {
 		ecam.base = acpi_pci.base;
 		ecam.bus_start = acpi_pci.bus_start;

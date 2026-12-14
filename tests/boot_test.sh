@@ -76,10 +76,11 @@
 #          be reported unsupported (the other pc runs use -cpu max, where they are on)
 #   pci    pc: the normal kernel with a device behind a PCI Express root port: the
 #          scan must follow the bridge and find the device on its secondary bus.
-#          virt: the normal kernel must find the configuration space in the device tree
-#          (QEMU's high ECAM, above RAM, mapped for the scan) and list the host bridge,
-#          a root port and a device on bus 0 (without firmware nobody numbers the root
-#          port's buses; the uefi run checks the device behind it, from the MCFG)
+#          virt: the normal kernel, started without firmware, with only PCI devices,
+#          must find the configuration space in the device tree (QEMU's high ECAM,
+#          above RAM), number the root port's bus, place every BAR in the device tree's
+#          32-bit memory window, and use the disk behind the root port and the keyboard:
+#          the test disk mounted and HELLO.BIN started from it
 #   image  (pc only) the normal kernel booted from the GPT disk image (make BOARD=pc
 #          image) instead of the folder; the image must be unchanged afterwards
 #   vhd    (pc only) the same from the fixed-size VHD made for VirtualBox
@@ -357,6 +358,7 @@ for run in $RUNS; do
     pc_extra=
     virt_extra=
     virt_pci_only=
+    virt_pci_direct=
     pc_boot= # default: the ESP folder of the variant's own build (set below)
     pc_boot_fmt=raw
     pc_firmware="-drive if=pflash,format=raw,readonly=on,file=$OVMF"
@@ -373,12 +375,23 @@ for run in $RUNS; do
         ;;
     pci)
         if [ "$board" = virt ]; then
-            virt_extra=$VIRT_PCI_DEVICES
-            expect=$(printf '%s\n' "$expect" \
-                "PCI:    3 devices, configuration space at 0x0000004010000000, buses 0-255" \
+            # Only PCI devices, and no firmware: the kernel must number the root
+            # port's bus and place every BAR itself, then use the disk behind the port.
+            virt_pci_direct=1
+            expect=$(printf '%s\n' "$expect" | grep -vF -e "virtio: 32 slots" \
+                -e "Keys:   QEMU" -e "Disk:   virtio block device at 0x")
+            expect=$(printf '%s\n' "$expect" "virtio: 32 slots, 0 in use" \
+                "PCI:    set up without firmware: 1 bridge bus, memory window 0x0000000010000000, 751 MiB" \
+                "PCI:    5 devices, configuration space at 0x0000004010000000, buses 0-255" \
+                'Keys:   virtio keyboard "QEMU Virtio Keyboard" at 00:03.0, polled' \
+                "Disk:   virtio block device at 01:00.0, 131072 sectors (65536 KiB)" \
                 "PCI:    00:00.0 1b36:0008 host bridge, needs no driver" \
                 "PCI:    00:02.0 1b36:000c PCI bridge, needs no driver" \
-                "PCI:    00:03.0 1af4:1005 other, no driver" "$(first_program_expect virt)")
+                "PCI:    00:03.0 1af4:1052 other, driver virtio-input" \
+                "PCI:    00:04.0 1af4:1005 other, no driver" \
+                "PCI:    01:00.0 1af4:1042 storage, driver virtio-blk" \
+                'FS:     FAT32 volume "OS-001 TEST" on vda' \
+                "$(first_program_expect virt)") # last: the run waits for it
             forbid="(MCFG)"
         else
         # pc: a device behind a PCI Express root port (a bridge) must be found on the
@@ -1021,7 +1034,16 @@ for run in $RUNS; do
     # Raw images: QEMU follows the arm64 boot protocol and passes the Device Tree in x0.
     case "$board" in
     virt)
-        if [ -n "$virt_pci_only" ]; then
+        if [ -n "$virt_pci_direct" ]; then
+            # virt-pci: no firmware; the test disk behind a root port, a keyboard and a
+            # transitional virtio RNG on bus 0, all over PCI.
+            qemu_args="-M virt$machine_opts -cpu cortex-a72 -m 1G -nic none -kernel $build_dir/kernel8.img
+              -device pcie-root-port,id=rp1,chassis=1,bus=pcie.0,addr=0x2
+              -drive if=none,format=raw,file=$build_dir/disk.img,id=disk0
+              -device virtio-blk-pci,drive=disk0,bus=rp1,disable-legacy=on
+              -device virtio-keyboard-pci,addr=0x3 -device virtio-rng-pci,addr=0x4
+              -device ramfb"
+        elif [ -n "$virt_pci_only" ]; then
             # virt-uefipci: the ESP folder, the test disk and the keyboard over PCI.
             qemu_args="-M virt$machine_opts -cpu cortex-a72 -m 1G -nic none
               -drive if=pflash,format=raw,readonly=on,file=$UEFI_FW_AA64

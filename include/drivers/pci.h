@@ -50,6 +50,16 @@ struct pci_ecam {
  */
 int pci_scan(const struct pci_ecam *ecam, struct pci_dev *out, int max);
 
+/*
+ * For machines whose firmware set nothing up (a kernel started straight from a device
+ * tree): number every bridge's buses from bus_start and place every memory BAR inside
+ * the host bridge's 32-bit memory window [mem_base, mem_base + mem_size), whose PCI
+ * addresses must equal the CPU's. Bridges forward that memory; endpoints are left with
+ * decoding and bus mastering off for their drivers. Call before pci_scan. Returns the
+ * number of buses given to bridges, or -1 with a reason in *why.
+ */
+int pci_assign(const struct pci_ecam *ecam, u64 mem_base, u64 mem_size, const char **why);
+
 /* Read and write a 32-bit configuration register at a 4-byte aligned offset below 4096. */
 u32 pci_read32(const struct pci_dev *d, u32 offset);
 void pci_write32(const struct pci_dev *d, u32 offset, u32 value);

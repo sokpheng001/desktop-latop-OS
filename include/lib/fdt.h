@@ -28,6 +28,25 @@ struct fdt_device {
 	u32 irq[FDT_MAX_IRQ_CELLS]; /* raw cells; their meaning belongs to the interrupt controller
 				     */
 	u32 irq_cells;		    /* cells stored in irq (0 if the node has no interrupts) */
+	/* The node's "ranges" (NULL if none) and the cell sizes needed to read it. */
+	const u8 *ranges;
+	u32 ranges_len;
+	u32 child_addr_cells, child_size_cells, parent_addr_cells;
+};
+
+/*
+ * One window of a PCI host bridge (IEEE Std 1275-1994 PCI Bus Binding, 2.2.1.1, as
+ * Linux's and QEMU's device trees use it): the space from bits 25:24 of the PCI
+ * address's first cell, prefetchable from bit 30.
+ */
+#define FDT_PCI_SPACE_IO    1u
+#define FDT_PCI_SPACE_MEM32 2u
+#define FDT_PCI_SPACE_MEM64 3u
+
+struct fdt_pci_range {
+	u32 space; /* FDT_PCI_SPACE_*, or 0 for configuration space */
+	bool prefetch;
+	u64 pci_addr, cpu_addr, size;
 };
 
 /* True if blob starts with a DTB header of a version this reader understands. */
@@ -56,6 +75,14 @@ int fdt_reserved_regions(const void *blob, struct fdt_mem_region *out, int max);
  * is malformed.
  */
 int fdt_find_compatible(const void *blob, const char *compat, struct fdt_device *out, int max);
+
+/*
+ * Read the windows of a PCI host bridge found by fdt_find_compatible from its "ranges"
+ * (three PCI address cells, then the parent's address cells, then the size cells) into
+ * out (at most max). Returns how many entries the property has, which may exceed max, or
+ * -1 if it is missing, has other cell sizes, or does not divide into whole entries.
+ */
+int fdt_pci_ranges(const struct fdt_device *d, struct fdt_pci_range *out, int max);
 
 /*
  * Find the property name of the /chosen node (spec 3.6), such as "rng-seed", the random
