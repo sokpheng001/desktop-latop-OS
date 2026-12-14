@@ -721,7 +721,8 @@ for run in $RUNS; do
                         'Keys:   virtio keyboard "QEMU Virtio Keyboard" at 00:02.0, polled' \
                         "PCI:    00:01.0 1af4:1042 storage, driver virtio-blk" \
                         "PCI:    00:02.0 1af4:1052 other, driver virtio-input" \
-                        "PCI:    00:04.0 1af4:1001 storage, no driver")
+                        "PCI:    00:04.0 1af4:1001 storage, no driver" \
+                        "$(first_program_expect virt)") # last: the run waits for it
                 fi
             fi
         fi
