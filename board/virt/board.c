@@ -14,6 +14,7 @@
 #include "drivers/fw_cfg.h"
 #include "drivers/gicv2.h"
 #include "drivers/gicv3.h"
+#include "drivers/nvme.h"
 #include "drivers/pci.h"
 #include "drivers/virtio_pci.h"
 #include "drivers/pl011.h"
@@ -467,6 +468,7 @@ static void pci_init(uptr dtb)
  * the firmware assigned, mapped through pci_map (above RAM, never over it).
  */
 static struct virtio_input pci_keyboard;
+static struct nvme_disk nvme;			/* an NVMe SSD, when no virtio disk was found */
 static const char *pci_driver[PCI_MAX_DEVICES]; /* the driver using each device */
 
 static void pci_keyboard_poll(void)
@@ -496,6 +498,22 @@ static void pci_drivers(void)
 				p->bus, p->dev, p->func, (unsigned long)disk.sectors,
 				(unsigned long)(disk.sectors * VIRTIO_BLK_SECTOR_SIZE / 1024),
 				disk.read_only ? ", read-only" : "");
+		} else if (!have_disk && p->class_code == PCI_CLASS_STORAGE &&
+			   p->subclass == PCI_SUBCLASS_NVME && p->prog_if == PCI_PROGIF_NVME) {
+			if (nvme_probe(p, pci_map_bar, &nvme, &why) != 0) {
+				kprintf(
+				    "Disk:   NVMe controller %02x:%02x.%u cannot be used (%s)\n",
+				    p->bus, p->dev, p->func, why);
+				continue;
+			}
+			have_disk = true;
+			pci_driver[i] = "nvme";
+			block_register(&nvme.blk);
+			kprintf("Disk:   %s: \"%s\", %lu MiB in namespace %u, %u-byte sectors, "
+				"read-only\n",
+				nvme.name, nvme.model,
+				(unsigned long)(nvme.sectors / (1024 * 1024 / nvme.sector_size)),
+				nvme.nsid, nvme.sector_size);
 		} else if (!have_keyboard && virtio_pci_is_input(p)) {
 			if (virtio_pci_input_probe(p, pci_map_bar, &pci_keyboard, &why) != 0) {
 				kprintf("Keys:   virtio input %02x:%02x.%u not used (%s)\n", p->bus,

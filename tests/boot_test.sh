@@ -81,6 +81,9 @@
 #          above RAM), number the root port's bus, place every BAR in the device tree's
 #          32-bit memory window, and use the disk behind the root port and the keyboard:
 #          the test disk mounted and HELLO.BIN started from it
+#   nvme   pc: an NVMe SSD holding a copy of the boot image (see the case below).
+#          virt: started without firmware, the test disk on an NVMe SSD as the only
+#          disk: its BAR placed by the kernel, the disk mounted, HELLO.BIN started
 #   image  (pc only) the normal kernel booted from the GPT disk image (make BOARD=pc
 #          image) instead of the folder; the image must be unchanged afterwards
 #   vhd    (pc only) the same from the fixed-size VHD made for VirtualBox
@@ -123,7 +126,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-pci pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-pci virt-nvme pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -377,7 +380,11 @@ for run in $RUNS; do
         if [ "$board" = virt ]; then
             # Only PCI devices, and no firmware: the kernel must number the root
             # port's bus and place every BAR itself, then use the disk behind the port.
-            virt_pci_direct=1
+            # The test disk behind a root port, a keyboard and a transitional virtio
+            # RNG on bus 0.
+            virt_pci_direct="-device pcie-root-port,id=rp1,chassis=1,bus=pcie.0,addr=0x2
+              -device virtio-blk-pci,drive=disk0,bus=rp1,disable-legacy=on
+              -device virtio-keyboard-pci,addr=0x3 -device virtio-rng-pci,addr=0x4"
             expect=$(printf '%s\n' "$expect" | grep -vF -e "virtio: 32 slots" \
                 -e "Keys:   QEMU" -e "Disk:   virtio block device at 0x")
             expect=$(printf '%s\n' "$expect" "virtio: 32 slots, 0 in use" \
@@ -584,7 +591,24 @@ for run in $RUNS; do
             "Self-test: keyboard ready" "Self-test: keyboard got \"$KEYS_TEXT\" (0 dropped)")
         ;;
     nvme)
-        # pc only: an NVMe SSD (QEMU's nvme device) holding a copy of the boot disk image
+        if [ "$board" = virt ]; then
+            # virt: started without firmware, the test disk on an NVMe SSD as the only
+            # disk: the kernel must place its BAR, take it over, mount it and start
+            # HELLO.BIN from it.
+            virt_pci_direct="-device nvme,serial=OS001TEST,drive=disk0"
+            expect=$(printf '%s\n' "$expect" | grep -vF -e "virtio: 32 slots" \
+                -e "Keys:   QEMU" -e "Disk:   virtio block device at 0x" \
+                -e "131072 sectors (65536 KiB)" -e " on vda")
+            expect=$(printf '%s\n' "$expect" "virtio: 32 slots, 0 in use" \
+                "PCI:    set up without firmware: 0 bridge buses, memory window 0x0000000010000000, 751 MiB" \
+                "PCI:    2 devices, configuration space at 0x0000004010000000, buses 0-255" \
+                'Disk:   nvme0: "QEMU NVMe Ctrl", 64 MiB in namespace 1, 512-byte sectors, read-only' \
+                "PCI:    00:01.0 1b36:0010 NVMe, driver nvme" \
+                'FS:     FAT32 volume "OS-001 TEST" on nvme0' \
+                "Exec:   starting HELLO.BIN from nvme0" "$HELLO_BIN_LINE" \
+                "Shell:  type help for the commands" "$SHELL_PROMPT") # last: waited for
+        else
+        # pc: an NVMe SSD (QEMU's nvme device) holding a copy of the boot disk image
         # (make BOARD=pc image) must be reset, identified and read: its GPT checked and the
         # FAT32 volume in its partition mounted. The copy must stay unchanged:
         # OVMF gets a variable store of its own (without one it keeps its variables in a
@@ -610,6 +634,7 @@ for run in $RUNS; do
             "Part:   nvme0: GPT with 1 partition" \
             "FS:     FAT32 volume \"OS-001 BOOT\" on nvme0p1" \
             "Self-test: NVMe nvme0 reads OK, bad requests and writes refused")
+        fi
         ;;
     image | vhd)
         # pc only: OVMF must boot the loader from the GPT disk image (make BOARD=pc image),
@@ -1037,14 +1062,10 @@ for run in $RUNS; do
     case "$board" in
     virt)
         if [ -n "$virt_pci_direct" ]; then
-            # virt-pci: no firmware; the test disk behind a root port, a keyboard and a
-            # transitional virtio RNG on bus 0, all over PCI.
+            # virt-pci, virt-nvme: no firmware, only PCI devices ($virt_pci_direct).
             qemu_args="-M virt$machine_opts -cpu cortex-a72 -m 1G -nic none -kernel $build_dir/kernel8.img
-              -device pcie-root-port,id=rp1,chassis=1,bus=pcie.0,addr=0x2
               -drive if=none,format=raw,file=$build_dir/disk.img,id=disk0
-              -device virtio-blk-pci,drive=disk0,bus=rp1,disable-legacy=on
-              -device virtio-keyboard-pci,addr=0x3 -device virtio-rng-pci,addr=0x4
-              -device ramfb"
+              $virt_pci_direct -device ramfb"
         elif [ -n "$virt_pci_only" ]; then
             # virt-uefipci: the ESP folder, the test disk and the keyboard over PCI.
             qemu_args="-M virt$machine_opts -cpu cortex-a72 -m 1G -nic none
@@ -1151,7 +1172,7 @@ f.seek(n); b = f.read(1); f.seek(n); f.write(bytes([b[0] ^ 1]))' "$refused/OS001
         stick2_img=$nvme_img
         stick_sum=$(cat "$stick_img" "$stick2_img" | head -c 134217728 | cksum)
     fi
-    if [ "$variant" = nvme ]; then
+    if [ "$variant" = nvme ] && [ "$board" = pc ]; then
         cp "$build_dir/os001-pc.img" "$nvme_img"
         nvme_sum=$(cksum < "$nvme_img")
     fi
