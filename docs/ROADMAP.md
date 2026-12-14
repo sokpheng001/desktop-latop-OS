@@ -155,7 +155,7 @@ machines on Apple Silicon Macs have, finding its hardware through ACPI.
 - [x] UEFI on AArch64, part 5b3: BARs the firmware assigned checked against the host bridge's windows (the device tree's `ranges`, or the ACPI host bridge's `_CRS`) before a driver maps them
 - [x] UEFI on AArch64, part 5c1: the PC's NVMe driver on AArch64, with a boot run
 - [x] UEFI on AArch64, part 5c2: the PC's xHCI driver (USB keyboard, mouse, stick) on AArch64, with a boot run
-- [ ] UEFI on AArch64, part 5c3: the PC's AHCI (SATA) driver on AArch64, with a boot run
+- [x] UEFI on AArch64, part 5c3: the PC's AHCI (SATA) driver on AArch64, with a boot run
 - [ ] UEFI on AArch64, part 5d: a bootable AArch64 disk image (GPT, EFI system partition with `BOOTAA64.EFI` and the signed kernel), booted from a plain disk in QEMU with edk2
 - [ ] Virtual machines on Apple Silicon Macs (UTM, Parallels)
 - [ ] ARM laptops (for example Snapdragon X)

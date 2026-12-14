@@ -300,7 +300,7 @@ static bool port_init(struct ahci_disk *d, uptr hba, u32 p, bool dma64)
 {
 	uptr port = hba + HBA_PORT_BASE + p * HBA_PORT_SIZE;
 
-	if ((rd(port, PX_SSTS) & SSTS_DET_MASK) != SSTS_DET_PRESENT || rd(port, PX_SIG) != SIG_ATA)
+	if ((rd(port, PX_SSTS) & SSTS_DET_MASK) != SSTS_DET_PRESENT)
 		return false;
 	*d = (struct ahci_disk){.port = port, .dma64 = dma64};
 	if (!port_stop(port))
@@ -328,6 +328,14 @@ static bool port_init(struct ahci_disk *d, uptr hba, u32 p, bool dma64)
 	wr(port, PX_IS, ALL_BITS);
 	wr(port, PX_CMD, rd(port, PX_CMD) | CMD_SUD | CMD_POD | CMD_FRE);
 	if (!wait_reg(port, PX_TFD, TFD_BSY | TFD_DRQ, 0, READY_MS))
+		return port_release(d);
+	/*
+	 * Only now is the signature known: the HBA takes it from the device's first D2H
+	 * Register FIS, which needs FIS receive on (10.3.1). Firmware has usually done this
+	 * already, but a kernel started without firmware has not. A disk only, not ATAPI or
+	 * a port multiplier.
+	 */
+	if (rd(port, PX_SIG) != SIG_ATA)
 		return port_release(d);
 	wr(port, PX_CMD, rd(port, PX_CMD) | CMD_ST);
 

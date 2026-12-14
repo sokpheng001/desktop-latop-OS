@@ -81,6 +81,8 @@
 #          above RAM), number the root port's bus, place every BAR in the device tree's
 #          32-bit memory window, and use the disk behind the root port and the keyboard:
 #          the test disk mounted and HELLO.BIN started from it
+#   sata   (virt only) started without firmware, an AHCI controller with an empty CD
+#          drive and the test disk: the CD skipped by its signature, the disk mounted
 #   usbkbd pc: two USB keyboards, no PS/2 (see the case below). virt: started without
 #          firmware, a USB keyboard and the test disk as a USB stick on an xHCI
 #          controller: the stick mounted, and a typed line must come back exactly
@@ -129,7 +131,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-pci virt-nvme virt-usbkbd pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-pci virt-nvme virt-usbkbd virt-sata pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -551,6 +553,23 @@ for run in $RUNS; do
             "Self-test: pointer ready at 640,400" \
             "Self-test: pointer press 1 at 710,470, buttons 1" \
             "Self-test: pointer press 2 at 0,470, buttons 2" "Self-test: pointer done")
+        ;;
+    sata)
+        # virt only: started without firmware, an AHCI controller with an empty CD drive
+        # on port 0 and the test disk on port 1 (the only disk): the CD must be skipped by
+        # its signature, which the controller reports only once FIS receive is on, and
+        # the disk mounted and HELLO.BIN started from it.
+        virt_pci_direct="-device ich9-ahci,id=ahci -device ide-cd,bus=ahci.0
+              -device ide-hd,drive=disk0,bus=ahci.1"
+        expect=$(printf '%s\n' "$expect" | grep -vF -e "virtio: 32 slots" \
+            -e "Keys:   QEMU" -e "Disk:   virtio block device at 0x" \
+            -e "131072 sectors (65536 KiB)" -e " on vda")
+        expect=$(printf '%s\n' "$expect" "virtio: 32 slots, 0 in use" \
+            'Disk:   ahci0: "QEMU HARDDISK", 64 MiB, read-only' \
+            "PCI:    00:01.0 8086:2922 SATA (AHCI), driver ahci" \
+            'FS:     FAT32 volume "OS-001 TEST" on ahci0' \
+            "Exec:   starting HELLO.BIN from ahci0" "$HELLO_BIN_LINE" \
+            "Shell:  type help for the commands" "$SHELL_PROMPT") # last: waited for
         ;;
     usbkbd)
         if [ "$board" = virt ]; then

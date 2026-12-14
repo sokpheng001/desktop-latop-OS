@@ -14,6 +14,7 @@
 #include "drivers/fw_cfg.h"
 #include "drivers/gicv2.h"
 #include "drivers/gicv3.h"
+#include "drivers/ahci.h"
 #include "drivers/nvme.h"
 #include "drivers/pci.h"
 #include "drivers/virtio_pci.h"
@@ -470,6 +471,7 @@ static void pci_init(uptr dtb)
  */
 static struct virtio_input pci_keyboard;
 static struct nvme_disk nvme;			/* an NVMe SSD, when no virtio disk was found */
+static struct ahci_disk sata;			/* a SATA disk, the same */
 static const char *pci_driver[PCI_MAX_DEVICES]; /* the driver using each device */
 
 /* A USB (xHCI) controller: its keyboards and mice, polled on every tick, and a USB
@@ -598,6 +600,19 @@ static void pci_drivers(void)
 				nvme.name, nvme.model,
 				(unsigned long)(nvme.sectors / (1024 * 1024 / nvme.sector_size)),
 				nvme.nsid, nvme.sector_size);
+		} else if (!have_disk && p->class_code == PCI_CLASS_STORAGE &&
+			   p->subclass == PCI_SUBCLASS_SATA && p->prog_if == PCI_PROGIF_AHCI) {
+			/* The first disk on the controller (the PC takes them all). */
+			if (ahci_probe(p, pci_map_bar, &sata, 1) < 1) {
+				kprintf("Disk:   AHCI controller %02x:%02x.%u: no usable disk\n",
+					p->bus, p->dev, p->func);
+				continue;
+			}
+			have_disk = true;
+			pci_driver[i] = "ahci";
+			block_register(&sata.blk);
+			kprintf("Disk:   %s: \"%s\", %lu MiB, read-only\n", sata.name, sata.model,
+				(unsigned long)(sata.blk.sectors / (1024 * 1024 / 512)));
 		} else if (!have_usb && p->class_code == PCI_CLASS_SERIAL_BUS &&
 			   p->subclass == PCI_SUBCLASS_USB && p->prog_if == PCI_PROGIF_XHCI) {
 			usb_init(p);
