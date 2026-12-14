@@ -17,6 +17,7 @@
 #include "drivers/nvme.h"
 #include "drivers/pci.h"
 #include "drivers/virtio_pci.h"
+#include "drivers/xhci.h"
 #include "drivers/pl011.h"
 #include "drivers/ramfb.h"
 #include "drivers/virtio.h"
@@ -471,9 +472,92 @@ static struct virtio_input pci_keyboard;
 static struct nvme_disk nvme;			/* an NVMe SSD, when no virtio disk was found */
 static const char *pci_driver[PCI_MAX_DEVICES]; /* the driver using each device */
 
-static void pci_keyboard_poll(void)
+/* A USB (xHCI) controller: its keyboards and mice, polled on every tick, and a USB
+ * stick as the disk when no other disk was found. */
+static struct xhci usb;
+static bool have_usb, have_pci_keyboard;
+static struct xhci_device *stick;
+
+static int stick_read(void *ctx, u64 sector, void *buf, u32 count)
 {
-	virtio_input_poll(&pci_keyboard);
+	(void)ctx;
+	return xhci_msc_read(&usb, stick, sector, buf, count);
+}
+
+static int stick_write(void *ctx, u64 sector, const void *buf, u32 count)
+{
+	(void)ctx;
+	(void)sector;
+	(void)buf;
+	(void)count;
+	return -1; /* read-only */
+}
+
+static struct block_dev stick_dev = {
+    .name = "usb0",
+    .read_only = true,
+    .read = stick_read,
+    .write = stick_write,
+};
+
+static void pci_poll(void)
+{
+	if (have_pci_keyboard)
+		virtio_input_poll(&pci_keyboard);
+	if (have_usb)
+		xhci_poll(&usb);
+}
+
+static const char *usb_speed(enum xhci_speed sp)
+{
+	return sp == XHCI_SPEED_LOW    ? "low"
+	       : sp == XHCI_SPEED_FULL ? "full"
+	       : sp == XHCI_SPEED_HIGH ? "high"
+				       : "super";
+}
+
+/* Take over the xHCI controller p, set up its devices and report them. */
+static void usb_init(const struct pci_dev *p)
+{
+	const char *why;
+
+	if (xhci_probe(p, pci_map_bar, &usb, &why) != 0) {
+		kprintf("USB:    xHCI controller %02x:%02x.%u cannot be used (%s)\n", p->bus,
+			p->dev, p->func, why);
+		return;
+	}
+	have_usb = true;
+
+	u32 found = xhci_enumerate(&usb), connected = 0;
+
+	for (u32 port = 1; port <= usb.max_ports; port++)
+		connected += xhci_port_speed(&usb, port) != XHCI_SPEED_NONE;
+	kprintf("USB:    xHCI %x.%x at %02x:%02x.%u, %u ports, %u slots; %u of %u devices set up\n",
+		usb.version >> 8, (usb.version >> 4) & 0xfu, p->bus, p->dev, p->func, usb.max_ports,
+		usb.max_slots, found, connected);
+	for (u32 k = 0; k < found; k++) {
+		struct xhci_device *d = &usb.devices[k];
+
+		kprintf("USB:    port %u, %s speed: %04x:%04x%s\n", d->port, usb_speed(d->speed),
+			d->vendor, d->product,
+			d->keyboard  ? ", keyboard"
+			: d->mouse   ? ", mouse"
+			: d->storage ? ", storage"
+				     : "");
+		if (d->keyboard)
+			have_keyboard = true;
+		if (d->storage && !have_disk) {
+			stick = d;
+			have_disk = true;
+			stick_dev.sectors = d->msc_blocks;
+			stick_dev.sector_size = d->msc_block_size;
+			block_register(&stick_dev);
+			kprintf("Disk:   usb0: \"%s %s\", %lu MiB in %u-byte blocks, read-only\n",
+				d->msc_id.vendor, d->msc_id.product,
+				(unsigned long)(d->msc_blocks * d->msc_block_size >> 20),
+				d->msc_block_size);
+		}
+	}
 }
 
 static void pci_drivers(void)
@@ -514,6 +598,11 @@ static void pci_drivers(void)
 				nvme.name, nvme.model,
 				(unsigned long)(nvme.sectors / (1024 * 1024 / nvme.sector_size)),
 				nvme.nsid, nvme.sector_size);
+		} else if (!have_usb && p->class_code == PCI_CLASS_SERIAL_BUS &&
+			   p->subclass == PCI_SUBCLASS_USB && p->prog_if == PCI_PROGIF_XHCI) {
+			usb_init(p);
+			if (have_usb)
+				pci_driver[i] = "xhci";
 		} else if (!have_keyboard && virtio_pci_is_input(p)) {
 			if (virtio_pci_input_probe(p, pci_map_bar, &pci_keyboard, &why) != 0) {
 				kprintf("Keys:   virtio input %02x:%02x.%u not used (%s)\n", p->bus,
@@ -521,12 +610,14 @@ static void pci_drivers(void)
 				continue;
 			}
 			have_keyboard = true;
+			have_pci_keyboard = true;
 			pci_driver[i] = "virtio-input";
-			time_set_poll(pci_keyboard_poll);
 			kprintf("Keys:   virtio keyboard \"%s\" at %02x:%02x.%u, polled\n",
 				pci_keyboard.name, p->bus, p->dev, p->func);
 		}
 	}
+	if (have_usb || have_pci_keyboard)
+		time_set_poll(pci_poll);
 }
 
 /* Every PCI device and what uses it. */

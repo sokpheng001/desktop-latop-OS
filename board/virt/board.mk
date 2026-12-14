@@ -4,4 +4,4 @@
 #
 # Drivers built into the virt board image.
 
-DRIVERS := pl011 gicv2 gicv3 arm_gtimer virtio virtio_pci nvme fw_cfg ramfb pci
+DRIVERS := pl011 gicv2 gicv3 arm_gtimer virtio virtio_pci nvme xhci usb fw_cfg ramfb pci

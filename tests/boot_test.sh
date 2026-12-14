@@ -81,6 +81,9 @@
 #          above RAM), number the root port's bus, place every BAR in the device tree's
 #          32-bit memory window, and use the disk behind the root port and the keyboard:
 #          the test disk mounted and HELLO.BIN started from it
+#   usbkbd pc: two USB keyboards, no PS/2 (see the case below). virt: started without
+#          firmware, a USB keyboard and the test disk as a USB stick on an xHCI
+#          controller: the stick mounted, and a typed line must come back exactly
 #   nvme   pc: an NVMe SSD holding a copy of the boot image (see the case below).
 #          virt: started without firmware, the test disk on an NVMe SSD as the only
 #          disk: its BAR placed by the kernel, the disk mounted, HELLO.BIN started
@@ -126,7 +129,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-pci virt-nvme pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-pci virt-nvme virt-usbkbd pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -550,7 +553,31 @@ for run in $RUNS; do
             "Self-test: pointer press 2 at 0,470, buttons 2" "Self-test: pointer done")
         ;;
     usbkbd)
-        # pc only: the keyboard self-test kernel on a PC without PS/2 (QEMU's i8042=off)
+        if [ "$board" = virt ]; then
+            # virt: started without firmware, with an xHCI controller holding a USB
+            # keyboard and the test disk as a USB stick (the only disk): the kernel must
+            # place the controller's BAR, set both up, mount the stick, and a typed line
+            # must come back exactly through the keyboard's boot reports.
+            type_when="Self-test: keyboard ready"
+            type_text="$KEYS_TEXT\n"
+            type_device=slow
+            make_args="$make_args KERNEL_TEST=keyboard"
+            build_dir="build/$board-test-keyboard"
+            virt_pci_direct="-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
+              -device usb-storage,bus=xhci.0,drive=disk0"
+            expect=$(printf '%s\n' "$expect" | grep -vF -e "virtio: 32 slots" \
+                -e "Keys:   QEMU" -e "Disk:   virtio block device at 0x" \
+                -e "131072 sectors (65536 KiB)" -e " on vda")
+            expect=$(printf '%s\n' "$expect" "virtio: 32 slots, 0 in use" \
+                "USB:    xHCI 1.0 at 00:01.0, 8 ports, 64 slots; 2 of 2 devices set up" \
+                "USB:    port 2, super speed: 46f4:0001, storage" \
+                'Disk:   usb0: "QEMU QEMU HARDDISK", 64 MiB in 512-byte blocks, read-only' \
+                "USB:    port 5, high speed: 0627:0001, keyboard" \
+                "PCI:    00:01.0 1b36:000d USB, driver xhci" \
+                'FS:     FAT32 volume "OS-001 TEST" on usb0' \
+                "Self-test: keyboard ready" "Self-test: keyboard got \"$KEYS_TEXT\" (0 dropped)")
+        else
+        # pc: the keyboard self-test kernel on a PC without PS/2 (QEMU's i8042=off)
         # and with two USB keyboards (high and full speed): a typed line must come back
         # exactly, through boot reports polled on the timer tick. QEMU sends keys to the
         # keyboard added last, the full-speed one; typed with pauses between changes so
@@ -569,6 +596,7 @@ for run in $RUNS; do
             "USB:    port 6, full speed: 0627:0001, USB 2.00, class 00/00/00, keyboard" \
             "Keys:   no PS/2 keyboard controller" \
             "Self-test: keyboard ready" "Self-test: keyboard got \"$KEYS_TEXT\" (0 dropped)")
+        fi
         ;;
     virtkbd)
         # pc only: the keyboard self-test kernel on a PC without PS/2 (QEMU's i8042=off)
