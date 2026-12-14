@@ -62,6 +62,9 @@
 #          up to the shell; the page allocator must take its RAM from that map (900 MiB
 #          or more free) and keep memory for the firmware (more than 0 KiB)
 #   uefigic3 (virt only) as uefi on a GICv3 machine: the GICv3 from the MADT
+#   uefipci (virt only) as uefi with the disk and keyboard as virtio over PCI only:
+#          both must be found and used through their firmware-assigned BARs above
+#          512 GB (48-bit address space), and HELLO.BIN started from that disk
 #   uefibad (virt only) the same with one bit of KERNEL.ELF changed: refused
 #   gic3   (virt only) the normal boot on a GICv3 machine, entered at EL2
 #   irqgic3 (virt only) the irq self-test below on a GICv3 machine
@@ -119,7 +122,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-pci pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefidt virt-uefibad virt-uefigic3 virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-pci pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -353,6 +356,7 @@ for run in $RUNS; do
     machine_opts=
     pc_extra=
     virt_extra=
+    virt_pci_only=
     pc_boot= # default: the ESP folder of the variant's own build (set below)
     pc_boot_fmt=raw
     pc_firmware="-drive if=pflash,format=raw,readonly=on,file=$OVMF"
@@ -622,7 +626,7 @@ for run in $RUNS; do
             "Exec:   starting HELLO.BIN from ahci0p1" "$HELLO_BIN_LINE" \
             "Shell:  type help for the commands" "$SHELL_PROMPT")
         ;;
-    uefi | uefidt | uefibad | uefigic3)
+    uefi | uefidt | uefibad | uefigic3 | uefipci)
         # virt only: the AArch64 UEFI loader on edk2; only uefidt starts the kernel.
         # (edk2's vendor string varies: "EDK II" from Homebrew, "Debian distribution of
         # EDK II".)
@@ -701,6 +705,24 @@ for run in $RUNS; do
                     "virtio: 32 slots, 2 in use (DSDT)" "Keys:   QEMU Virtio Keyboard at 0x" \
                     "Disk:   virtio block device at 0x" "131072 sectors (65536 KiB)" \
                     'FS:     FAT32 volume "OS-001 TEST" on vda' "$(first_program_expect virt)")
+                if [ "$variant" = uefipci ]; then
+                    # Only PCI devices: the disk and the keyboard as virtio over PCI,
+                    # their registers in the 64-bit windows the firmware put above
+                    # 512 GB, so the 48-bit address space must reach them.
+                    virt_extra=
+                    virt_pci_only=1
+                    expect=$(printf '%s\n' "$expect" | grep -vF -e "PCI:    " \
+                        -e "virtio: 32 slots" -e "Keys:   QEMU" -e "Disk:   virtio block device at 0x")
+                    expect=$(printf '%s\n' "$expect" \
+                        "PCI:    4 devices, configuration space at 0x0000004010000000, buses 0-255 (MCFG)" \
+                        "MMU:    on, caches on, W^X, 48-bit identity map" \
+                        "virtio: 32 slots, 0 in use (DSDT)" \
+                        "Disk:   virtio block device at 00:01.0, 131072 sectors (65536 KiB)" \
+                        'Keys:   virtio keyboard "QEMU Virtio Keyboard" at 00:02.0, polled' \
+                        "PCI:    00:01.0 1af4:1042 storage, driver virtio-blk" \
+                        "PCI:    00:02.0 1af4:1052 other, driver virtio-input" \
+                        "PCI:    00:04.0 1af4:1001 storage, no driver")
+                fi
             fi
         fi
         ;;
@@ -998,7 +1020,16 @@ for run in $RUNS; do
     # Raw images: QEMU follows the arm64 boot protocol and passes the Device Tree in x0.
     case "$board" in
     virt)
-        if [ -n "$uefi_aa64" ]; then
+        if [ -n "$virt_pci_only" ]; then
+            # virt-uefipci: the ESP folder, the test disk and the keyboard over PCI.
+            qemu_args="-M virt$machine_opts -cpu cortex-a72 -m 1G -nic none
+              -drive if=pflash,format=raw,readonly=on,file=$UEFI_FW_AA64
+              -drive if=none,format=raw,file=fat:rw:$uefi_esp,id=esp
+              -device virtio-blk-pci,drive=esp,addr=0x4,bootindex=0
+              -drive if=none,format=raw,file=build/virt/disk.img,id=disk0
+              -device virtio-blk-pci,drive=disk0,addr=0x1,disable-legacy=on
+              -device virtio-keyboard-pci,addr=0x2 -device ramfb"
+        elif [ -n "$uefi_aa64" ]; then
             # The kernel's devices too, as the plain virt run (uefidt starts the kernel).
             qemu_args="-M virt$machine_opts -cpu cortex-a72 -m 1G -nic none
               -drive if=pflash,format=raw,readonly=on,file=$UEFI_FW_AA64
@@ -1208,7 +1239,8 @@ f.seek(n); b = f.read(1); f.seek(n); f.write(bytes([b[0] ^ 1]))' "$refused/OS001
             missing=${missing#"${missing%%[![:space:]]*}"}
         fi
     fi
-    if [ "$run" = virt-uefidt ] || [ "$run" = virt-uefi ] || [ "$run" = virt-uefigic3 ]; then
+    if [ "$run" = virt-uefidt ] || [ "$run" = virt-uefi ] || [ "$run" = virt-uefigic3 ] ||
+        [ "$run" = virt-uefipci ]; then
         # ...and the UEFI memory map: the firmware's runtime memory kept, and nearly all
         # of the RAM free (900 MiB = 230400 pages).
         kept=$(tr -d '\r' < "$log" | sed -n 's/.* \([0-9]*\) KiB kept for the firmware.*/\1/p' | head -n 1)

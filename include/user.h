@@ -22,10 +22,10 @@
  * Another program's pages are simply not in its page tables.
  */
 #if defined(__aarch64__)
-/* The top 1 GB of the AArch64 kernel's 39-bit space (arch/aarch64/mmu.c): above the RAM
- * and devices of the ARM boards, including QEMU virt's PCI Express configuration space
- * at 0x4010000000. The kernel never maps anything of its own there. */
-#define USER_BASE 0x7fc0000000ul
+/* The top 1 GB of the AArch64 kernel's 48-bit space (arch/aarch64/mmu.c), in a 512 GB
+ * level 0 entry the kernel never maps anything of its own in: far above the RAM and
+ * devices of the ARM boards, including QEMU virt's PCI Express windows. */
+#define USER_BASE 0xffffc0000000ul
 #else
 #define USER_BASE 0x4000000000ul /* 256 GB: above RAM and devices on every board */
 #endif

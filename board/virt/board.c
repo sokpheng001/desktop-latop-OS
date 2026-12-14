@@ -15,6 +15,7 @@
 #include "drivers/gicv2.h"
 #include "drivers/gicv3.h"
 #include "drivers/pci.h"
+#include "drivers/virtio_pci.h"
 #include "drivers/pl011.h"
 #include "drivers/ramfb.h"
 #include "drivers/virtio.h"
@@ -24,6 +25,7 @@
 #include "lib/fdt.h"
 #include "lib/kprintf.h"
 #include "mem.h"
+#include "time.h"
 #include "vm.h"
 
 #define CONSOLE_BAUD 115200u
@@ -279,6 +281,7 @@ static void gic_report(void)
 #define PCI_ECAM_BUSES	   256u
 
 static struct pci_dev pci_devs[PCI_MAX_DEVICES];
+static int pci_count;
 
 static bool pci_map(u64 addr, u64 size)
 {
@@ -332,13 +335,71 @@ static void pci_init(uptr dtb)
 	}
 	kprintf("PCI:    %d device%s, configuration space at %p, buses %u-%u%s\n", n,
 		n == 1 ? "" : "s", (void *)ecam.base, ecam.bus_start, ecam.bus_end, from);
-	/* No PCI drivers on this board yet: bridges need none, the rest are listed. */
-	for (int i = 0; i < n; i++) {
-		const struct pci_dev *d = &pci_devs[i];
+	pci_count = n;
+}
 
-		kprintf("PCI:    %02x:%02x.%u %04x:%04x %s, %s\n", d->bus, d->dev, d->func,
-			d->vendor, d->device, pci_class_name(d),
-			d->class_code == PCI_CLASS_BRIDGE ? "needs no driver" : "no driver");
+/*
+ * virtio over PCI (the PC's transport, drivers/virtio_pci/): a disk if no virtio-mmio
+ * one was found, and a keyboard, polled on every tick. Their registers lie in the BARs
+ * the firmware assigned, mapped through pci_map (above RAM, never over it).
+ */
+static struct virtio_input pci_keyboard;
+static const char *pci_driver[PCI_MAX_DEVICES]; /* the driver using each device */
+
+static void pci_keyboard_poll(void)
+{
+	virtio_input_poll(&pci_keyboard);
+}
+
+static void pci_drivers(void)
+{
+	for (int i = 0; i < pci_count; i++) {
+		const struct pci_dev *p = &pci_devs[i];
+		const char *why;
+
+		if (!have_disk && virtio_pci_is_blk(p)) {
+			if (virtio_pci_blk_probe(p, pci_map, &disk, &why) != 0) {
+				kprintf("Disk:   virtio disk %02x:%02x.%u cannot be used (%s)\n",
+					p->bus, p->dev, p->func, why);
+				continue;
+			}
+			have_disk = true;
+			pci_driver[i] = "virtio-blk";
+			disk_dev.sectors = disk.sectors;
+			disk_dev.read_only = disk.read_only;
+			block_register(&disk_dev);
+			kprintf("Disk:   virtio block device at %02x:%02x.%u, %lu sectors (%lu "
+				"KiB)%s\n",
+				p->bus, p->dev, p->func, (unsigned long)disk.sectors,
+				(unsigned long)(disk.sectors * VIRTIO_BLK_SECTOR_SIZE / 1024),
+				disk.read_only ? ", read-only" : "");
+		} else if (!have_keyboard && virtio_pci_is_input(p)) {
+			if (virtio_pci_input_probe(p, pci_map, &pci_keyboard, &why) != 0) {
+				kprintf("Keys:   virtio input %02x:%02x.%u not used (%s)\n", p->bus,
+					p->dev, p->func, why);
+				continue;
+			}
+			have_keyboard = true;
+			pci_driver[i] = "virtio-input";
+			time_set_poll(pci_keyboard_poll);
+			kprintf("Keys:   virtio keyboard \"%s\" at %02x:%02x.%u, polled\n",
+				pci_keyboard.name, p->bus, p->dev, p->func);
+		}
+	}
+}
+
+/* Every PCI device and what uses it. */
+static void pci_report(void)
+{
+	for (int i = 0; i < pci_count; i++) {
+		const struct pci_dev *d = &pci_devs[i];
+		const char *use = pci_driver[i]			      ? pci_driver[i]
+				  : d->class_code == PCI_CLASS_BRIDGE ? "needs no driver"
+								      : "no driver";
+
+		kprintf("PCI:    %02x:%02x.%u %04x:%04x %s, %s%s\n", d->bus, d->dev, d->func,
+			d->vendor, d->device, pci_class_name(d), pci_driver[i] ? "driver " : "",
+			use);
 	}
 }
 
@@ -415,6 +476,8 @@ void hal_devices_init(uptr dtb)
 		}
 	}
 	kprintf("virtio: %d slots, %d in use%s\n", n, used, from);
+	pci_drivers();
+	pci_report();
 	if (!have_disk)
 		kprintf("Disk:   none\n");
 	if (!have_keyboard)

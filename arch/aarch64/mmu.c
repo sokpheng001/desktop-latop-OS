@@ -7,9 +7,11 @@
  * the Arm Architecture Reference Manual for A-profile (Arm DDI 0487), chapter D8
  * "The AArch64 Virtual Memory System Architecture".
  *
- * Layout: 4 KB granule, 39-bit virtual addresses (T0SZ = 25), so a walk starts at
- * level 1 and has three levels: level 1 entries cover 1 GB, level 2 entries 2 MB,
- * level 3 entries 4 KB (D8.2, "Translation granule" and "starting level"). Ranges are
+ * Layout: 4 KB granule, 48-bit virtual addresses (T0SZ = 16), so a walk starts at
+ * level 0 and has four levels: level 0 entries cover 512 GB, level 1 entries 1 GB,
+ * level 2 entries 2 MB, level 3 entries 4 KB (D8.2, "Translation granule" and
+ * "starting level"). 48 bits reach devices that firmware places above 512 GB, such as
+ * the 64-bit PCI Express windows of QEMU virt (0x8000000000) and of ARM PCs. Ranges are
  * mapped with the largest block that fits, which keeps the tables and the TLB
  * footprint small (the superpage argument of Navarro et al., "Practical, transparent
  * operating system support for superpages", OSDI 2002).
@@ -20,9 +22,10 @@
 #include "pmm.h"
 #include "user.h"
 
-#define VA_BITS	       39u
+#define VA_BITS	       48u
 #define ENTRIES	       512u /* 4 KB table / 8-byte descriptors */
-#define LEVEL_FIRST    1
+#define LEVEL_FIRST    0
+#define LEVEL_BLOCK    1 /* level 0 entries cannot be blocks with a 4 KB granule */
 #define LEVEL_LAST     3
 #define L3_SHIFT       12u /* bits translated per level: 9, from 4 KB upwards */
 #define BITS_PER_LEVEL 9u
@@ -129,18 +132,22 @@ static u64 *walk_l3(u64 *table, u64 va)
 }
 
 /*
- * The user region is one level 1 entry that every address space fills with its own
- * table (arch_mmu_space_create), so the kernel must never map anything there: a kernel
- * table at that entry would be shared by every program's pages.
+ * The user region lies in a level 0 entry (512 GB) of its own, which every address
+ * space fills with its own tables (arch_mmu_space_create). The kernel must never map
+ * anything in that whole entry: a kernel table there would be shared by every program's
+ * pages, and a kernel mapping beside the region would vanish while a program runs.
  */
-#define USER_L1_INDEX ((USER_BASE >> 30) % ENTRIES)
+#define USER_SLOT_SHIFT 39u /* level 0 entry size */
+#define USER_SLOT_BASE	(USER_BASE & ~((1ul << USER_SLOT_SHIFT) - 1))
+#define USER_SLOT_END	(USER_SLOT_BASE + (1ul << USER_SLOT_SHIFT))
+#define USER_L0_INDEX	((USER_BASE >> USER_SLOT_SHIFT) % ENTRIES)
 STATIC_ASSERT(USER_SIZE == (1ul << 30) && (USER_BASE & (USER_SIZE - 1)) == 0 &&
-		  USER_BASE + USER_SIZE <= (1ul << VA_BITS),
-	      "the user region must be exactly one level 1 entry of the 39-bit space");
+		  USER_BASE + USER_SIZE <= USER_SLOT_END && USER_SLOT_END <= (1ul << VA_BITS),
+	      "the user region must be one 1 GB entry inside one level 0 entry");
 
-static bool in_user_region(u64 start, u64 end)
+static bool in_user_slot(u64 start, u64 end)
 {
-	return start < USER_BASE + USER_SIZE && end > USER_BASE;
+	return start < USER_SLOT_END && end > USER_SLOT_BASE;
 }
 
 static bool map_range(u64 base, u64 size, u64 attrs)
@@ -149,11 +156,11 @@ static bool map_range(u64 base, u64 size, u64 attrs)
 	u64 va = base & ~(page - 1);
 	u64 end = (base + size + page - 1) & ~(page - 1);
 
-	if (size == 0 || end > (1ul << VA_BITS) || end < va || in_user_region(va, end))
+	if (size == 0 || end > (1ul << VA_BITS) || end < va || in_user_slot(va, end))
 		return false;
 
 	while (va < end) {
-		int level = LEVEL_FIRST;
+		int level = LEVEL_BLOCK;
 
 		/* Largest block whose alignment and size fit what is left. */
 		while (level < LEVEL_LAST) {
@@ -320,7 +327,7 @@ uptr arch_mmu_space_create(u32 asid)
 	 * The user region starts empty: its tables are this space's own. */
 	for (unsigned int i = 0; i < ENTRIES; i++)
 		t[i] = root[i];
-	t[USER_L1_INDEX] = 0;
+	t[USER_L0_INDEX] = 0;
 	spaces_live++;
 	return (uptr)t | ((uptr)asid << TTBR_ASID_SHIFT);
 }

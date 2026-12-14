@@ -50,7 +50,7 @@ static void selftest_irq_handler(u32 irq, void *ctx)
 
 #if defined(KERNEL_TEST_ABORT)
 /*
- * Inside the 39-bit address space but in no RAM or device range on any board, so with
+ * Inside the 48-bit address space but in no RAM or device range on any board, so with
  * the MMU on it has no level 1 entry: a load must end in a translation fault at level 1.
  */
 #define SELFTEST_UNMAPPED_ADDR 0x7f00000000ul
