@@ -38,12 +38,6 @@
 #define INTI_TRIGGER_MASK  0xcu
 #define INTI_LEVEL	   0xcu
 
-/* MCFG: header, 8 reserved bytes, then one 16-byte entry per PCI segment's range of
- * buses: base address (u64), segment (u16), start and end bus (u8 each), reserved. */
-#define MCFG_FIXED_LENGTH 44u
-#define MCFG_ENTRY_LENGTH 16u
-#define ECAM_BUS_SHIFT	  20 /* each bus has 1 MiB of configuration space */
-
 /* FADT field offsets (5.2.9, Table 5.9) and the table length each needs. */
 #define FADT_DSDT	     40
 #define FADT_SMI_CMD	     48
@@ -140,27 +134,17 @@ static void read_madt(const struct acpi_sdt_header *madt, struct acpi_info *info
 	}
 }
 
-/* Takes the MCFG entry for segment 0. Entries that are not 1 MiB aligned or have their
- * end bus below their start bus are ignored. */
+/* Takes the MCFG entry for segment 0, through the shared reader (lib/acpi.c). */
 static void read_mcfg(const struct acpi_sdt_header *mcfg, struct acpi_info *info)
 {
-	const u8 *t = (const u8 *)mcfg;
+	struct acpi_mcfg m;
 
-	for (u32 off = MCFG_FIXED_LENGTH; off + MCFG_ENTRY_LENGTH <= mcfg->length;
-	     off += MCFG_ENTRY_LENGTH) {
-		const u8 *e = t + off;
-		u64 base = rd32(e) | (u64)rd32(e + 4) << 32;
-		u8 start = e[10], end = e[11];
-
-		if (rd16(e + 8) != 0 || end < start || (base & ((1ul << ECAM_BUS_SHIFT) - 1)) ||
-		    base == 0)
-			continue;
-		info->has_pci_ecam = true;
-		info->pci_ecam = base;
-		info->pci_bus_start = start;
-		info->pci_bus_end = end;
+	if (!acpi_mcfg(mcfg, &m))
 		return;
-	}
+	info->has_pci_ecam = true;
+	info->pci_ecam = m.base;
+	info->pci_bus_start = m.bus_start;
+	info->pci_bus_end = m.bus_end;
 }
 
 static u64 rd64(const u8 *p)
@@ -320,7 +304,7 @@ bool acpi_init(u64 rsdp_addr, struct acpi_info *info, const char **why)
 			read_madt(t, info);
 			madt = true;
 		} else if (!mcfg && same(t->signature, "MCFG", 4) &&
-			   t->length >= MCFG_FIXED_LENGTH) {
+			   t->length >= ACPI_MCFG_MIN_LENGTH) {
 			read_mcfg(t, info);
 			mcfg = true;
 		} else if (!fadt && same(t->signature, "FACP", 4) && t->length >= FADT_LEN_MIN) {

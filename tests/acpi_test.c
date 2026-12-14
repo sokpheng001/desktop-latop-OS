@@ -291,10 +291,40 @@ int main(void)
 		CHECK(!acpi_gtdt((const void *)t, &g), "GTDT shorter than 80 bytes refused");
 	}
 
+	/* MCFG: QEMU virt's high configuration space, buses 0-255, after a bad entry. */
+	{
+		unsigned char t[44 + 3 * 16] = {0};
+		struct acpi_mcfg m;
+
+		memcpy(t, "MCFG", 4);
+		put32(t + 4, sizeof(t));
+		put64(t + 44, 0x4010080000ull); /* not 1 MiB aligned: skipped */
+		t[44 + 11] = 0xff;
+		put64(t + 60, 0x30000000ull); /* segment 1: skipped */
+		t[60 + 8] = 1;
+		t[60 + 11] = 0xff;
+		put64(t + 76, 0x4010000000ull);
+		t[76 + 11] = 0xff;
+		CHECK(acpi_mcfg((const void *)t, &m) && m.base == 0x4010000000ull &&
+			  m.bus_start == 0 && m.bus_end == 255,
+		      "MCFG: segment 0 at 0x4010000000, buses 0-255");
+		t[76 + 10] = 0x10;
+		t[76 + 11] = 0x0f;
+		CHECK(!acpi_mcfg((const void *)t, &m) && m.base == 0,
+		      "MCFG: end bus below start bus refused");
+		t[76 + 10] = 0;
+		t[76 + 11] = 0xff;
+		put32(t + 4, sizeof(t) - 1);
+		CHECK(!acpi_mcfg((const void *)t, &m), "MCFG: entry past the table's end not read");
+		put32(t + 4, sizeof(t));
+		put64(t + 76, 0);
+		CHECK(!acpi_mcfg((const void *)t, &m), "MCFG: zero base refused");
+	}
+
 	if (failures) {
 		printf("acpi_test: %d failure(s)\n", failures);
 		return 1;
 	}
-	puts("  PASS    acpi: root pointer, root tables, table checks, SPCR, MADT GIC, GTDT");
+	puts("  PASS    acpi: root pointer, root tables, table checks, SPCR, MADT GIC, GTDT, MCFG");
 	return 0;
 }

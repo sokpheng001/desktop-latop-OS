@@ -7,8 +7,8 @@
  * chapter 5), read through lib/acpi.c. The firmware places them in RAM (ACPI reclaim or
  * NVS memory in the UEFI memory map), which the kernel maps; a table outside RAM would
  * be unmapped, so it is refused before it is read. The board is then given the serial
- * port (SPCR), the interrupt controller (MADT), the timer (GTDT) and the virtio-mmio
- * devices in the DSDT they name.
+ * port (SPCR), the interrupt controller (MADT), the timer (GTDT), the virtio-mmio
+ * devices in the DSDT they name and the PCI Express configuration space (MCFG).
  */
 
 #include "acpi.h"
@@ -71,6 +71,12 @@ bool acpi_tables_init(void)
 	struct acpi_gtdt gtdt;
 	bool have_gtdt = gt && acpi_gtdt(gt, &gtdt);
 
+	const struct acpi_sdt_header *mc = acpi_find(&root, "MCFG", ACPI_MCFG_MIN_LENGTH);
+	struct acpi_mcfg mcfg;
+	bool have_mcfg = mc && acpi_mcfg(mc, &mcfg);
+
+	if (mc && !have_mcfg)
+		kprintf("PCI:    the MCFG names no usable configuration space for segment 0\n");
 	if (madt && !have_gic)
 		kprintf("GIC:    the MADT names no distributor or no enabled CPU\n");
 	/* virtio-mmio devices, as QEMU's virt machine lists them (_HID "LNRO0005"). */
@@ -86,6 +92,7 @@ bool acpi_tables_init(void)
 	    .gtdt = have_gtdt ? &gtdt : NULL,
 	    .virtio = dsdt ? virtio : NULL,
 	    .nvirtio = nvirtio < (int)ACPI_VIRTIO_MAX ? nvirtio : (int)ACPI_VIRTIO_MAX,
+	    .mcfg = have_mcfg ? &mcfg : NULL,
 	};
 
 	if (!dsdt)

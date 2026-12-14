@@ -21,10 +21,17 @@
  * a one-page stack ending at USER_BASE + USER_SIZE, unmapped guard space between.
  * Another program's pages are simply not in its page tables.
  */
-#define USER_BASE	 0x4000000000ul /* 256 GB: above RAM and devices on every board */
-#define USER_SIZE	 0x40000000ul	/* 1 GB: one level 1 entry of the space */
-#define USER_MAX_PROCS	 64u		/* programs alive at once (one ASID each) */
-#define USER_MAX_PAGES	 4u		/* code pages per program */
+#if defined(__aarch64__)
+/* The top 1 GB of the AArch64 kernel's 39-bit space (arch/aarch64/mmu.c): above the RAM
+ * and devices of the ARM boards, including QEMU virt's PCI Express configuration space
+ * at 0x4010000000. The kernel never maps anything of its own there. */
+#define USER_BASE 0x7fc0000000ul
+#else
+#define USER_BASE 0x4000000000ul /* 256 GB: above RAM and devices on every board */
+#endif
+#define USER_SIZE	 0x40000000ul /* 1 GB: one level 1 entry of the space */
+#define USER_MAX_PROCS	 64u	      /* programs alive at once (one ASID each) */
+#define USER_MAX_PAGES	 4u	      /* code pages per program */
 #define USER_EXIT_KILLED (-1)
 
 struct thread;

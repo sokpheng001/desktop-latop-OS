@@ -110,3 +110,8 @@ bool vm_map_framebuffer(uptr base, usize size)
 {
 	return arch_mmu_map_kernel(base, size, ARCH_MEM_FRAMEBUFFER);
 }
+
+bool vm_map_device(uptr base, usize size)
+{
+	return arch_mmu_map_kernel(base, size, ARCH_MEM_DEVICE);
+}

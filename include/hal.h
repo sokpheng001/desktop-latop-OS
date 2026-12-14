@@ -63,6 +63,7 @@ void hal_devices_init(uptr dtb);
 struct acpi_spcr;
 struct acpi_gic;
 struct acpi_gtdt;
+struct acpi_mcfg;
 struct aml_mmio_device;
 
 /* What the ACPI tables name (kernel/acpi.c); a pointer is NULL if the table has none. */
@@ -72,6 +73,7 @@ struct hal_acpi {
 	const struct acpi_gtdt *gtdt;	      /* timers */
 	const struct aml_mmio_device *virtio; /* virtio-mmio devices in the DSDT */
 	int nvirtio;
+	const struct acpi_mcfg *mcfg; /* PCI Express configuration space */
 };
 
 /*

@@ -27,6 +27,13 @@ void vm_init(void);
  */
 bool vm_map_framebuffer(uptr base, usize size);
 
+/*
+ * Map device registers outside the board's device window (such as a PCI Express
+ * configuration space above RAM) for the kernel: uncached, strictly ordered, never
+ * executed. Same rules as vm_map_framebuffer; false if any page is already mapped.
+ */
+bool vm_map_device(uptr base, usize size);
+
 #endif /* !__ASSEMBLY__ */
 
 #endif /* OS001_VM_H */

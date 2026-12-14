@@ -71,8 +71,12 @@
 #   basecpu (pc only) the normal kernel on QEMU's basic CPU, with the hypervisor bit
 #          cleared (no hypervisor may be named): the newer protections must
 #          be reported unsupported (the other pc runs use -cpu max, where they are on)
-#   pci    (pc only) the normal kernel with a device behind a PCI Express root port:
-#          the scan must follow the bridge and find the device on its secondary bus
+#   pci    pc: the normal kernel with a device behind a PCI Express root port: the
+#          scan must follow the bridge and find the device on its secondary bus.
+#          virt: the normal kernel must find the configuration space in the device tree
+#          (QEMU's high ECAM, above RAM, mapped for the scan) and list the host bridge,
+#          a root port and a device on bus 0 (without firmware nobody numbers the root
+#          port's buses; the uefi run checks the device behind it, from the MCFG)
 #   image  (pc only) the normal kernel booted from the GPT disk image (make BOARD=pc
 #          image) instead of the folder; the image must be unchanged afterwards
 #   vhd    (pc only) the same from the fixed-size VHD made for VirtualBox
@@ -115,7 +119,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefidt virt-uefibad virt-uefigic3 virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-pci pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefidt virt-uefibad virt-uefigic3 virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -135,6 +139,11 @@ OVMF_PAIR=$(for d in /opt/homebrew/share/qemu/edk2-x86_64-code.fd:/opt/homebrew/
 PYTHON=${PYTHON:-python3}
 # pc: QEMU without KVM names itself through the hypervisor CPUID leaf.
 PC_VM_LINE='VM:     QEMU (TCG emulation) (signature "TCGTCGTCGTCG")'
+# PCI Express devices for virt-pci and virt-uefi: a root port with a virtio RNG behind
+# it, and a second virtio RNG on bus 0.
+VIRT_PCI_DEVICES="-device pcie-root-port,id=rp1,chassis=1,bus=pcie.0,addr=0x2
+              -device virtio-rng-pci,bus=rp1 -device virtio-rng-pci,bus=pcie.0,addr=0x3"
+
 # UEFI firmware for 64-bit ARM (virt-uefi runs), as the Makefile's UEFI_FW_AA64.
 UEFI_FW_AA64=${UEFI_FW_AA64:-$(for f in /opt/homebrew/share/qemu/edk2-aarch64-code.fd \
     /usr/local/share/qemu/edk2-aarch64-code.fd /usr/share/qemu/edk2-aarch64-code.fd \
@@ -343,6 +352,7 @@ for run in $RUNS; do
     build_dir="build/$board"
     machine_opts=
     pc_extra=
+    virt_extra=
     pc_boot= # default: the ESP folder of the variant's own build (set below)
     pc_boot_fmt=raw
     pc_firmware="-drive if=pflash,format=raw,readonly=on,file=$OVMF"
@@ -358,13 +368,23 @@ for run in $RUNS; do
             "$(first_program_expect "$board")")
         ;;
     pci)
-        # pc only: a device behind a PCI Express root port (a bridge) must be found on the
+        if [ "$board" = virt ]; then
+            virt_extra=$VIRT_PCI_DEVICES
+            expect=$(printf '%s\n' "$expect" \
+                "PCI:    3 devices, configuration space at 0x0000004010000000, buses 0-255" \
+                "PCI:    00:00.0 1b36:0008 host bridge, needs no driver" \
+                "PCI:    00:02.0 1b36:000c PCI bridge, needs no driver" \
+                "PCI:    00:03.0 1af4:1005 other, no driver" "$(first_program_expect virt)")
+            forbid="(MCFG)"
+        else
+        # pc: a device behind a PCI Express root port (a bridge) must be found on the
         # bridge's secondary bus.
         pc_extra="-device pcie-root-port,id=rp1,chassis=1,bus=pcie.0,addr=0x2
               -device virtio-rng-pci,bus=rp1"
         expect=$(printf '%s\n' "$expect" "PCI:    00:02.0 1b36:000c PCI bridge, needs no driver" \
             "PCI:    01:00.0 1af4:1044 other, no driver" "PCI:    7 devices," \
             "PCI:    3 of 7 devices without a working driver" "$(first_program_expect pc)")
+        fi
         ;;
     usb)
         # pc only: an xHCI USB controller (QEMU's qemu-xhci) with a keyboard, a tablet and
@@ -655,8 +675,17 @@ for run in $RUNS; do
             else
                 # ACPI only: the kernel finds its RAM in the UEFI memory map, its serial
                 # port, GIC and timer in the ACPI tables and its virtio disk and keyboard
-                # in the DSDT, and starts HELLO.BIN from that disk.
+                # in the DSDT, and starts HELLO.BIN from that disk. The PCI Express
+                # devices come from the MCFG's configuration space, with the device
+                # behind the root port on the bus the firmware gave it; the ESP folder is
+                # a virtio PCI disk at 00:01.0.
+                virt_extra=$VIRT_PCI_DEVICES
                 expect=$(printf '%s\n' "$expect" \
+                    "PCI:    5 devices, configuration space at 0x0000004010000000, buses 0-255 (MCFG)" \
+                    "PCI:    00:01.0 1af4:1001 storage, no driver" \
+                    "PCI:    00:02.0 1b36:000c PCI bridge, needs no driver" \
+                    "PCI:    00:03.0 1af4:1005 other, no driver" \
+                    "PCI:    01:00.0 1af4:1044 other, no driver" \
                     "Loader: leaving UEFI, starting the kernel with the ACPI tables" \
                     "$BANNER" "Board:  $(board_name virt)" "EL:     1" \
                     "DTB:    not passed by the loader" " MiB in " " regions, from the UEFI memory map" \
@@ -977,13 +1006,13 @@ for run in $RUNS; do
               -global virtio-mmio.force-legacy=false
               -drive if=none,format=raw,file=build/virt/disk.img,id=disk0
               -device virtio-blk-device,drive=disk0 -device ramfb
-              -device virtio-keyboard-device"
+              -device virtio-keyboard-device $virt_extra"
         else
             qemu_args="-M virt$machine_opts -cpu cortex-a72 -m 1G -nic none -kernel $build_dir/kernel8.img
               -global virtio-mmio.force-legacy=false
               -drive if=none,format=raw,file=$build_dir/disk.img,id=disk0
               -device virtio-blk-device,drive=disk0 -device ramfb
-              -device virtio-keyboard-device"
+              -device virtio-keyboard-device $virt_extra"
         fi ;;
     rpi4) qemu_args="-M raspi4b$machine_opts -kernel $build_dir/kernel8.img -dtb $build_dir/qemu.dtb
               -drive if=sd,format=raw,file=$build_dir/disk.img" ;;

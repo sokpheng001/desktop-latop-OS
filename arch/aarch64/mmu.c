@@ -18,6 +18,7 @@
 #include "arch.h"
 #include "arch/aarch64/sysregs.h"
 #include "pmm.h"
+#include "user.h"
 
 #define VA_BITS	       39u
 #define ENTRIES	       512u /* 4 KB table / 8-byte descriptors */
@@ -127,13 +128,28 @@ static u64 *walk_l3(u64 *table, u64 va)
 	return table ? &table[(va >> L3_SHIFT) % ENTRIES] : NULL;
 }
 
+/*
+ * The user region is one level 1 entry that every address space fills with its own
+ * table (arch_mmu_space_create), so the kernel must never map anything there: a kernel
+ * table at that entry would be shared by every program's pages.
+ */
+#define USER_L1_INDEX ((USER_BASE >> 30) % ENTRIES)
+STATIC_ASSERT(USER_SIZE == (1ul << 30) && (USER_BASE & (USER_SIZE - 1)) == 0 &&
+		  USER_BASE + USER_SIZE <= (1ul << VA_BITS),
+	      "the user region must be exactly one level 1 entry of the 39-bit space");
+
+static bool in_user_region(u64 start, u64 end)
+{
+	return start < USER_BASE + USER_SIZE && end > USER_BASE;
+}
+
 static bool map_range(u64 base, u64 size, u64 attrs)
 {
 	u64 page = 1ul << L3_SHIFT;
 	u64 va = base & ~(page - 1);
 	u64 end = (base + size + page - 1) & ~(page - 1);
 
-	if (size == 0 || end > (1ul << VA_BITS) || end < va)
+	if (size == 0 || end > (1ul << VA_BITS) || end < va || in_user_region(va, end))
 		return false;
 
 	while (va < end) {
@@ -300,9 +316,11 @@ uptr arch_mmu_space_create(u32 asid)
 
 	if (!t)
 		return 0;
-	/* Share the kernel's mappings: same lower-level tables, so nothing is copied twice. */
+	/* Share the kernel's mappings: same lower-level tables, so nothing is copied twice.
+	 * The user region starts empty: its tables are this space's own. */
 	for (unsigned int i = 0; i < ENTRIES; i++)
 		t[i] = root[i];
+	t[USER_L1_INDEX] = 0;
 	spaces_live++;
 	return (uptr)t | ((uptr)asid << TTBR_ASID_SHIFT);
 }
@@ -357,7 +375,8 @@ bool arch_mmu_map_user(uptr space, u64 va, u64 pa, enum arch_user_perm perm)
 		attrs = (attrs & ~DESC_UXN) | DESC_AP_ALL_RO;
 	else
 		attrs |= DESC_AP_ALL_RW;
-	if (!space || (va | pa) & ((1ul << L3_SHIFT) - 1) || va >= (1ul << VA_BITS))
+	if (!space || (va | pa) & ((1ul << L3_SHIFT) - 1) || va < USER_BASE ||
+	    va - USER_BASE >= USER_SIZE)
 		return false;
 	if (!map_one(space_root(space), va, pa, LEVEL_LAST, attrs))
 		return false;

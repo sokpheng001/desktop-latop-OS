@@ -122,6 +122,24 @@ struct acpi_gtdt {
 /* Read the timers' interrupts from a GTDT (already checked); false if it is too short. */
 bool acpi_gtdt(const struct acpi_sdt_header *gtdt, struct acpi_gtdt *out);
 
+/*
+ * PCI Express memory mapped configuration table (MCFG, PCI Firmware Specification 3.3,
+ * 4.1.2): a 44-byte header, then one 16-byte entry per PCI segment's range of buses.
+ */
+#define ACPI_MCFG_MIN_LENGTH 44u
+
+struct acpi_mcfg {
+	u64 base; /* bus b's 1 MiB of configuration space is at base + (b << 20) */
+	u8 bus_start, bus_end;
+};
+
+/*
+ * Read the entry for PCI segment 0 from an MCFG (already checked). Entries that are not
+ * 1 MiB aligned, have a zero base, or end below their start bus are skipped; false if no
+ * usable entry lies inside the table.
+ */
+bool acpi_mcfg(const struct acpi_sdt_header *mcfg, struct acpi_mcfg *out);
+
 #endif /* !__ASSEMBLY__ */
 
 #endif /* OS001_LIB_ACPI_H */

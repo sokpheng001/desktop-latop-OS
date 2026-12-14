@@ -149,7 +149,10 @@ machines on Apple Silicon Macs have, finding its hardware through ACPI.
 - [x] UEFI on AArch64, part 4c: a GICv3 driver (distributor, redistributors, the system-register CPU interface), as ARM laptops have, chosen by the distributor's ID and checked against the MADT; boot runs with `gic-version=3`
 - [x] UEFI on AArch64, part 4d: the timer's interrupt from the GTDT, and a boot check that the first tick arrives
 - [x] UEFI on AArch64, part 4e: the virtio-mmio disk and keyboard found through ACPI instead of a device tree, from the DSDT's device objects (`_HID`) and their resources (`_CRS`)
-- [ ] UEFI on AArch64, part 5: PCI Express (MCFG) with the PC's drivers (virtio, NVMe, xHCI, AHCI), and a bootable AArch64 disk image
+- [x] UEFI on AArch64, part 5a: PCI Express found through the device tree or the ACPI MCFG (reader shared with the PC), its configuration space mapped where it lies above RAM, and the devices listed in the boot report
+- [ ] UEFI on AArch64, part 5b: virtio over PCI on AArch64 (the PC's `virtio_pci` transport): disk and keyboard as PCI devices, with each device's memory window (BAR) checked against the host bridge's
+- [ ] UEFI on AArch64, part 5c: the PC's NVMe, xHCI (USB keyboard, mouse, stick) and AHCI drivers on AArch64, with a boot run each
+- [ ] UEFI on AArch64, part 5d: a bootable AArch64 disk image (GPT, EFI system partition with `BOOTAA64.EFI` and the signed kernel), booted from a plain disk in QEMU with edk2
 - [ ] Virtual machines on Apple Silicon Macs (UTM, Parallels)
 - [ ] ARM laptops (for example Snapdragon X)
 

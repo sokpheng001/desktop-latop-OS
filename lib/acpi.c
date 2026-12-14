@@ -55,6 +55,13 @@
 #define GTDT_EL1_NS_FLAGS 60
 #define GTDT_VIRT_GSIV	  64
 
+/* MCFG entries: base address, PCI segment, start and end bus (PCI Firmware 3.3, 4.1.2). */
+#define MCFG_ENTRY_LENGTH 16u
+#define MCFG_SEGMENT	  8
+#define MCFG_BUS_START	  10
+#define MCFG_BUS_END	  11
+#define MCFG_BUS_SHIFT	  20 /* each bus has 1 MiB of configuration space */
+
 static u8 sum(const u8 *p, u32 len)
 {
 	u8 s = 0;
@@ -70,6 +77,11 @@ static bool same(const char *a, const char *b, int n)
 		if (a[i] != b[i])
 			return false;
 	return true;
+}
+
+static u16 rd16(const u8 *p)
+{
+	return (u16)(p[0] | (p[1] << 8));
 }
 
 static u32 rd32(const u8 *p)
@@ -229,6 +241,28 @@ bool acpi_gtdt(const struct acpi_sdt_header *gtdt, struct acpi_gtdt *out)
 	out->el1_ns_flags = rd32(t + GTDT_EL1_NS_FLAGS);
 	out->virt_gsiv = rd32(t + GTDT_VIRT_GSIV);
 	return true;
+}
+
+bool acpi_mcfg(const struct acpi_sdt_header *mcfg, struct acpi_mcfg *out)
+{
+	const u8 *t = (const u8 *)mcfg;
+
+	*out = (struct acpi_mcfg){0};
+	for (u32 off = ACPI_MCFG_MIN_LENGTH; off + MCFG_ENTRY_LENGTH <= mcfg->length;
+	     off += MCFG_ENTRY_LENGTH) {
+		const u8 *e = t + off;
+		u64 base = rd64(e);
+		u8 start = e[MCFG_BUS_START], end = e[MCFG_BUS_END];
+
+		if (rd16(e + MCFG_SEGMENT) != 0 || end < start || base == 0 ||
+		    (base & (((u64)1 << MCFG_BUS_SHIFT) - 1)))
+			continue;
+		out->base = base;
+		out->bus_start = start;
+		out->bus_end = end;
+		return true;
+	}
+	return false;
 }
 
 const struct acpi_sdt_header *acpi_dsdt(const struct acpi_root *root)

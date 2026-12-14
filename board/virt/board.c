@@ -14,6 +14,7 @@
 #include "drivers/fw_cfg.h"
 #include "drivers/gicv2.h"
 #include "drivers/gicv3.h"
+#include "drivers/pci.h"
 #include "drivers/pl011.h"
 #include "drivers/ramfb.h"
 #include "drivers/virtio.h"
@@ -22,6 +23,8 @@
 #include "lib/aml.h"
 #include "lib/fdt.h"
 #include "lib/kprintf.h"
+#include "mem.h"
+#include "vm.h"
 
 #define CONSOLE_BAUD 115200u
 
@@ -178,6 +181,10 @@ static void acpi_timer(const struct acpi_gtdt *t)
 static struct aml_mmio_device acpi_virtio[BOARD_VIRTIO_MAX];
 static int acpi_virtio_count = -1; /* -1: none from ACPI */
 
+/* The PCI Express configuration space from the MCFG, for hal_devices_init. */
+static struct acpi_mcfg acpi_pci;
+static bool have_acpi_pci;
+
 void hal_acpi_devices(const struct hal_acpi *acpi)
 {
 	const struct acpi_spcr *spcr = acpi->spcr;
@@ -188,6 +195,10 @@ void hal_acpi_devices(const struct hal_acpi *acpi)
 		    acpi->nvirtio < BOARD_VIRTIO_MAX ? acpi->nvirtio : BOARD_VIRTIO_MAX;
 		for (int i = 0; i < acpi_virtio_count; i++)
 			acpi_virtio[i] = acpi->virtio[i];
+	}
+	if (acpi->mcfg) {
+		acpi_pci = *acpi->mcfg;
+		have_acpi_pci = true;
 	}
 	if (acpi->gtdt)
 		acpi_timer(acpi->gtdt);
@@ -258,6 +269,79 @@ static void gic_report(void)
 		kprintf("GIC:    none set up (no redistributor for this core): no interrupts\n");
 }
 
+/*
+ * PCI Express: QEMU virt's generic host bridge, whose configuration space (ECAM) the
+ * device tree's "pci-host-ecam-generic" node or the ACPI MCFG names. It lies in the
+ * device window (below RAM) or above RAM (QEMU's high ECAM); a bus outside the window
+ * is mapped as device memory when scanned, and never over RAM or anything else mapped.
+ */
+#define PCI_ECAM_BUS_SHIFT 20 /* 1 MiB of configuration space per bus (PCIe 6.0, 7.2.2) */
+#define PCI_ECAM_BUSES	   256u
+
+static struct pci_dev pci_devs[PCI_MAX_DEVICES];
+
+static bool pci_map(u64 addr, u64 size)
+{
+	if (in_mmio(addr, size))
+		return true;
+	if (mem_in_ram(addr, 1) || mem_in_ram(addr + size - 1, 1))
+		return false;
+	return vm_map_device((uptr)addr, (usize)size);
+}
+
+static void pci_init(uptr dtb)
+{
+	struct pci_ecam ecam = {.map = pci_map};
+	const char *from = "";
+
+	if (dtb) {
+		struct fdt_device host;
+		int n = fdt_find_compatible((const void *)dtb, "pci-host-ecam-generic", &host, 1);
+
+		if (n <= 0) {
+			kprintf("PCI:    none in the device tree\n");
+			return;
+		}
+		/* The binding's bus range is 0-255 unless narrower; the "reg" covers 1 MiB per
+		 * bus, so the range is taken from its size. */
+		u64 buses = host.size >> PCI_ECAM_BUS_SHIFT;
+
+		if (buses == 0) {
+			kprintf("PCI:    configuration space too small, not used\n");
+			return;
+		}
+		ecam.base = host.base;
+		ecam.bus_start = 0;
+		ecam.bus_end = (u8)((buses > PCI_ECAM_BUSES ? PCI_ECAM_BUSES : buses) - 1);
+	} else if (have_acpi_pci) {
+		ecam.base = acpi_pci.base;
+		ecam.bus_start = acpi_pci.bus_start;
+		ecam.bus_end = acpi_pci.bus_end;
+		from = " (MCFG)";
+	} else {
+		kprintf("PCI:    none named by the firmware\n");
+		return;
+	}
+
+	int n = pci_scan(&ecam, pci_devs, PCI_MAX_DEVICES);
+
+	if (n < 0) {
+		kprintf("PCI:    cannot map the configuration space at %p; no PCI devices\n",
+			(void *)ecam.base);
+		return;
+	}
+	kprintf("PCI:    %d device%s, configuration space at %p, buses %u-%u%s\n", n,
+		n == 1 ? "" : "s", (void *)ecam.base, ecam.bus_start, ecam.bus_end, from);
+	/* No PCI drivers on this board yet: bridges need none, the rest are listed. */
+	for (int i = 0; i < n; i++) {
+		const struct pci_dev *d = &pci_devs[i];
+
+		kprintf("PCI:    %02x:%02x.%u %04x:%04x %s, %s\n", d->bus, d->dev, d->func,
+			d->vendor, d->device, pci_class_name(d),
+			d->class_code == PCI_CLASS_BRIDGE ? "needs no driver" : "no driver");
+	}
+}
+
 void hal_devices_init(uptr dtb)
 {
 	struct fdt_device dev[BOARD_VIRTIO_MAX];
@@ -270,6 +354,7 @@ void hal_devices_init(uptr dtb)
 	int n = 0;
 
 	gic_report();
+	pci_init(dtb);
 	if (dtb) {
 		n = fdt_find_compatible((const void *)dtb, "virtio,mmio", dev, BOARD_VIRTIO_MAX);
 		if (n < 0) {
