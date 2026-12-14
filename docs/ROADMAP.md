@@ -156,6 +156,19 @@ machines on Apple Silicon Macs have, finding its hardware through ACPI.
 - [ ] Virtual machines on Apple Silicon Macs (UTM, Parallels)
 - [ ] ARM laptops (for example Snapdragon X)
 
+## Writing code on OS-001 (after Phase 9)
+Goal: OS-001 can be used to write, build and run programs on itself, one small step at
+a time.
+- [ ] FAT32 writing: create, change and delete files and directories, in an order that leaves the volume readable if the power fails part-way; host-tested on disk images
+- [ ] File system calls for programs: open, read, write, close and list a directory, each checked against the program's permissions
+- [ ] Larger programs: more code and data pages, a heap that grows on request, and arguments from the shell
+- [ ] Shell commands for files: `ls`, `cat`, `cp`, `mv`, `rm`, `mkdir`
+- [ ] A text editor (our own, a user program): open, edit, search and save a file, full-screen on the console
+- [ ] A compiler that runs on OS-001
+  - Note: waiting for the owner's decision: write our own (for a subset of C), or port an existing one as a program running on OS-001
+- [ ] Edit, build and run a program entirely on OS-001, checked by a boot run
+- [ ] Coding help in the editor from the local AI service (after Phase 10's AI service)
+
 ## Phase 10 and beyond
 - [ ] SMP: use all CPU cores
 - [ ] Semantic file index and local AI service (see VISION.md)
