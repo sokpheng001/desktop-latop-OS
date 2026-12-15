@@ -3,9 +3,10 @@
  * Date: 2026-12-03
  * Authors: kwan, oda, sokpheng001
  *
- * Host tool: build a bootable PC disk image. The disk has a GUID Partition Table with
- * one partition, the EFI system partition, formatted FAT32 and holding the given files
- * in folders, so UEFI firmware boots \EFI\BOOT\BOOTX64.EFI from it. Written from the
+ * Host tool: build a bootable UEFI disk image (PC or 64-bit ARM). The disk has a GUID
+ * Partition Table with one partition, the EFI system partition, formatted FAT32 and
+ * holding the given files in folders, so UEFI firmware boots the loader at the
+ * removable-media path (\EFI\BOOT\BOOTX64.EFI or BOOTAA64.EFI) from it. Written from the
  * UEFI Specification 2.10, chapter 5 ("GUID Partition Table (GPT) Disk Layout"), and
  * Microsoft's "FAT32 File System Specification" (version 1.03, 2000).
  *

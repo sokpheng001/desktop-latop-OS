@@ -331,6 +331,28 @@ uefi-run: uefi
 		-device virtio-blk-device,drive=disk0 -device ramfb \
 		-device virtio-keyboard-device -nographic
 
+# Bootable AArch64 disk image (make BOARD=virt image): the PC image's layout
+# (tools/mkdisk.c), a GPT disk whose EFI system partition holds the loader at the
+# removable-media path for 64-bit ARM (\EFI\BOOT\BOOTAA64.EFI, UEFI 2.10, 3.5.1.1), the
+# signed kernel and the user programs. UEFI firmware boots it from a plain disk, with no
+# boot entry set up first, as a virtual machine or an ARM PC does. Rebuilt when this
+# Makefile changes, as the file list lives here.
+ifeq ($(BOARD),virt)
+IMAGE_MIB := 64
+IMAGE	  := $(BUILD_DIR)/os001-arm64.img
+
+image: $(IMAGE)
+
+$(IMAGE): $(MKDISK) $(UEFI_AA64) $(UEFI_KERNEL) $(UEFI_KERNEL_SIG) $(USER_BINS) Makefile
+	$(call echo_cmd,MKDISK,$@)
+	$(Q)$(MKDISK) $@ $(IMAGE_MIB) EFI/BOOT/BOOTAA64.EFI=$(UEFI_AA64) \
+		OS001/KERNEL.ELF=$(UEFI_KERNEL) OS001/KERNEL.SIG=$(UEFI_KERNEL_SIG) \
+		$(foreach b,$(USER_BINS),$(notdir $(b))=$(b))
+else
+image:
+	@echo "image: only for BOARD=virt or BOARD=pc" >&2; exit 1
+endif
+
 -include $(UEFI_AA64_OBJS:.o=.d)
 
 endif # ARCH
@@ -370,6 +392,7 @@ help:
 	@echo "  debug         Boot in QEMU halted, waiting for GDB on :1234"
 	@echo "  image         BOARD=pc: bootable disk image build/pc/os001-pc.img (USB stick) and"
 	@echo "                os001-pc.vmdk (VMware); see board/pc/README.md"
+	@echo "                BOARD=virt: build/virt/os001-arm64.img, booted by AArch64 UEFI"
 	@echo "  test          Run every tests/*.sh"
 	@echo "  format        Format C sources and headers with clang-format"
 	@echo "  check-format  Fail if any C source or header is not formatted"
