@@ -64,7 +64,8 @@
 #   uefigic3 (virt only) as uefi on a GICv3 machine: the GICv3 from the MADT
 #   uefiboot (virt only) as uefipci with the disk image as the only disk: the loader
 #          must find the GPT partition it was read from, and the kernel must read the
-#          disk's GPT, mount that partition and start HELLO.BIN from it
+#          disk's GPT, mount that partition and start HELLO.BIN from it; a virtio
+#          entropy device must seed the random generator (keys allowed)
 #   uefihvf (virt only, Apple Silicon Macs) as uefiboot under Apple's hypervisor
 #          (-accel hvf -cpu host, as UTM runs ARM virtual machines), on a GICv3 machine:
 #          the hypervisor emulates the devices, so every device access must be one it
@@ -415,7 +416,8 @@ for run in $RUNS; do
                 "PCI:    00:00.0 1b36:0008 host bridge, needs no driver" \
                 "PCI:    00:02.0 1b36:000c PCI bridge, needs no driver" \
                 "PCI:    00:03.0 1af4:1052 other, driver virtio-input" \
-                "PCI:    00:04.0 1af4:1005 other, no driver" \
+                "Random: 256 bits from virtio-rng at 00:04.0, keys allowed" \
+                "PCI:    00:04.0 1af4:1005 other, driver virtio-rng" \
                 "PCI:    01:00.0 1af4:1042 storage, driver virtio-blk" \
                 'FS:     FAT32 volume "OS-001 TEST" on vda' \
                 "$(first_program_expect virt)") # last: the run waits for it
@@ -801,7 +803,8 @@ for run in $RUNS; do
                     "PCI:    5 devices, configuration space at 0x0000004010000000, buses 0-255 (MCFG)" \
                     "PCI:    00:01.0 1af4:1001 storage, no driver" \
                     "PCI:    00:02.0 1b36:000c PCI bridge, needs no driver" \
-                    "PCI:    00:03.0 1af4:1005 other, no driver" \
+                    "Random: 256 bits from virtio-rng at 00:03.0, keys allowed" \
+                    "PCI:    00:03.0 1af4:1005 other, driver virtio-rng" \
                     "PCI:    01:00.0 1af4:1044 other, no driver" \
                     "Loader: leaving UEFI, starting the kernel with the ACPI tables" \
                     "$BANNER" "Board:  $(board_name virt)" "EL:     1" \
@@ -826,7 +829,8 @@ for run in $RUNS; do
                     virt_extra=
                     virt_pci_only=1
                     expect=$(printf '%s\n' "$expect" | grep -vF -e "PCI:    " \
-                        -e "virtio: 32 slots" -e "Keys:   QEMU" -e "Disk:   virtio block device at 0x")
+                        -e "virtio: 32 slots" -e "Keys:   QEMU" -e "Disk:   virtio block device at 0x" \
+                        -e "bits from virtio-rng")
                     expect=$(printf '%s\n' "$expect" \
                         "PCI:    4 devices, configuration space at 0x0000004010000000, buses 0-255 (MCFG)" \
                         "PCI:    2 memory windows: 0x0000000010000000 751 MiB 0x0000008000000000 524288 MiB" \
@@ -841,22 +845,27 @@ for run in $RUNS; do
                 fi
                 if [ "$variant" = uefiboot ] || [ "$variant" = uefihvf ]; then
                     # The disk image alone, at 00:01.0: its GPT partition is the volume.
+                    # A virtio entropy device at 00:03.0 seeds the random generator, as
+                    # the processor has no random number instruction.
                     virt_image_only=1
                     expect=$(printf '%s\n' "$expect" | grep -vF -e "PCI:    4 devices" \
                         -e "PCI:    00:04.0" -e 'FS:     FAT32 volume "OS-001 TEST"' \
                         -e "Exec:   starting" -e "$HELLO_BIN_LINE" -e "Shell:  type help" \
                         -e "$SHELL_PROMPT")
                     expect=$(printf '%s\n' "$expect" \
-                        "PCI:    3 devices, configuration space at 0x0000004010000000, buses 0-255 (MCFG)" \
+                        "PCI:    4 devices, configuration space at 0x0000004010000000, buses 0-255 (MCFG)" \
+                        "Random: 256 bits from virtio-rng at 00:03.0, keys allowed" \
+                        "PCI:    00:03.0 1af4:1005 other, driver virtio-rng" \
                         "Loader: booted from GPT partition " "Part:   vda: GPT with 1 partition" \
                         'Boot:   volume "OS-001 BOOT" on vdap1, the partition the loader was read from' \
                         "Exec:   starting HELLO.BIN from vdap1" "$HELLO_BIN_LINE" \
                         "Shell:  type help for the commands" "$SHELL_PROMPT")
                 fi
                 if [ "$variant" = uefihvf ]; then
-                    # The host's processor decides whether there is a random source
-                    # (RNDR); the boot report's other lines are the same.
-                    expect=$(printf '%s\n' "$expect" | grep -vF "Random: ")
+                    # The host's processor decides whether there is a random number
+                    # instruction (RNDR), so the first seeding line is not checked; the
+                    # virtio entropy device's line is.
+                    expect=$(printf '%s\n' "$expect" | grep -vF "$(random_expect rpi4)")
                 fi
             fi
         fi
@@ -1166,7 +1175,8 @@ for run in $RUNS; do
               -drive if=pflash,format=raw,readonly=on,file=$UEFI_FW_AA64
               -drive if=none,format=raw,file=$uefi_drive,id=boot
               -device virtio-blk-pci,drive=boot,addr=0x1,disable-legacy=on,bootindex=0
-              -device virtio-keyboard-pci,addr=0x2 -device ramfb"
+              -device virtio-keyboard-pci,addr=0x2 -device virtio-rng-pci,addr=0x3
+              -device ramfb"
         elif [ -n "$virt_pci_only" ]; then
             # virt-uefipci: the ESP folder, the test disk and the keyboard over PCI.
             qemu_args="-M virt$machine_opts $virt_cpu -m 1G -nic none

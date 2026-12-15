@@ -5,7 +5,8 @@
  *
  * virtio devices over PCI (drivers/virtio_pci/virtio_pci.c): the modern transport of
  * OASIS "Virtual I/O Device (VIRTIO) Version 1.2", section 4.1, as on QEMU/KVM, Proxmox
- * and similar hosts: block devices (requests through virtio_blk_rw) and keyboards.
+ * and similar hosts: block devices (requests through virtio_blk_rw), keyboards and
+ * entropy devices (random data).
  */
 
 #ifndef OS001_DRIVERS_VIRTIO_PCI_H
@@ -42,6 +43,23 @@ bool virtio_pci_is_input(const struct pci_dev *pci);
  */
 int virtio_pci_input_probe(const struct pci_dev *pci, bool (*map)(u64 addr, u64 size),
 			   struct virtio_input *in, const char **why);
+
+/* Most random bytes one virtio_pci_rng_read call returns. */
+#define VIRTIO_RNG_MAX 1024u
+
+/* Whether pci is a virtio entropy device: modern (0x1044) or transitional (0x1005). */
+bool virtio_pci_is_rng(const struct pci_dev *pci);
+
+/*
+ * Ask the virtio entropy device pci (5.4) once for len bytes (1 to VIRTIO_RNG_MAX) of
+ * random data: one device-writable buffer on its request queue, polled with a time
+ * limit. The device is then reset, so it no longer reaches the buffer, which is wiped
+ * and freed. Returns the number of bytes the device wrote to out (at most len), or -1
+ * with a reason in *why. In a virtual machine the data comes from the host, which the
+ * guest has to trust anyway.
+ */
+int virtio_pci_rng_read(const struct pci_dev *pci, bool (*map)(u64 addr, u64 size), u8 *out,
+			u32 len, const char **why);
 
 #endif /* !__ASSEMBLY__ */
 

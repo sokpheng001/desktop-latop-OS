@@ -17,9 +17,10 @@
 #ifndef __ASSEMBLY__
 
 /* Device IDs (spec 5). 0 means an empty slot. */
-#define VIRTIO_ID_NONE	0u
-#define VIRTIO_ID_BLOCK 2u
-#define VIRTIO_ID_INPUT 18u
+#define VIRTIO_ID_NONE	  0u
+#define VIRTIO_ID_BLOCK	  2u
+#define VIRTIO_ID_ENTROPY 4u
+#define VIRTIO_ID_INPUT	  18u
 
 /* Bytes in one block-device sector: capacity and requests count in these (spec 5.2.4). */
 #define VIRTIO_BLK_SECTOR_SIZE 512u

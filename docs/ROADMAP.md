@@ -159,7 +159,7 @@ machines on Apple Silicon Macs have, finding its hardware through ACPI.
 - [x] UEFI on AArch64, part 5d: a bootable AArch64 disk image (GPT, EFI system partition with `BOOTAA64.EFI` and the signed kernel), booted from a plain disk in QEMU with edk2
 - [x] Virtual machines on Apple Silicon Macs, part 1: under Apple's hypervisor (QEMU `-accel hvf -cpu host`, as UTM runs ARM virtual machines) every device access is one the hypervisor can emulate (a single `LDR`/`STR` without write-back); the disk image boots to the shell, with a boot run on Apple Silicon hosts
 - [x] Virtual machines on Apple Silicon Macs, part 2: on AArch64 the kernel reads the boot disk's GPT and mounts the EFI system partition, as the PC does, so a VM with only the image disk starts HELLO.BIN
-- [ ] Virtual machines on Apple Silicon Macs, part 3: a random source in virtual machines without `RNDR` (Apple's processors have none): virtio-rng over PCI
+- [x] Virtual machines on Apple Silicon Macs, part 3: a random source in virtual machines without `RNDR` (Apple's processors have none): virtio-rng over PCI
 - [ ] Virtual machines on Apple Silicon Macs, part 4: UTM's USB tablet (an absolute pointer) as the mouse
 - [ ] Virtual machines on Apple Silicon Macs, part 5: Apple's Virtualization framework (UTM's "Apple" backend) and Parallels Desktop: their firmware and devices
 - [ ] Virtual machines on Apple Silicon Macs, part 6: the image checked in UTM and Parallels on a real Mac; results in docs/HARDWARE.md

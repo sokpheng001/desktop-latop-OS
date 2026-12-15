@@ -40,6 +40,8 @@
 #define DEVICE_BLK_MODERN	0x1042u
 #define DEVICE_INPUT_MODERN	(0x1040u + VIRTIO_ID_INPUT)
 #define DEVICE_BLK_TRANSITIONAL 0x1001u
+#define DEVICE_RNG_MODERN	(0x1040u + VIRTIO_ID_ENTROPY)
+#define DEVICE_RNG_TRANSITIONAL 0x1005u
 
 /* virtio PCI capability (4.1.4): cfg_type, bar, offset, length; notify adds a
  * multiplier. */
@@ -80,6 +82,11 @@
 #define CONFIG_READ_TRIES 100
 #define RESET_POLLS	  1000000u
 
+/* Entropy device: one queue, "requestq" (5.4.2), no configuration (5.4.4); polls of the
+ * used ring before the device is given up on (QEMU answers in far fewer). */
+#define VIRTQ_RNG_REQUESTQ 0u
+#define RNG_POLL_LIMIT	   100000000u
+
 struct region {
 	uptr base; /* mapped address of the block */
 	u32 length;
@@ -100,6 +107,12 @@ bool virtio_pci_is_blk(const struct pci_dev *pci)
 bool virtio_pci_is_input(const struct pci_dev *pci)
 {
 	return pci->vendor == PCI_VENDOR_VIRTIO && pci->device == DEVICE_INPUT_MODERN;
+}
+
+bool virtio_pci_is_rng(const struct pci_dev *pci)
+{
+	return pci->vendor == PCI_VENDOR_VIRTIO &&
+	       (pci->device == DEVICE_RNG_MODERN || pci->device == DEVICE_RNG_TRANSITIONAL);
 }
 
 static u8 cfg8(const struct pci_dev *pci, u32 off)
@@ -373,4 +386,87 @@ int virtio_pci_input_probe(const struct pci_dev *pci, bool (*map)(u64 addr, u64 
 	set_status(common, VIRTIO_STATUS_DRIVER_OK);
 	virtio_input_start(in);
 	return 0;
+}
+
+/* Reset the device and wait until it has (4.1.4.3.2: status reads 0 once done). */
+static bool reset(uptr common)
+{
+	u32 polls = 0;
+
+	mmio_write8(common + COMMON_STATUS, 0);
+	while (mmio_read8(common + COMMON_STATUS) != 0 && ++polls < RESET_POLLS)
+		;
+	return polls < RESET_POLLS;
+}
+
+int virtio_pci_rng_read(const struct pci_dev *pci, bool (*map)(u64 addr, u64 size), u8 *out,
+			u32 len, const char **why)
+{
+	struct layout l;
+	u64 accept;
+	uptr notify;
+
+	*why = "not a virtio entropy device";
+	if (!virtio_pci_is_rng(pci) || len == 0 || len > VIRTIO_RNG_MAX ||
+	    !begin(pci, map, 0, 0, &l, &accept, why))
+		return -1;
+	uptr common = l.r[CFG_COMMON].base;
+	uptr page = pmm_alloc_page();
+
+	if (!page)
+		return fail(common, why, "out of memory");
+	for (usize i = 0; i < PMM_PAGE_SIZE; i++)
+		((volatile u8 *)page)[i] = 0;
+	if (!setup_queue(&l, VIRTQ_RNG_REQUESTQ, page, &notify, why)) {
+		pmm_free_page(page);
+		return -1;
+	}
+	set_status(common, VIRTIO_STATUS_DRIVER_OK);
+
+	volatile struct virtq_desc *desc = (void *)(page + QUEUE_OFF_DESC);
+	volatile struct virtq_avail *avail = (void *)(page + QUEUE_OFF_AVAIL);
+	volatile struct virtq_used *used = (void *)(page + QUEUE_OFF_USED);
+	volatile u8 *buf = (volatile u8 *)(page + QUEUE_OFF_FREE);
+
+	/* One buffer the device fills (5.4.6), announced as in virtio_blk_rw. */
+	desc[0].addr = (u64)(page + QUEUE_OFF_FREE);
+	desc[0].len = len;
+	desc[0].flags = VIRTQ_DESC_F_WRITE;
+	desc[0].next = 0;
+	avail->ring[0] = 0;
+	mmio_order();
+	avail->idx = 1;
+	mmio_barrier();
+	mmio_write16(notify, VIRTQ_RNG_REQUESTQ);
+
+	u32 polls = 0;
+
+	while (used->idx == 0 && ++polls < RNG_POLL_LIMIT)
+		;
+	/* Read the length and the data only after seeing the used index move. */
+	mmio_order();
+	int got = -1;
+
+	*why = "no answer from the device";
+	if (used->idx != 0) {
+		u32 n = used->ring[0].len;
+
+		*why = "a bad length from the device";
+		if (used->ring[0].id == 0 && n > 0 && n <= len) {
+			for (u32 i = 0; i < n; i++)
+				out[i] = buf[i];
+			got = (int)n;
+		}
+	}
+	(void)mmio_read8(l.r[CFG_ISR].base); /* clear what it raised (4.1.4.5) */
+	/* Only a device that has reset no longer owns the page; otherwise keep it out of
+	 * use for good. */
+	if (!reset(common)) {
+		*why = "device did not reset";
+		return -1;
+	}
+	for (usize i = 0; i < PMM_PAGE_SIZE; i++)
+		((volatile u8 *)page)[i] = 0;
+	pmm_free_page(page);
+	return got;
 }

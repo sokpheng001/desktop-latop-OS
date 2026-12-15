@@ -28,6 +28,7 @@
 #include "lib/fdt.h"
 #include "lib/kprintf.h"
 #include "mem.h"
+#include "random.h"
 #include "time.h"
 #include "vm.h"
 
@@ -478,6 +479,37 @@ static const char *pci_driver[PCI_MAX_DEVICES]; /* the driver using each device 
  * stick as the disk when no other disk was found. */
 static struct xhci usb;
 static bool have_usb, have_pci_keyboard;
+static bool have_rng;
+
+/* Random bits asked from a virtio entropy device: as much as the generator needs. */
+#define RNG_SEED_BYTES (RANDOM_STRONG_BITS / 8)
+
+/*
+ * Seed the random generator from a virtio entropy device, once. Virtual machines on
+ * processors without a random number instruction (Apple's, under UTM or Parallels)
+ * have no other strong source. The host supplies the bytes; a guest cannot check
+ * them, but the host already sees all of the guest's memory, so trusting it adds
+ * nothing an attacker on the host would not have.
+ */
+static bool rng_seed(const struct pci_dev *p)
+{
+	u8 seed[RNG_SEED_BYTES];
+	const char *why;
+	int n = virtio_pci_rng_read(p, pci_map_bar, seed, sizeof(seed), &why);
+
+	if (n > 0)
+		random_add(seed, (usize)n, (u32)n * 8);
+	for (usize i = 0; i < sizeof(seed); i++)
+		((volatile u8 *)seed)[i] = 0;
+	if (n <= 0) {
+		kprintf("Random: virtio entropy device %02x:%02x.%u not used (%s)\n", p->bus,
+			p->dev, p->func, why);
+		return false;
+	}
+	kprintf("Random: %d bits from virtio-rng at %02x:%02x.%u, keys %s\n", n * 8, p->bus, p->dev,
+		p->func, random_strong() ? "allowed" : "still refused");
+	return true;
+}
 static struct xhci_device *stick;
 
 static int stick_read(void *ctx, u64 sector, void *buf, u32 count)
@@ -618,6 +650,10 @@ static void pci_drivers(void)
 			usb_init(p);
 			if (have_usb)
 				pci_driver[i] = "xhci";
+		} else if (!have_rng && virtio_pci_is_rng(p)) {
+			have_rng = rng_seed(p);
+			if (have_rng)
+				pci_driver[i] = "virtio-rng";
 		} else if (!have_keyboard && virtio_pci_is_input(p)) {
 			if (virtio_pci_input_probe(p, pci_map_bar, &pci_keyboard, &why) != 0) {
 				kprintf("Keys:   virtio input %02x:%02x.%u not used (%s)\n", p->bus,
