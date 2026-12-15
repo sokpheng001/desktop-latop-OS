@@ -21,8 +21,44 @@
  * Device memory (Arm ARM, "Device memory" attribute types) keeps accesses to the
  * same device in program order; use the barriers below when ordering against
  * normal memory (e.g. DMA buffers) or across devices matters.
+ *
+ * On AArch64 each access is one LDR or STR with a plain register address, written
+ * out here rather than left to the compiler, which may pick a form with write-back
+ * (post- or pre-indexed) or a pair. In a virtual machine (KVM, Apple's hypervisor,
+ * as UTM and Parallels use) the device is emulated: the hypervisor learns what the
+ * trapped access was only from the syndrome, which the processor fills in
+ * (ESR_EL2.ISV set) only for a single general-register load or store without
+ * write-back (Arm ARM DDI 0487, D17.2.37, "ISS encoding for an exception from a
+ * Data Abort"). Any other form cannot be emulated, and the virtual machine stops.
  */
 
+#if defined(__aarch64__)
+#define MMIO_READ(name, type, insn, reg)                                                           \
+	static inline type name(uptr addr)                                                         \
+	{                                                                                          \
+		u64 v;                                                                             \
+		__asm__ volatile(insn " %" reg "0, [%1]" : "=r"(v) : "r"(addr) : "memory");        \
+		return (type)v;                                                                    \
+	}
+#define MMIO_WRITE(name, type, insn, reg)                                                          \
+	static inline void name(uptr addr, type val)                                               \
+	{                                                                                          \
+		__asm__ volatile(insn " %" reg "0, [%1]"                                           \
+				 :                                                                 \
+				 : "rZ"((u64)val), "r"(addr)                                       \
+				 : "memory");                                                      \
+	}
+MMIO_READ(mmio_read8, u8, "ldrb", "w")
+MMIO_READ(mmio_read16, u16, "ldrh", "w")
+MMIO_READ(mmio_read32, u32, "ldr", "w")
+MMIO_READ(mmio_read64, u64, "ldr", "x")
+MMIO_WRITE(mmio_write8, u8, "strb", "w")
+MMIO_WRITE(mmio_write16, u16, "strh", "w")
+MMIO_WRITE(mmio_write32, u32, "str", "w")
+MMIO_WRITE(mmio_write64, u64, "str", "x")
+#undef MMIO_READ
+#undef MMIO_WRITE
+#else
 static inline u8 mmio_read8(uptr addr)
 {
 	return *(volatile u8 *)addr;
@@ -62,6 +98,7 @@ static inline void mmio_write64(uptr addr, u64 val)
 {
 	*(volatile u64 *)addr = val;
 }
+#endif
 
 /* Full-system data synchronization barrier: all earlier accesses complete first. */
 static inline void mmio_barrier(void)

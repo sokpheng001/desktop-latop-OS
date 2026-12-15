@@ -62,6 +62,11 @@
 #          up to the shell; the page allocator must take its RAM from that map (900 MiB
 #          or more free) and keep memory for the firmware (more than 0 KiB)
 #   uefigic3 (virt only) as uefi on a GICv3 machine: the GICv3 from the MADT
+#   uefihvf (virt only, Apple Silicon Macs) as uefipci, booted from the disk image under
+#          Apple's hypervisor (-accel hvf -cpu host, as UTM runs ARM virtual machines),
+#          on a GICv3 machine: the hypervisor emulates the devices, so every device
+#          access must be one it can decode, or QEMU stops. Skipped (not failed) on a
+#          host without the hypervisor, such as the Linux CI runner
 #   uefipci (virt only) as uefi with the disk and keyboard as virtio over PCI only:
 #          both must be found and used through their firmware-assigned BARs above
 #          512 GB (48-bit address space), and HELLO.BIN started from that disk
@@ -134,7 +139,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-pci virt-nvme virt-usbkbd virt-sata pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-pci virt-nvme virt-usbkbd virt-sata pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefihvf virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -376,6 +381,7 @@ for run in $RUNS; do
     uefi_aa64=
     uefi_esp="build/virt/uefi/esp"
     uefi_drive= # default: the ESP folder (set below)
+    virt_cpu="-cpu cortex-a72"
     expect=$(common_expect "$board")
     case "$variant" in
     "")
@@ -716,13 +722,21 @@ for run in $RUNS; do
             "Exec:   starting HELLO.BIN from ahci0p1" "$HELLO_BIN_LINE" \
             "Shell:  type help for the commands" "$SHELL_PROMPT")
         ;;
-    uefi | uefiimage | uefidt | uefibad | uefigic3 | uefipci)
+    uefi | uefiimage | uefidt | uefibad | uefigic3 | uefipci | uefihvf)
         # virt only: the AArch64 UEFI loader on edk2; only uefidt starts the kernel.
         # (edk2's vendor string varies: "EDK II" from Homebrew, "Debian distribution of
         # EDK II".)
         make_args="BOARD=virt uefi"
         uefi_aa64=1
-        if [ "$variant" = uefiimage ]; then
+        if [ "$variant" = uefihvf ]; then
+            if [ "$(sysctl -n kern.hv_support 2>/dev/null)" != 1 ] ||
+                ! $QEMU -accel help 2>/dev/null | grep -qx hvf; then
+                echo "  SKIP    boot $run: no Apple hypervisor (hvf) on this host"
+                continue
+            fi
+            virt_cpu="-accel hvf -cpu host"
+        fi
+        if [ "$variant" = uefiimage ] || [ "$variant" = uefihvf ]; then
             make_args="$make_args image"
             uefi_drive="build/virt/os001-arm64.img"
         fi
@@ -740,7 +754,7 @@ for run in $RUNS; do
             tables="Tables: ACPI none, device tree 0x"
         fi
         gicline="GIC:    v2, distributor at 0x0000000008000000, CPU interface at 0x0000000008010000, 1 CPU (MADT)"
-        if [ "$variant" = uefigic3 ]; then
+        if [ "$variant" = uefigic3 ] || [ "$variant" = uefihvf ]; then
             machine_opts=",gic-version=3"
             gicline="GIC:    v3, distributor at 0x0000000008000000, redistributors at 0x00000000080a0000, 1 CPU (MADT)"
         fi
@@ -799,7 +813,7 @@ for run in $RUNS; do
                     "virtio: 32 slots, 2 in use (DSDT)" "Keys:   QEMU Virtio Keyboard at 0x" \
                     "Disk:   virtio block device at 0x" "131072 sectors (65536 KiB)" \
                     'FS:     FAT32 volume "OS-001 TEST" on vda' "$(first_program_expect virt)")
-                if [ "$variant" = uefipci ]; then
+                if [ "$variant" = uefipci ] || [ "$variant" = uefihvf ]; then
                     # Only PCI devices: the disk and the keyboard as virtio over PCI,
                     # their registers in the 64-bit windows the firmware put above
                     # 512 GB, so the 48-bit address space must reach them.
@@ -818,6 +832,11 @@ for run in $RUNS; do
                         "PCI:    00:02.0 1af4:1052 other, driver virtio-input" \
                         "PCI:    00:04.0 1af4:1001 storage, no driver" \
                         "$(first_program_expect virt)") # last: the run waits for it
+                fi
+                if [ "$variant" = uefihvf ]; then
+                    # The host's processor decides whether there is a random source
+                    # (RNDR); the boot report's other lines are the same.
+                    expect=$(printf '%s\n' "$expect" | grep -vF "Random: ")
                 fi
             fi
         fi
@@ -1123,9 +1142,9 @@ for run in $RUNS; do
               $virt_pci_direct -device ramfb"
         elif [ -n "$virt_pci_only" ]; then
             # virt-uefipci: the ESP folder, the test disk and the keyboard over PCI.
-            qemu_args="-M virt$machine_opts -cpu cortex-a72 -m 1G -nic none
+            qemu_args="-M virt$machine_opts $virt_cpu -m 1G -nic none
               -drive if=pflash,format=raw,readonly=on,file=$UEFI_FW_AA64
-              -drive if=none,format=raw,file=fat:rw:$uefi_esp,id=esp
+              -drive if=none,format=raw,file=${uefi_drive:-fat:rw:$uefi_esp},id=esp
               -device virtio-blk-pci,drive=esp,addr=0x4,bootindex=0
               -drive if=none,format=raw,file=build/virt/disk.img,id=disk0
               -device virtio-blk-pci,drive=disk0,addr=0x1,disable-legacy=on
@@ -1209,7 +1228,7 @@ f.seek(n); b = f.read(1); f.seek(n); f.write(bytes([b[0] ^ 1]))' "$refused/OS001
     [ "$board" = pc ] && [ -f "$build_dir/disk.img" ] && disk_sum=$(cksum < "$build_dir/disk.img")
     image_sum=
     case "$variant" in image | vhd) image_sum=$(cksum < "$pc_boot") ;; esac
-    [ "$variant" = uefiimage ] && image_sum=$(cksum < "$uefi_drive")
+    [ -n "$uefi_drive" ] && image_sum=$(cksum < "$uefi_drive")
     nvme_sum=
     stick_sum=
     if [ "$variant" = usbstick ]; then
@@ -1342,7 +1361,7 @@ f.seek(n); b = f.read(1); f.seek(n); f.write(bytes([b[0] ^ 1]))' "$refused/OS001
         fi
     fi
     if [ "$run" = virt-uefidt ] || [ "$run" = virt-uefi ] || [ "$run" = virt-uefigic3 ] ||
-        [ "$run" = virt-uefipci ] || [ "$run" = virt-uefiimage ]; then
+        [ "$run" = virt-uefipci ] || [ "$run" = virt-uefiimage ] || [ "$run" = virt-uefihvf ]; then
         # ...and the UEFI memory map: the firmware's runtime memory kept, and nearly all
         # of the RAM free (900 MiB = 230400 pages).
         kept=$(tr -d '\r' < "$log" | sed -n 's/.* \([0-9]*\) KiB kept for the firmware.*/\1/p' | head -n 1)
