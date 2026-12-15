@@ -751,6 +751,7 @@ static void usb_init(void)
 				d->subclass, d->protocol,
 				d->keyboard  ? ", keyboard"
 				: d->mouse   ? ", mouse"
+				: d->tablet  ? ", tablet"
 				: d->storage ? ", storage"
 					     : "");
 			if (d->storage)

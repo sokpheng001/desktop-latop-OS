@@ -31,6 +31,7 @@ struct usb_hid_iface {
 	u8 endpoint;	 /* bEndpointAddress: 0x81 to 0x8f */
 	u8 interval;	 /* bInterval, as the device gave it */
 	u16 max_packet;	 /* wMaxPacketSize, bits 10:0 */
+	u16 report_len;	 /* its report descriptor's length (usb_hid_find_report only) */
 };
 
 /*
@@ -40,6 +41,15 @@ struct usb_hid_iface {
  * configuration gives. Returns 0 and fills *out, or -1.
  */
 int usb_hid_find_boot(const u8 *config, u32 len, u8 protocol, struct usb_hid_iface *out);
+
+/*
+ * Find the first HID interface with no boot protocol (subclass 0, protocol 0; a tablet,
+ * which has no boot reports), its first interrupt IN endpoint, and the length of its
+ * report descriptor from the HID descriptor that follows the interface (HID 1.11,
+ * 6.2.1: the first class descriptor of type Report). Untrusted input, as
+ * usb_hid_find_boot. Returns 0 and fills *out (report_len not 0), or -1.
+ */
+int usb_hid_find_report(const u8 *config, u32 len, struct usb_hid_iface *out);
 
 /*
  * A boot keyboard report of len bytes arrived: compare it with the previous one in state

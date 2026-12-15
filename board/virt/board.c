@@ -576,6 +576,7 @@ static void usb_init(const struct pci_dev *p)
 			d->vendor, d->product,
 			d->keyboard  ? ", keyboard"
 			: d->mouse   ? ", mouse"
+			: d->tablet  ? ", tablet"
 			: d->storage ? ", storage"
 				     : "");
 		if (d->keyboard)

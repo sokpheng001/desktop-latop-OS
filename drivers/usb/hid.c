@@ -162,6 +162,73 @@ int usb_hid_find_boot(const u8 *config, u32 len, u8 protocol, struct usb_hid_ifa
 	return 0;
 }
 
+/* Descriptor types (USB 2.0, table 9-5; HID 1.11, 7.1) and the HID descriptor's layout
+ * (6.2.1): length, type, bcdHID, country, number of class descriptors, then for each
+ * its type and length. */
+#define DESC_INTERFACE 4u
+#define DESC_HID       0x21u
+#define DESC_REPORT    0x22u
+#define HID_DESC_MIN   9u
+#define HID_DESC_NUM   5u
+#define HID_DESC_LIST  6u
+#define HID_DESC_ENTRY 3u
+#define SUBCLASS_NONE  0u
+#define PROTOCOL_NONE  0u
+
+/* The report descriptor length in the HID descriptor right after interface number's
+ * descriptor (alternate setting 0), or 0. Bounds checked as usb_find_interface does. */
+static u16 report_length(const u8 *config, u32 len, u8 number)
+{
+	u32 total = (u32)config[2] | (u32)config[3] << 8;
+	bool in_iface = false;
+
+	if (total < len)
+		len = total;
+	for (u32 at = config[0]; at + 2 <= len;) {
+		u32 dlen = config[at];
+		const u8 *d = config + at;
+
+		if (dlen < 2 || dlen > len - at)
+			return 0;
+		if (d[1] == DESC_INTERFACE)
+			in_iface = dlen > 3 && d[2] == number && d[3] == 0;
+		else if (d[1] == DESC_HID && in_iface && dlen >= HID_DESC_MIN) {
+			u32 n = d[HID_DESC_NUM];
+
+			for (u32 k = 0; k < n && HID_DESC_LIST + HID_DESC_ENTRY * (k + 1) <= dlen;
+			     k++) {
+				const u8 *e = d + HID_DESC_LIST + HID_DESC_ENTRY * k;
+
+				if (e[0] == DESC_REPORT)
+					return (u16)(e[1] | e[2] << 8);
+			}
+			return 0;
+		}
+		at += dlen;
+	}
+	return 0;
+}
+
+int usb_hid_find_report(const u8 *config, u32 len, struct usb_hid_iface *out)
+{
+	struct usb_iface i;
+
+	if (usb_find_interface(config, len, CLASS_HID, SUBCLASS_NONE, PROTOCOL_NONE,
+			       USB_NEED_INTR_IN, &i) != 0)
+		return -1;
+	u16 rlen = report_length(config, len, i.number);
+
+	if (rlen == 0)
+		return -1;
+	*out = (struct usb_hid_iface){.config_value = i.config_value,
+				      .number = i.number,
+				      .endpoint = i.intr_in.address,
+				      .interval = i.intr_in.interval,
+				      .max_packet = i.intr_in.max_packet,
+				      .report_len = rlen};
+	return 0;
+}
+
 #define KBD_KEYS (USB_KBD_REPORT_LEN - KBD_KEYS_OFFSET)
 
 /* Whether usage is among the first n key slots of keys. */

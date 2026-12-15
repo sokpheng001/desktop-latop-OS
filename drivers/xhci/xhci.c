@@ -27,6 +27,7 @@
 #include "drivers/usb.h"
 #include "drivers/usb_hid.h"
 #include "drivers/usb_msc.h"
+#include "drivers/usb_report.h"
 #include "drivers/xhci.h"
 #include "hal.h"
 #include "keyboard.h"
@@ -165,6 +166,8 @@
 #define USB_CONFIG_DESC_LEN	    9u
 #define USB_CONFIG_MAX		    1024u /* most of a configuration read */
 #define HID_SET_IDLE		    0x0au /* HID 1.11, 7.2.4 */
+#define USB_DIR_IN_STANDARD_IFACE   0x81u
+#define HID_DESC_REPORT		    0x22u /* HID 1.11, 7.1.1: the report descriptor */
 #define HID_SET_PROTOCOL	    0x0bu /* HID 1.11, 7.2.6 */
 #define HID_PROTOCOL_BOOT	    0u
 #define MSC_CSW_AT		    64u	 /* in x->data: the CBW at 0, then the CSW */
@@ -793,20 +796,44 @@ static void ep_context(struct xhci *x, struct xhci_device *d, u32 dci, u32 type,
 }
 
 /*
- * If the device has a boot keyboard interface, or else a boot mouse interface: configure
- * its interrupt IN endpoint (Configure Endpoint, 4.6.6), select the configuration and the
- * boot protocol. Returns 1 for a keyboard or mouse, 0 if it is neither, -1 if setting it
- * up failed half way.
+ * A HID interface without a boot protocol whose report descriptor (GET_DESCRIPTOR of
+ * type Report on the interface, HID 1.11, 7.1.1) describes a tablet: its layout goes to
+ * d->tablet_layout. Reading the report descriptor overwrites the configuration in
+ * x->data; if the device is no tablet it is read again, for the checks that follow.
+ */
+static bool tablet_find(struct xhci *x, struct xhci_device *d, u32 total, struct usb_hid_iface *f)
+{
+	if (usb_hid_find_report(x->data, total, f) != 0 || f->report_len > USB_REPORT_DESC_MAX)
+		return false;
+	if (control(x, d, USB_DIR_IN_STANDARD_IFACE, USB_GET_DESCRIPTOR, HID_DESC_REPORT << 8,
+		    f->number, f->report_len) &&
+	    usb_tablet_parse(x->data, f->report_len, &d->tablet_layout) == 0 &&
+	    d->tablet_layout.report_bits + (d->tablet_layout.report_id ? 8u : 0u) <=
+		(f->max_packet < HID_REPORT_MAX ? f->max_packet : HID_REPORT_MAX) * 8u)
+		return true;
+	(void)read_config(x, d);
+	return false;
+}
+
+/*
+ * If the device has a boot keyboard interface, or else a boot mouse interface, or else a
+ * tablet: configure its interrupt IN endpoint (Configure Endpoint, 4.6.6), select the
+ * configuration and (keyboard and mouse) the boot protocol; a tablet stays in the report
+ * protocol, its default (HID 1.11, 7.2.6). Returns 1 for a keyboard, mouse or tablet, 0
+ * if it is none of them, -1 if setting it up failed half way.
  */
 static int hid_init(struct xhci *x, struct xhci_device *d, u32 total)
 {
-	bool mouse = false;
+	bool mouse = false, tablet = false;
 	struct usb_hid_iface f;
 
 	if (usb_hid_find_boot(x->data, total, USB_HID_PROTOCOL_KEYBOARD, &f) != 0) {
-		if (usb_hid_find_boot(x->data, total, USB_HID_PROTOCOL_MOUSE, &f) != 0)
+		if (usb_hid_find_boot(x->data, total, USB_HID_PROTOCOL_MOUSE, &f) == 0)
+			mouse = true;
+		else if (tablet_find(x, d, total, &f))
+			tablet = true;
+		else
 			return 0;
-		mouse = true;
 	}
 
 	u32 dci = (f.endpoint & 0x0fu) * 2 + 1; /* an IN endpoint's context index (4.5.1) */
@@ -828,15 +855,16 @@ static int hid_init(struct xhci *x, struct xhci_device *d, u32 total)
 	/* then the device: its configuration, boot reports, and reports only on changes */
 	if (!control(x, d, USB_DIR_OUT_STANDARD_DEVICE, USB_SET_CONFIGURATION, f.config_value, 0,
 		     0) ||
-	    !control(x, d, USB_DIR_OUT_CLASS_IFACE, HID_SET_PROTOCOL, HID_PROTOCOL_BOOT, f.number,
-		     0))
+	    (!tablet && !control(x, d, USB_DIR_OUT_CLASS_IFACE, HID_SET_PROTOCOL, HID_PROTOCOL_BOOT,
+				 f.number, 0)))
 		return -1;
 	/* optional for the device (HID 1.11, 7.2.4): a refusal is not an error, and it is
 	 * the last request on this endpoint */
 	(void)control(x, d, USB_DIR_OUT_CLASS_IFACE, HID_SET_IDLE, 0, f.number, 0);
 	d->hid_dci = dci;
-	d->keyboard = !mouse;
+	d->keyboard = !mouse && !tablet;
 	d->mouse = mouse;
+	d->tablet = tablet;
 	return 1;
 }
 
@@ -1010,7 +1038,7 @@ static void handle_event(struct xhci *x, const u32 ev[4])
 			c->msc_event = ev[2];
 			return;
 		}
-		if ((c->keyboard || c->mouse) && !c->hid_failed && c->hid_dci == ep &&
+		if ((c->keyboard || c->mouse || c->tablet) && !c->hid_failed && c->hid_dci == ep &&
 		    c->hid_trb == pointer)
 			d = c;
 	}
@@ -1024,11 +1052,15 @@ static void handle_event(struct xhci *x, const u32 ev[4])
 	}
 	mmio_barrier();
 	struct usb_mouse_move m;
+	struct usb_tablet_pos p;
 
 	if (d->keyboard)
 		usb_kbd_report(d->hid_state, d->hid_buf, d->hid_len - residual, keyboard_event);
-	else if (usb_mouse_report(d->hid_buf, d->hid_len - residual, &m))
+	else if (d->mouse && usb_mouse_report(d->hid_buf, d->hid_len - residual, &m))
 		pointer_event(m.dx, m.dy, m.buttons);
+	else if (d->tablet &&
+		 usb_tablet_report(&d->tablet_layout, d->hid_buf, d->hid_len - residual, &p))
+		pointer_absolute(p.x, p.x_range, p.y, p.y_range, p.buttons);
 	hid_queue(x, d);
 }
 
@@ -1073,7 +1105,7 @@ u32 xhci_enumerate(struct xhci *x)
 	/* From here the event ring belongs to xhci_poll. */
 	x->polling = true;
 	for (u32 k = 0; k < x->device_count; k++)
-		if (x->devices[k].keyboard || x->devices[k].mouse)
+		if (x->devices[k].keyboard || x->devices[k].mouse || x->devices[k].tablet)
 			hid_queue(x, &x->devices[k]);
 	return x->device_count;
 }

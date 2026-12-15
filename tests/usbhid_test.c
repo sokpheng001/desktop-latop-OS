@@ -432,6 +432,41 @@ static void test_tablet(void)
 	check(usb_tablet_parse(deep, n, &t) < 0, "collections nested 9 deep are refused");
 }
 
+/* A tablet's configuration (USB 2.0 9.6.3-9.6.6, HID 1.11 6.2.1): configuration 1, one
+ * HID interface with no boot protocol, its HID descriptor naming a 74-byte report
+ * descriptor, and an interrupt IN endpoint 0x81 of 8 bytes, interval 10. */
+static const u8 tablet_config[] = {
+    9, 2,    34,   0,	 1, 1, 0,    0xa0, 50, /* configuration, 34 bytes in all */
+    9, 4,    0,	   0,	 1, 3, 0,    0,	   0,  /* interface 0: HID, subclass 0, protocol 0 */
+    9, 0x21, 0x01, 0x01, 0, 1, 0x22, 74,   0,  /* HID: one Report descriptor of 74 bytes */
+    7, 5,    0x81, 3,	 8, 0, 10,	       /* endpoint 0x81, interrupt, 8 bytes */
+};
+
+static void test_find_report(void)
+{
+	struct usb_hid_iface f;
+	u8 c[sizeof(tablet_config)];
+
+	check(usb_hid_find_report(tablet_config, sizeof(tablet_config), &f) == 0 &&
+		  f.config_value == 1 && f.number == 0 && f.endpoint == 0x81 && f.max_packet == 8 &&
+		  f.report_len == 74,
+	      "tablet interface found with its 74-byte report descriptor");
+	check(usb_hid_find_boot(tablet_config, sizeof(tablet_config), USB_HID_PROTOCOL_MOUSE, &f) <
+		  0,
+	      "a tablet is not a boot mouse");
+	for (u32 i = 0; i < sizeof(c); i++)
+		c[i] = tablet_config[i];
+	c[18] = 6; /* the HID descriptor too short to hold its list */
+	check(usb_hid_find_report(c, sizeof(c), &f) < 0, "a HID descriptor too short is refused");
+	c[18] = 9;
+	c[24] = 0x23; /* a class descriptor of another type: no report descriptor */
+	check(usb_hid_find_report(c, sizeof(c), &f) < 0, "no report descriptor listed: refused");
+	c[24] = 0x22;
+	c[18] = 40; /* a length reaching past the configuration */
+	check(usb_hid_find_report(c, sizeof(c), &f) < 0,
+	      "a descriptor reaching past the configuration is refused");
+}
+
 static void test_absolute(void)
 {
 	struct pointer_state s;
@@ -460,6 +495,7 @@ int main(void)
 	test_pointer();
 	test_tablet();
 	test_absolute();
+	test_find_report();
 	if (failures) {
 		printf("usbhid_test: %d failures\n", failures);
 		return 1;

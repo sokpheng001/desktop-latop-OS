@@ -5,8 +5,9 @@
 # Moves the mouse of a running QEMU and presses its buttons through its QMP socket
 # (QMP command "input-send-event"), one change at a time with a pause after each, so a
 # polled USB mouse sees every one.
-# Usage: send_pointer.py SOCKET STEP...   with STEP "move:DX,DY" or "click:BUTTON"
-# (BUTTON: left, right or middle).
+# Usage: send_pointer.py SOCKET STEP...   with STEP "move:DX,DY" (a mouse),
+# "abs:X,Y" (a tablet: X and Y from 0 to 32767, QEMU's absolute range) or
+# "click:BUTTON" (BUTTON: left, right or middle).
 import json
 import socket
 import sys
@@ -19,6 +20,10 @@ def events_for(step):
         dx, dy = (int(v) for v in arg.split(","))
         return [[{"type": "rel", "data": {"axis": "x", "value": dx}},
                  {"type": "rel", "data": {"axis": "y", "value": dy}}]]
+    if kind == "abs":
+        x, y = (int(v) for v in arg.split(","))
+        return [[{"type": "abs", "data": {"axis": "x", "value": x}},
+                 {"type": "abs", "data": {"axis": "y", "value": y}}]]
     if kind == "click" and arg in ("left", "right", "middle"):
         return [[{"type": "btn", "data": {"down": down, "button": arg}}]
                 for down in (True, False)]

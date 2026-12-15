@@ -14,6 +14,7 @@
 
 #include "drivers/pci.h"
 #include "drivers/usb_msc.h"
+#include "drivers/usb_report.h"
 #include "types.h"
 
 #ifndef __ASSEMBLY__
@@ -46,9 +47,11 @@ struct xhci_device {
 	bool ep0_cycle;
 	u16 usb_version, vendor, product;
 	u8 device_class, subclass, protocol, max_packet0;
-	/* A boot keyboard or mouse (USB HID 1.11): its interrupt IN endpoint, polled for
+	/* A boot keyboard or mouse (USB HID 1.11), or a tablet (report protocol, its report
+	 * layout from its report descriptor): its interrupt IN endpoint, polled for
 	 * reports. */
-	bool keyboard, mouse, hid_failed;
+	bool keyboard, mouse, tablet, hid_failed;
+	struct usb_tablet tablet_layout;
 	u32 hid_dci, hid_len; /* device context index of the endpoint; bytes asked for */
 	u8 *hid_ring;	      /* page: the endpoint's transfer ring */
 	u8 *hid_buf;	      /* page: where the controller puts each report */
