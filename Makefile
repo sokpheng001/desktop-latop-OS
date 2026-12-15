@@ -267,9 +267,10 @@ CLANG	  ?= clang
 LLD_LINK  ?= lld-link
 UEFI_ESP  := $(BUILD_DIR)/uefi/esp
 UEFI_AA64 := $(UEFI_ESP)/EFI/BOOT/BOOTAA64.EFI
-# The loader shares kload.c with the PC's loader, and the SLH-DSA verifier with the host
-# signing tool; the kernel it loads is this board's, signed (KERNEL.SIG).
-UEFI_AA64_SRCS := $(sort $(wildcard boot/uefi-aarch64/*.c)) boot/uefi/kload.c lib/slhdsa.c \
+# The loader shares kload.c and devpath.c with the PC's loader, and the SLH-DSA verifier
+# with the host signing tool; the kernel it loads is this board's, signed (KERNEL.SIG).
+UEFI_AA64_SRCS := $(sort $(wildcard boot/uefi-aarch64/*.c)) boot/uefi/kload.c \
+		  boot/uefi/devpath.c lib/slhdsa.c \
 		  lib/sha3.c lib/string.c
 UEFI_KEY_SRC   := $(BUILD_DIR)/uefi/kernel_key.c
 UEFI_AA64_OBJS := $(patsubst %,$(BUILD_DIR)/uefi/%.o,$(UEFI_AA64_SRCS)) $(UEFI_KEY_SRC:.c=.o)

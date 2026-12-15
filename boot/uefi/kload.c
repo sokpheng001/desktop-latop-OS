@@ -9,6 +9,7 @@
  */
 
 #include "kload.h"
+#include "devpath.h"
 #include "kernel_sig.h"
 
 /* The kernel file is read whole into a buffer of this many pages (4 MiB). */
@@ -299,4 +300,34 @@ void kload_find_screen(struct efi_system_table *st, struct boot_info *bi)
 	bi->fb.width = info->horizontal_resolution;
 	bi->fb.height = info->vertical_resolution;
 	bi->fb.stride = info->pixels_per_scan_line * 4u;
+}
+
+/*
+ * The GPT partition the loader was read from, from its device's path (UEFI 2.10, 10.3.5.1),
+ * so the kernel can use the same volume. Not known when booted from a disk without a GPT.
+ */
+void kload_find_boot_partition(efi_handle image, struct efi_system_table *st, struct boot_info *bi)
+{
+	static const struct efi_guid loaded_image_guid = EFI_LOADED_IMAGE_PROTOCOL_GUID;
+	static const struct efi_guid path_guid = EFI_DEVICE_PATH_PROTOCOL_GUID;
+	struct efi_boot_services *bs = st->boot_services;
+	struct efi_loaded_image *li;
+	const u8 *path;
+	char hex[2 * GPT_GUID_BYTES + 1];
+
+	if (bs->handle_protocol(image, &loaded_image_guid, (void **)&li) != EFI_SUCCESS ||
+	    bs->handle_protocol(li->device_handle, &path_guid, (void **)&path) != EFI_SUCCESS ||
+	    !devpath_gpt_partition(path, DEVPATH_MAX_BYTES, bi->boot_part_guid)) {
+		loader_puts("Loader: not booted from a GPT partition\n");
+		return;
+	}
+	bi->boot_part_known = 1;
+	for (u32 i = 0; i < GPT_GUID_BYTES; i++) {
+		hex[2 * i] = "0123456789abcdef"[bi->boot_part_guid[i] >> 4];
+		hex[2 * i + 1] = "0123456789abcdef"[bi->boot_part_guid[i] & 0xf];
+	}
+	hex[2 * GPT_GUID_BYTES] = '\0';
+	loader_puts("Loader: booted from GPT partition ");
+	loader_puts(hex);
+	loader_puts("\n");
 }

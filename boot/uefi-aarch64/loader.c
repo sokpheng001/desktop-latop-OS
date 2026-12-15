@@ -213,8 +213,10 @@ efi_status efi_main(efi_handle image, struct efi_system_table *st)
 		puts_console("none");
 	puts_console("\n");
 
-	/* The screen and the ACPI root pointer go to the kernel too (include/boot_info.h). */
+	/* The screen, the boot partition and the ACPI root pointer go to the kernel too
+	 * (include/boot_info.h). */
 	kload_find_screen(st, &boot_info);
+	kload_find_boot_partition(image, st, &boot_info);
 	boot_info.acpi_rsdp = (u64)(uptr)rsdp;
 	if (boot_info.fb.format != BOOT_FB_NONE) {
 		puts_console("Loader: screen ");

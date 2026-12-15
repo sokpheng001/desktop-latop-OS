@@ -8,7 +8,7 @@
  * node (10.3.5.1) names the partition a file system lives on.
  */
 
-#include "arch/x86_64/devpath.h"
+#include "devpath.h"
 
 #define NODE_HEADER    4u
 #define TYPE_MEDIA     0x04u

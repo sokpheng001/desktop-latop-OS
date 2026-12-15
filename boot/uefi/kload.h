@@ -59,6 +59,16 @@ u64 kload_elf(struct efi_system_table *st, const u8 *file, u64 size, u16 machine
  */
 void kload_regions(struct boot_info *bi, const u8 *map, u64 map_size, u64 desc_size);
 
+/* A partition GUID's size in bytes (UEFI 2.10, appendix A). */
+#define GPT_GUID_BYTES 16u
+
+/*
+ * Find the GPT partition the loader was read from (its device path's hard drive node)
+ * and hand its unique GUID to the kernel in bi (boot_part_guid, boot_part_known), so
+ * the kernel mounts the same volume; prints it, or that it is not known.
+ */
+void kload_find_boot_partition(efi_handle image, struct efi_system_table *st, struct boot_info *bi);
+
 /*
  * The screen the firmware set up into bi->fb, if it has a linear 32-bit framebuffer;
  * otherwise bi->fb.format is BOOT_FB_NONE.

@@ -7,8 +7,8 @@
  * from. Free of firmware calls, so it is tested on the host (tests/devpath_test.c).
  */
 
-#ifndef OS001_ARCH_X86_64_DEVPATH_H
-#define OS001_ARCH_X86_64_DEVPATH_H
+#ifndef OS001_DEVPATH_H
+#define OS001_DEVPATH_H
 
 #include "types.h"
 
@@ -28,4 +28,4 @@ bool devpath_gpt_partition(const u8 *path, u32 max, u8 guid[16]);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_ARCH_X86_64_DEVPATH_H */
+#endif /* OS001_DEVPATH_H */

@@ -15,6 +15,7 @@
 #include "fb.h"
 #include "fbcon.h"
 #include "fs/fat32.h"
+#include "gpt.h"
 #include "hal.h"
 #include "hardening.h"
 #include "heap.h"
@@ -41,6 +42,59 @@ static bool boot_fs_mounted;
 /* The program started from the boot disk once the kernel is up. */
 #define FIRST_PROGRAM "HELLO.BIN"
 
+/* The first disk's GPT partitions, when the disk holds no file system of its own (the
+ * bootable disk image: the EFI system partition). */
+static struct gpt_part boot_parts[GPT_MAX_PARTS];
+
+/* Whether partition p is the one the UEFI loader was read from (boot_info). */
+static bool is_loader_partition(const struct gpt_part *p)
+{
+	const struct boot_info *bi = mem_boot_info();
+
+	if (!bi || !bi->boot_part_known)
+		return false;
+	for (u32 i = 0; i < GPT_GUID_LEN; i++)
+		if (p->guid[i] != bi->boot_part_guid[i])
+			return false;
+	return true;
+}
+
+/*
+ * The FAT32 volume in the first disk's GPT partitions: the partition the loader was
+ * read from if it is one of them, otherwise the first that holds FAT32. Every
+ * partition is registered as a block device, so the shell's disk list shows them.
+ */
+static void mount_boot_partition(const struct block_dev *d)
+{
+	bool backup;
+	int n = gpt_scan(d, boot_parts, GPT_MAX_PARTS, &backup);
+	int pick = -1;
+
+	if (n < 0) {
+		kprintf("FS:     no FAT32 volume on %s\n", d->name);
+		return;
+	}
+	kprintf("Part:   %s: GPT with %d partition%s%s\n", d->name, n, n == 1 ? "" : "s",
+		backup ? " (primary table damaged, backup used)" : "");
+	for (int k = 0; k < n; k++) {
+		block_register(&boot_parts[k].blk);
+		if (pick < 0 && is_loader_partition(&boot_parts[k]))
+			pick = k;
+	}
+	if (pick >= 0 && fat32_mount(&boot_fs, &boot_parts[pick].blk) == 0) {
+		boot_fs_mounted = true;
+		kprintf("Boot:   volume \"%s\" on %s, the partition the loader was read from\n",
+			boot_fs.label, boot_parts[pick].blk.name);
+		return;
+	}
+	for (int k = 0; k < n && !boot_fs_mounted; k++)
+		boot_fs_mounted = fat32_mount(&boot_fs, &boot_parts[k].blk) == 0;
+	if (boot_fs_mounted)
+		kprintf("FS:     FAT32 volume \"%s\" on %s\n", boot_fs.label, boot_fs.dev->name);
+	else
+		kprintf("FS:     no FAT32 volume in the partitions of %s\n", d->name);
+}
+
 static void mount_boot_disk(void)
 {
 	const struct block_dev *d = block_get(0);
@@ -51,7 +105,7 @@ static void mount_boot_disk(void)
 	if (boot_fs_mounted)
 		kprintf("FS:     FAT32 volume \"%s\" on %s\n", boot_fs.label, d->name);
 	else
-		kprintf("FS:     no FAT32 volume on %s\n", d->name);
+		mount_boot_partition(d);
 }
 
 #if !defined(KERNEL_SELFTEST)

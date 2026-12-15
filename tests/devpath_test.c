@@ -8,7 +8,7 @@
  * past their end are refused.
  */
 
-#include "arch/x86_64/devpath.h"
+#include "devpath.h"
 
 int printf(const char *fmt, ...);
 

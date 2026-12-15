@@ -15,7 +15,6 @@
  */
 
 #include "boot_info.h"
-#include "arch/x86_64/devpath.h"
 #include "drivers/uart16550.h"
 #include "kload.h"
 #include "version.h"
@@ -71,33 +70,6 @@ void loader_halt(struct efi_system_table *st, const char *why)
 	puts_console(st, "\n");
 	for (;;)
 		__asm__ volatile("cli; hlt");
-}
-
-/*
- * The GPT partition the loader was read from, from its device's path (UEFI 2.10, 10.3.5.1),
- * so the kernel can use the same volume. Not known when booted from a disk without a GPT.
- */
-static void find_boot_partition(efi_handle image, struct efi_system_table *st, struct boot_info *bi)
-{
-	static const struct efi_guid loaded_image_guid = EFI_LOADED_IMAGE_PROTOCOL_GUID;
-	static const struct efi_guid path_guid = EFI_DEVICE_PATH_PROTOCOL_GUID;
-	struct efi_boot_services *bs = st->boot_services;
-	struct efi_loaded_image *li;
-	const u8 *path;
-
-	if (bs->handle_protocol(image, &loaded_image_guid, (void **)&li) != EFI_SUCCESS ||
-	    bs->handle_protocol(li->device_handle, &path_guid, (void **)&path) != EFI_SUCCESS ||
-	    !devpath_gpt_partition(path, DEVPATH_MAX_BYTES, bi->boot_part_guid)) {
-		puts_serial("Loader: not booted from a GPT partition\n");
-		return;
-	}
-	bi->boot_part_known = 1;
-	puts_serial("Loader: booted from GPT partition ");
-	for (u32 i = 0; i < 16; i++) {
-		serial_putc("0123456789abcdef"[bi->boot_part_guid[i] >> 4]);
-		serial_putc("0123456789abcdef"[bi->boot_part_guid[i] & 0xf]);
-	}
-	puts_serial("\n");
 }
 
 /* Room for the firmware's memory map (descriptors are about 48 bytes each). */
@@ -164,7 +136,7 @@ efi_status efi_main(efi_handle image, struct efi_system_table *st)
 	    kload_elf(st, file, size, ELF_MACHINE_X86_64, &bi->kernel_base, &bi->kernel_end);
 
 	kload_find_screen(st, bi);
-	find_boot_partition(image, st, bi);
+	kload_find_boot_partition(image, st, bi);
 	bi->acpi_rsdp = find_acpi(st);
 	puts_serial("Loader: ACPI root pointer at ");
 	loader_put_hex(bi->acpi_rsdp);
