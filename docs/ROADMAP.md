@@ -162,7 +162,7 @@ machines on Apple Silicon Macs have, finding its hardware through ACPI.
 - [x] Virtual machines on Apple Silicon Macs, part 3: a random source in virtual machines without `RNDR` (Apple's processors have none): virtio-rng over PCI
 - [x] Virtual machines on Apple Silicon Macs, part 4a: a HID report descriptor parser that finds a tablet's absolute X and Y and its buttons, and decodes its reports (host-tested, also on damaged and hostile descriptors); the pointer layer takes absolute positions
 - [x] Virtual machines on Apple Silicon Macs, part 4b: the xHCI driver sets up a USB tablet (UTM's and QEMU's `usb-tablet`, which has no boot protocol): reads its report descriptor and moves the pointer from its reports; a boot run with a USB tablet
-- [ ] Virtual machines on Apple Silicon Macs, part 4c: the pointer on AArch64: the `virt` kernel sets up the pointer layer over its screen, and a pointer self-test boot run with a USB tablet on `virt`
+- [x] Virtual machines on Apple Silicon Macs, part 4c: the pointer on AArch64: the `virt` kernel sets up the pointer layer over its screen, and a pointer self-test boot run with a USB tablet on `virt`
 - [ ] Virtual machines on Apple Silicon Macs, part 5: Apple's Virtualization framework (UTM's "Apple" backend) and Parallels Desktop: their firmware and devices
 - [ ] Virtual machines on Apple Silicon Macs, part 6: the image checked in UTM and Parallels on a real Mac; results in docs/HARDWARE.md
 - [ ] ARM laptops (for example Snapdragon X)

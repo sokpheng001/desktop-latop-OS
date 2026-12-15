@@ -23,6 +23,7 @@
 #include "lib/kprintf.h"
 #include "mem.h"
 #include "perm.h"
+#include "pointer.h"
 #include "random.h"
 #include "selftest.h"
 #include "shell.h"
@@ -205,6 +206,9 @@ void kernel_main(uptr dtb, uptr boot_info)
 	acpi_tables_init();
 	uefi_screen_init();
 	hal_devices_init(dtb);
+	/* The pointer moves over the screen, if there is one; drivers move it from the
+	 * timer tick, which starts below. */
+	pointer_init(fb_get() ? fb_get()->width : 0, fb_get() ? fb_get()->height : 0);
 	if (fb_get()) {
 		if (console_attach_screen(fb_get()))
 			kprintf("Console: %ux%u characters on the screen\n",

@@ -489,6 +489,9 @@ void selftest_run(void)
 #if defined(KERNEL_TEST_KEYBOARD)
 	selftest_keyboard();
 #endif
+#if defined(KERNEL_TEST_POINTER)
+	selftest_pointer();
+#endif
 #if defined(KERNEL_TEST_SMASH)
 	selftest_smash();
 #endif

@@ -143,7 +143,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-pci virt-nvme virt-usbkbd virt-sata pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -571,12 +571,31 @@ for run in $RUNS; do
             "Self-test: pointer press 2 at 0,470, buttons 2" "Self-test: pointer done")
         ;;
     usbtablet)
-        # pc only: as usbmouse with QEMU's USB tablet (UTM's pointer), which has no boot
+        # as usbmouse with QEMU's USB tablet (UTM's pointer), which has no boot
         # protocol: the driver must read its report descriptor and place the pointer
-        # where the tablet is (QEMU's range 0 to 32767 over the 1280x800 screen): the
-        # middle, then the bottom left corner.
+        # where the tablet is (QEMU's range 0 to 32767 over the screen): the middle,
+        # then the bottom left corner. virt: started without firmware, the test disk as
+        # a USB stick, on its 1024x768 screen; pc: on the 1280x800 one.
         type_when="Self-test: pointer ready"
         pointer_steps="abs:16384,16384 click:left abs:0,32767 click:right"
+        if [ "$board" = virt ]; then
+            make_args="$make_args KERNEL_TEST=pointer"
+            build_dir="build/$board-test-pointer"
+            virt_pci_direct="-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
+              -device usb-tablet,bus=xhci.0 -device usb-storage,bus=xhci.0,drive=disk0"
+            expect=$(printf '%s\n' "$expect" | grep -vF -e "virtio: 32 slots" \
+                -e "Keys:   QEMU" -e "Disk:   virtio block device at 0x" \
+                -e "131072 sectors (65536 KiB)" -e " on vda")
+            expect=$(printf '%s\n' "$expect" "virtio: 32 slots, 0 in use" \
+                "USB:    xHCI 1.0 at 00:01.0, 8 ports, 64 slots; 3 of 3 devices set up" \
+                "USB:    port 3, super speed: 46f4:0001, storage" \
+                "USB:    port 5, high speed: 0627:0001, keyboard" \
+                "USB:    port 6, high speed: 0627:0001, tablet" \
+                'FS:     FAT32 volume "OS-001 TEST" on usb0' \
+                "Self-test: pointer ready at 512,384" \
+                "Self-test: pointer press 1 at 511,383, buttons 1" \
+                "Self-test: pointer press 2 at 0,767, buttons 2" "Self-test: pointer done")
+        else
         machine_opts=",i8042=off"
         make_args="$make_args KERNEL_TEST=pointer"
         build_dir="build/$board-test-pointer"
@@ -589,6 +608,7 @@ for run in $RUNS; do
             "Self-test: pointer ready at 640,400" \
             "Self-test: pointer press 1 at 639,399, buttons 1" \
             "Self-test: pointer press 2 at 0,799, buttons 2" "Self-test: pointer done")
+        fi
         ;;
     sata)
         # virt only: started without firmware, an AHCI controller with an empty CD drive
