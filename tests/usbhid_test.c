@@ -7,10 +7,12 @@
  * (kernel/pointer.c): the usage table, keyboard reports turned into presses and
  * releases, mouse reports, the pointer kept inside the screen, and the search for a boot
  * interface in configuration descriptors, including damaged and hostile ones that must
- * be rejected without reading past what the device sent.
+ * be rejected without reading past what the device sent; and tablet report descriptors
+ * (drivers/usb/report.c) and their reports, also damaged and hostile ones.
  */
 
 #include "drivers/usb_hid.h"
+#include "drivers/usb_report.h"
 #include "keyboard.h"
 #include "pointer.h"
 
@@ -301,6 +303,154 @@ static void test_pointer(void)
 	check(at(POINTER_MAX_SIDE - 1, 1, 0, 0), "and the pointer stays inside it");
 }
 
+/*
+ * A tablet's report descriptor, written here from HID 1.11 6.2.2 item by item: Usage
+ * Page (Generic Desktop), Usage (Mouse), Collection (Application), Usage (Pointer),
+ * Collection (Physical); 3 buttons of 1 bit (Button page, usages 1-3, 0 to 1), Input
+ * (Data, Variable, Absolute); 5 bits of padding, Input (Constant); X and Y of 16 bits,
+ * 0 to 32767, Input (Data, Variable, Absolute); a wheel of 8 bits, -127 to 127, Input
+ * (Data, Variable, Relative); End Collection twice.
+ */
+static const u8 tablet_desc[] = {
+    0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0x09, 0x01, 0xa1, 0x00,		    /* collections */
+    0x05, 0x09, 0x19, 0x01, 0x29, 0x03, 0x15, 0x00, 0x25, 0x01,		    /* buttons 1-3, 0..1 */
+    0x95, 0x03, 0x75, 0x01, 0x81, 0x02,					    /* 3 x 1 bit, input */
+    0x95, 0x01, 0x75, 0x05, 0x81, 0x01,					    /* 5 bits padding */
+    0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x15, 0x00, 0x26, 0xff, 0x7f,	    /* X, Y 0..32767 */
+    0x75, 0x10, 0x95, 0x02, 0x81, 0x02,					    /* 2 x 16 bits */
+    0x09, 0x38, 0x15, 0x81, 0x25, 0x7f, 0x75, 0x08, 0x95, 0x01, 0x81, 0x06, /* wheel */
+    0xc0, 0xc0,
+};
+
+/* The same with report ID 2 before the buttons, and a Push and Pop around the wheel. */
+static const u8 tablet_id_desc[] = {
+    0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0x85, 0x02, 0x05, 0x09, 0x19, 0x01, 0x29, 0x03, 0x15, 0x00,
+    0x25, 0x01, 0x95, 0x03, 0x75, 0x01, 0x81, 0x02, 0x95, 0x01, 0x75, 0x05, 0x81, 0x01, 0x05, 0x01,
+    0x09, 0x30, 0x09, 0x31, 0x15, 0x00, 0x26, 0xff, 0x7f, 0x75, 0x10, 0x95, 0x02, 0x81, 0x02, 0xa4,
+    0x09, 0x38, 0x15, 0x81, 0x25, 0x7f, 0x75, 0x08, 0x95, 0x01, 0x81, 0x06, 0xb4, 0xc0,
+};
+
+/* A relative boot-style mouse: X and Y relative, so not a tablet. */
+static const u8 mouse_desc[] = {
+    0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0x05, 0x09, 0x19, 0x01, 0x29, 0x03, 0x15, 0x00, 0x25,
+    0x01, 0x95, 0x03, 0x75, 0x01, 0x81, 0x02, 0x95, 0x01, 0x75, 0x05, 0x81, 0x01, 0x05, 0x01,
+    0x09, 0x30, 0x09, 0x31, 0x15, 0x81, 0x25, 0x7f, 0x75, 0x08, 0x95, 0x02, 0x81, 0x06, 0xc0,
+};
+
+static u8 copy[sizeof(tablet_desc)];
+
+static int parse_changed(u32 at, u8 v)
+{
+	struct usb_tablet t;
+
+	for (u32 i = 0; i < sizeof(tablet_desc); i++)
+		copy[i] = tablet_desc[i];
+	copy[at] = v;
+	return usb_tablet_parse(copy, sizeof(copy), &t);
+}
+
+static void test_tablet(void)
+{
+	struct usb_tablet t;
+	struct usb_tablet_pos p;
+
+	check(usb_tablet_parse(tablet_desc, sizeof(tablet_desc), &t) == 0, "tablet parsed");
+	check(t.report_id == 0 && t.report_bits == 48, "no report ID, 6-byte report");
+	check(t.x.offset == 8 && t.x.size == 16 && t.x.min == 0 && t.x.max == 32767,
+	      "X at bit 8, 16 bits, 0 to 32767");
+	check(t.y.offset == 24 && t.y.size == 16, "Y at bit 24");
+	check(t.button_found == 7 && t.button_offset[0] == 0 && t.button_offset[2] == 2,
+	      "three buttons at bits 0-2");
+
+	const u8 mid[] = {0x05, 0x00, 0x40, 0xff, 0x7f, 0x00};
+
+	check(usb_tablet_report(&t, mid, sizeof(mid), &p) && p.x == 16384 && p.x_range == 32767 &&
+		  p.y == 32767 && p.buttons == 5,
+	      "report: x in the middle, y at the bottom, left and middle held");
+	const u8 over[] = {0x00, 0xff, 0xff, 0x00, 0x00, 0x00};
+
+	check(usb_tablet_report(&t, over, sizeof(over), &p) && p.x == 32767 && p.y == 0,
+	      "a value past the maximum is clamped");
+	check(!usb_tablet_report(&t, mid, 4, &p), "a report too short for Y is refused");
+
+	check(usb_tablet_parse(tablet_id_desc, sizeof(tablet_id_desc), &t) == 0 &&
+		  t.report_id == 2 && t.x.offset == 8 && t.button_found == 7,
+	      "tablet with report ID 2 and Push/Pop parsed");
+	const u8 id2[] = {0x02, 0x02, 0xff, 0x7f, 0x00, 0x00, 0x00};
+	const u8 id3[] = {0x03, 0x02, 0xff, 0x7f, 0x00, 0x00, 0x00};
+
+	check(usb_tablet_report(&t, id2, sizeof(id2), &p) && p.x == 32767 && p.buttons == 2,
+	      "report with ID 2: x at the right, right button");
+	check(!usb_tablet_report(&t, id3, sizeof(id3), &p), "a report with another ID is refused");
+
+	/* Not tablets, or hostile. */
+	check(usb_tablet_parse(mouse_desc, sizeof(mouse_desc), &t) < 0,
+	      "a relative mouse is not a tablet");
+	check(usb_tablet_parse(tablet_desc, sizeof(tablet_desc) - 1, &t) < 0,
+	      "a missing End Collection is refused");
+	check(usb_tablet_parse(tablet_desc, 40, &t) < 0,
+	      "a descriptor cut inside an item is refused");
+	check(parse_changed(23, 0x21) < 0, "a 33-bit field is refused");
+	check(parse_changed(58, 0xff) < 0, "255 fields of 8 bits (a report too long) is refused");
+	check(parse_changed(42, 0x80) < 0 && parse_changed(54, 0x00) == 0,
+	      "X's maximum below its minimum is refused, a wheel of -127 to 0 is not");
+	check(parse_changed(0, 0xb4) < 0, "a Pop without a Push is refused");
+	u8 extra[sizeof(tablet_desc) + 1];
+
+	for (u32 i = 0; i < sizeof(tablet_desc); i++)
+		extra[i] = tablet_desc[i];
+	extra[sizeof(tablet_desc)] = 0xc0;
+	check(usb_tablet_parse(extra, sizeof(extra), &t) < 0,
+	      "an End Collection too many is refused");
+
+	/* A last item (Logical Maximum, 2 data bytes) whose data lies past the given length:
+	 * the bytes after it in memory must not be read as its data. */
+	u8 cut[sizeof(tablet_desc) + 3];
+
+	for (u32 i = 0; i < sizeof(tablet_desc); i++)
+		cut[i] = tablet_desc[i];
+	cut[sizeof(tablet_desc)] = 0x26;
+	cut[sizeof(tablet_desc) + 1] = 0x01;
+	cut[sizeof(tablet_desc) + 2] = 0x00;
+	check(usb_tablet_parse(cut, sizeof(tablet_desc) + 3, &t) == 0 &&
+		  usb_tablet_parse(cut, sizeof(tablet_desc) + 1, &t) < 0,
+	      "an item whose data reaches past the descriptor is refused");
+	check(parse_changed(61, 0xfe) < 0, "a long item reaching past the end is refused");
+	check(usb_tablet_parse(tablet_desc, 0, &t) < 0 &&
+		  usb_tablet_parse(tablet_desc, USB_REPORT_DESC_MAX + 1, &t) < 0,
+	      "empty and oversized descriptors are refused");
+
+	u8 deep[2 * 9 + 9];
+	u32 n = 0;
+
+	for (u32 i = 0; i < 9; i++) {
+		deep[n++] = 0xa1;
+		deep[n++] = 0x00;
+	}
+	for (u32 i = 0; i < 9; i++)
+		deep[n++] = 0xc0;
+	check(usb_tablet_parse(deep, n, &t) < 0, "collections nested 9 deep are refused");
+}
+
+static void test_absolute(void)
+{
+	struct pointer_state s;
+
+	pointer_init(1280, 800);
+	pointer_absolute(16384, 32767, 0, 32767, POINTER_LEFT);
+	pointer_get(&s);
+	check(s.x == 639 && s.y == 0 && s.buttons == POINTER_LEFT && s.presses == 1,
+	      "absolute: the middle of the range is the middle of the screen, a press counted");
+	pointer_absolute(32767, 32767, 32767, 32767, POINTER_LEFT);
+	pointer_get(&s);
+	check(s.x == 1279 && s.y == 799 && s.presses == 1,
+	      "absolute: the range's end is the last pixel, a held button not counted again");
+	pointer_absolute(99999, 32767, 5, 0, 0);
+	pointer_get(&s);
+	check(s.x == 1279 && s.y == 0 && s.buttons == 0,
+	      "absolute: past the range is the edge, a range of 0 is 0");
+}
+
 int main(void)
 {
 	test_usages();
@@ -308,6 +458,8 @@ int main(void)
 	test_find();
 	test_mouse();
 	test_pointer();
+	test_tablet();
+	test_absolute();
 	if (failures) {
 		printf("usbhid_test: %d failures\n", failures);
 		return 1;

@@ -40,6 +40,14 @@ void pointer_init(u32 width, u32 height);
  */
 void pointer_event(s32 dx, s32 dy, u32 buttons);
 
+/*
+ * A tablet (an absolute pointer) is at x of 0..x_range and y of 0..y_range and holds
+ * buttons: the pointer goes to the same place on the screen (0 the left or top edge,
+ * the range the right or bottom one; values past the range count as the range, a range
+ * of 0 as the edge). Same callers and rules as pointer_event.
+ */
+void pointer_absolute(u32 x, u32 x_range, u32 y, u32 y_range, u32 buttons);
+
 /* The pointer now, read whole (never half of one update and half of the next). */
 void pointer_get(struct pointer_state *s);
 

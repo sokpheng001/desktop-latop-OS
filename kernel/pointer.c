@@ -42,17 +42,39 @@ static u32 move(u32 v, s32 d, u32 max)
 	return n<0 ? 0 : n>(s64) max ? max : (u32)n;
 }
 
-void pointer_event(s32 dx, s32 dy, u32 buttons)
+/* Store the new position and buttons, counting each button newly held as a press. */
+static void store(u64 w, u32 x, u32 y, u32 buttons)
 {
-	u64 w = __atomic_load_n(&state, __ATOMIC_ACQUIRE);
 	u32 old = BUTTONS_OF(w), presses = PRESSES_OF(w);
 
 	buttons &= POINTER_BUTTONS;
 	for (u32 b = buttons & ~old; b; b &= b - 1)
 		presses++; /* one per button newly held */
-	__atomic_store_n(&state,
-			 pack(move(X_OF(w), dx, max_x), move(Y_OF(w), dy, max_y), buttons, presses),
-			 __ATOMIC_RELEASE);
+	__atomic_store_n(&state, pack(x, y, buttons, presses), __ATOMIC_RELEASE);
+}
+
+void pointer_event(s32 dx, s32 dy, u32 buttons)
+{
+	u64 w = __atomic_load_n(&state, __ATOMIC_ACQUIRE);
+
+	store(w, move(X_OF(w), dx, max_x), move(Y_OF(w), dy, max_y), buttons);
+}
+
+/* v of 0..range scaled to 0..max (rounded down; v above range counts as range). */
+static u32 scale(u32 v, u32 range, u32 max)
+{
+	if (range == 0)
+		return 0;
+	if (v > range)
+		v = range;
+	return (u32)((u64)v * max / range);
+}
+
+void pointer_absolute(u32 x, u32 x_range, u32 y, u32 y_range, u32 buttons)
+{
+	u64 w = __atomic_load_n(&state, __ATOMIC_ACQUIRE);
+
+	store(w, scale(x, x_range, max_x), scale(y, y_range, max_y), buttons);
 }
 
 void pointer_get(struct pointer_state *s)
