@@ -30,6 +30,8 @@ struct aml_mmio_device {
 	u64 size;
 	u32 gsiv; /* its interrupt (GSI), if has_irq */
 	bool has_irq;
+	bool has_cca;  /* the device has Name (_CCA, constant) (ACPI 6.5, 6.2.17)... */
+	bool coherent; /* ...saying its DMA is cache-coherent (1) or not (0) */
 };
 
 /*

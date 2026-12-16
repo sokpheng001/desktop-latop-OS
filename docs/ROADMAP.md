@@ -169,7 +169,7 @@ machines on Apple Silicon Macs have, finding its hardware through ACPI.
 - [ ] Virtual machines on Apple Silicon Macs, part 6: the image checked in UTM and Parallels on a real Mac; results in docs/HARDWARE.md
 - [x] ARM laptops, part 1: ACPI devices found by their _HID or _CID (as a string or an EISA ID, a _CID also as a package), with the device's own _CRS wherever it is in the device, in the DSDT and every SSDT (host-tested), as laptops name their USB controllers (generic xHCI ID `PNP0D10`)
 - [x] ARM laptops, part 2: the xHCI driver on a register block named by ACPI (`PNP0D10`), not only on PCI
-  Note: only inside the board's device window, polled, and with cache-coherent DMA assumed (the device's `_CCA` is not read yet)
+  Note: only inside the board's device window, polled, and only with cache-coherent DMA (`_CCA` 1); a controller without it is not used, as the kernel has no cache maintenance for DMA
 - [ ] ARM laptops, part 3: checked on a real ARM laptop (for example Snapdragon X); results in docs/HARDWARE.md
 
 ## Writing code on OS-001 (after Phase 9)

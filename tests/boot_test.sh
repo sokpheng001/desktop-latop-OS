@@ -576,8 +576,9 @@ for run in $RUNS; do
         # virt only: the xHCI driver on a register block named by ACPI (PNP0D10), as
         # on ARM laptops, whose USB controllers are not on PCI. QEMU's AArch64 machine
         # cannot add ACPI tables, so the self-test kernel hands the PCI controller's
-        # registers to that path instead of the PCI one; the keyboard and the test disk
-        # as a USB stick must be set up through it, and the stick's volume mounted.
+        # registers to that path instead of the PCI one, first without a _CCA (refused:
+        # its DMA may not be coherent), then with _CCA One; the keyboard and the test
+        # disk as a USB stick must be set up through it, and the stick's volume mounted.
         make_args="$make_args KERNEL_TEST=xhci-acpi"
         build_dir="build/$board-test-xhci-acpi"
         virt_pci_direct="-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
@@ -586,6 +587,7 @@ for run in $RUNS; do
             -e "Keys:   QEMU" -e "Disk:   virtio block device at 0x" \
             -e "131072 sectors (65536 KiB)" -e " on vda")
         expect=$(printf '%s\n' "$expect" "virtio: 32 slots, 0 in use" \
+            "USB:    xHCI controller at 0x0000000010000000 (ACPI) not used (no _CCA)" \
             "USB:    xHCI 1.0 at 0x0000000010000000 (ACPI), 8 ports, 64 slots; 2 of 2 devices set up" \
             "USB:    port 2, super speed: 46f4:0001, storage" \
             'Disk:   usb0: "QEMU QEMU HARDDISK", 64 MiB in 512-byte blocks, read-only' \

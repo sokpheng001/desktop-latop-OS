@@ -328,6 +328,25 @@ static bool device_crs(const u8 *aml, u32 len, u32 start, u32 end, struct aml_mm
 	return false;
 }
 
+/*
+ * The device's own Name (_CCA, constant) (ACPI 6.5, 6.2.17: 1 if its DMA is
+ * cache-coherent, 0 if not), recorded in *d; a _CCA computed by a method, or a
+ * nested device's, is not taken.
+ */
+static void device_cca(const u8 *aml, u32 start, u32 end, struct aml_mmio_device *d)
+{
+	for (u32 j = start; j < end; j++) {
+		u32 s, e, at = j + 5, v;
+
+		if (name_at(aml, end, j, "_CCA") && device_around(aml, end, j, &s, &e) &&
+		    s == start && read_int(aml, end, &at, &v) && v <= 1) {
+			d->has_cca = true;
+			d->coherent = v == 1;
+			return;
+		}
+	}
+}
+
 int aml_find_mmio_devices(const u8 *aml, u32 len, const char *hid, struct aml_mmio_device *out,
 			  int max)
 {
@@ -357,6 +376,7 @@ int aml_find_mmio_devices(const u8 *aml, u32 len, const char *hid, struct aml_mm
 				continue;
 			last_device = start;
 			if (device_crs(aml, len, start, end, &d)) {
+				device_cca(aml, start, end, &d);
 				if (found < max)
 					out[found] = d;
 				found++;

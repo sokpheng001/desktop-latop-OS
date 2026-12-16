@@ -739,6 +739,15 @@ static void usb_init_acpi(void)
 		const struct aml_mmio_device *a = &acpi_xhci[i];
 		const char *why;
 
+		/* The kernel has no cache maintenance for DMA: only a controller whose
+		 * _CCA says its DMA is coherent may be used. Arm platforms must give every
+		 * DMA-capable device a _CCA (ACPI 6.5, 6.2.17), so none means no. */
+		if (!a->has_cca || !a->coherent) {
+			kprintf("USB:    xHCI controller at %p (ACPI) not used (%s)\n",
+				(void *)(uptr)a->base,
+				a->has_cca ? "its DMA is not cache-coherent (_CCA 0)" : "no _CCA");
+			continue;
+		}
 		if (xhci_probe_mmio(a->base, a->size, acpi_map, &usb, &why) != 0) {
 			kprintf("USB:    xHCI controller at %p (ACPI) cannot be used (%s)\n",
 				(void *)(uptr)a->base, why);
@@ -759,11 +768,15 @@ static bool xhci_as_acpi(const struct pci_dev *p)
 	u32 lo = pci_read32(p, 0x10), hi = (lo & 0x6u) == 0x4u ? pci_read32(p, 0x14) : 0;
 	u64 base = ((u64)hi << 32) | (lo & ~0xfu);
 
-	if (base == 0 || acpi_xhci_count >= BOARD_ACPI_XHCI_MAX)
+	if (base == 0 || acpi_xhci_count + 2 > BOARD_ACPI_XHCI_MAX)
 		return false;
 	pci_write32(p, 0x04, (pci_read32(p, 0x04) & 0xffffu) | PCI_CMD_MEMORY_MASTER);
+	/* First as a device without a _CCA, which must be refused; then as QEMU names its
+	 * devices, Name (_CCA, One), PCI being cache-coherent. */
 	acpi_xhci[acpi_xhci_count++] =
 	    (struct aml_mmio_device){.base = base, .size = TEST_XHCI_REG_SIZE};
+	acpi_xhci[acpi_xhci_count++] = (struct aml_mmio_device){
+	    .base = base, .size = TEST_XHCI_REG_SIZE, .has_cca = true, .coherent = true};
 	return true;
 }
 #endif
