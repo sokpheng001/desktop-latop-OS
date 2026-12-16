@@ -186,7 +186,7 @@ void kernel_main(uptr dtb, uptr boot_info)
 
 	/* First, so any fault from here on is reported instead of hanging silently. */
 	arch_exception_init();
-	hal_init();
+	hal_init(dtb);
 	console_init();
 
 	kprintf("\n%s %s\n", OS001_NAME, OS001_VERSION);

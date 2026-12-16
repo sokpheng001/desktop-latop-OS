@@ -585,7 +585,9 @@ for run in $RUNS; do
               -chardev file,id=vc,path=$vcon_log,input-path=$vcon_in"
         expect=$(printf '%s\n' "$expect" | grep -vF -e "virtio: 32 slots" \
             -e "Keys:   QEMU" -e "Disk:   virtio block device at 0x")
-        vcon_expect=$(printf '%s\n' "Serial: virtio console at 00:03.0, also the console" \
+        # The boot report from before the console was found is replayed to it.
+        vcon_expect=$(printf '%s\n' "$BANNER" "Board:  qemu-virt" \
+            "Serial: virtio console at 00:03.0, also the console" \
             "PCI:    00:03.0 1af4:1003 other, driver virtio-console" \
             "$HELLO_BIN_LINE" "${SHELL_PROMPT}version" "$BANNER" "vcon-ok")
         expect=$(printf '%s\n' "$expect" "virtio: 32 slots, 0 in use" \
@@ -875,7 +877,7 @@ for run in $RUNS; do
                     "(4 KB each), from the UEFI memory map in " "MMU:    on, caches on" \
                     "$(random_expect rpi4)" \
                     "ACPI:   revision 2, OEM BOCHS , " " tables: FACP APIC " " GTDT " " SPCR " \
-                    "Serial: PL011 at 0x0000000009000000, GSI 33 (SPCR), the console" \
+                    "Serial: PL011 at 0x0000000009000000, GSI 33 (SPCR), the console; first written now, the report before it replayed" \
                     "$gicline" \
                     "Screen: 800x600 from UEFI (GOP), 32-bit pixels at 0x" \
                     "Console: 66x30 characters on the screen" "Hello from OS-001!" \

@@ -6,6 +6,7 @@
  * HAL implementation for the QEMU virt board.
  */
 
+#include "arch.h"
 #include "block.h"
 #include "board.h"
 #include "compiler.h"
@@ -57,10 +58,57 @@ static struct pl011 console = {
     .base = BOARD_UART_BASE,
     .clock_hz = BOARD_UART_CLOCK_HZ,
 };
+static bool serial_on; /* the PL011 is set up and written */
 
-void hal_init(void)
+/*
+ * ACPI-only boots (no device tree): nothing is assumed at the board's fixed addresses,
+ * as a virtual machine that is not QEMU (Apple's Virtualization framework) may have
+ * nothing there and fault. The serial port comes from the SPCR and the GIC from the
+ * MADT (hal_acpi_devices).
+ */
+static bool acpi_only;
+
+/*
+ * The boot report, kept from the first byte, so a console found later (the SPCR's
+ * serial port, a virtio console) still shows all of it. Recording stops when full.
+ */
+#define BOOT_LOG_SIZE 16384u
+static char boot_log[BOOT_LOG_SIZE];
+static usize boot_log_len;
+static bool boot_log_cut; /* bytes came after it was full */
+
+/* A virtio console over PCI, once found: Apple's Virtualization framework gives its
+ * serial port this way. */
+static struct virtio_console vconsole;
+
+/* The boot report so far, written to out. */
+static void boot_log_replay(void (*out)(void *ctx, char c), void *ctx)
 {
+	static const char cut[] = "\r\n[the rest of the boot report was not kept]\r\n";
+
+	for (usize i = 0; i < boot_log_len; i++)
+		out(ctx, boot_log[i]);
+	for (usize i = 0; boot_log_cut && i < sizeof(cut) - 1; i++)
+		out(ctx, cut[i]);
+}
+
+static void serial_out(void *ctx, char c)
+{
+	pl011_putc(ctx, c);
+}
+
+static void vconsole_out(void *ctx, char c)
+{
+	virtio_console_putc(ctx, c);
+}
+
+void hal_init(uptr dtb)
+{
+	acpi_only = dtb == 0;
+	if (acpi_only)
+		return;
 	pl011_init(&console, CONSOLE_BAUD);
+	serial_on = true;
 	if (gic_arch_version(BOARD_GICD_BASE) >= 3) {
 		gic_version = gicv3_init(&gic3) ? 3 : 0;
 	} else {
@@ -69,19 +117,23 @@ void hal_init(void)
 	}
 }
 
-/* A virtio console over PCI, once found: Apple's Virtualization framework gives its
- * serial port this way. It gets everything written from then on, and is read too. */
-static struct virtio_console vconsole;
-
 void hal_console_putc(char c)
 {
-	pl011_putc(&console, c);
+	unsigned long flags = arch_irq_save();
+
+	if (boot_log_len < BOOT_LOG_SIZE)
+		boot_log[boot_log_len++] = c;
+	else
+		boot_log_cut = true;
+	arch_irq_restore(flags);
+	if (serial_on)
+		pl011_putc(&console, c);
 	virtio_console_putc(&vconsole, c);
 }
 
 int hal_console_getc(void)
 {
-	int c = pl011_getc(&console);
+	int c = serial_on ? pl011_getc(&console) : -1;
 
 	return c >= 0 ? c : virtio_console_getc(&vconsole);
 }
@@ -221,6 +273,46 @@ static void pci_add_window(u64 base, u64 size, u64 translation)
 	pci_window_count++;
 }
 
+/*
+ * ACPI-only boots: the GIC the MADT names, its version from the distributor's own ID
+ * (which must agree with the MADT's, 0 meaning unspecified), set up only if all its
+ * registers lie in the device window.
+ */
+static void acpi_gic(const struct acpi_gic *g)
+{
+	gic_reported = true;
+	if (!g) {
+		kprintf("GIC:    none in the MADT: no interrupts\n");
+		return;
+	}
+	u32 v = in_mmio(g->dist_base, GICD_REG_SIZE) ? gic_arch_version((uptr)g->dist_base) : 0;
+
+	if (v >= 3 && (g->version == 0 || g->version >= 3) &&
+	    in_mmio(g->redist_base, GICR_REG_SIZE)) {
+		gic3.dist_base = (uptr)g->dist_base;
+		gic3.redist_base = (uptr)g->redist_base;
+		gic_version = gicv3_init(&gic3) ? 3 : 0;
+	} else if (v == 2 && (g->version == 0 || g->version == 2) &&
+		   in_mmio(g->cpu_base, GICC_REG_SIZE)) {
+		gic.dist_base = (uptr)g->dist_base;
+		gic.cpu_base = (uptr)g->cpu_base;
+		gicv2_init(&gic);
+		gic_version = 2;
+	}
+	if (gic_version == 3)
+		kprintf("GIC:    v3, distributor at %p, redistributors at %p, %u CPU%s (MADT)\n",
+			(void *)gic3.dist_base, (void *)gic3.redist_base, g->cpus,
+			g->cpus == 1 ? "" : "s");
+	else if (gic_version == 2)
+		kprintf("GIC:    v2, distributor at %p, CPU interface at %p, %u CPU%s (MADT)\n",
+			(void *)gic.dist_base, (void *)gic.cpu_base, g->cpus,
+			g->cpus == 1 ? "" : "s");
+	else
+		kprintf("GIC:    the MADT's GIC (version %u at %p) cannot be used: no "
+			"interrupts\n",
+			g->version, (void *)(uptr)g->dist_base);
+}
+
 void hal_acpi_devices(const struct hal_acpi *acpi)
 {
 	const struct acpi_spcr *spcr = acpi->spcr;
@@ -241,22 +333,33 @@ void hal_acpi_devices(const struct hal_acpi *acpi)
 			       acpi->pci_windows[i].translation);
 	if (acpi->gtdt)
 		acpi_timer(acpi->gtdt);
-	if (spcr) {
-		if ((spcr->interface_type == ACPI_SPCR_PL011 ||
-		     spcr->interface_type == ACPI_SPCR_SBSA) &&
-		    spcr->space == ACPI_SPACE_MEMORY && in_mmio(spcr->base, PL011_REG_SIZE)) {
-			if (console.base != spcr->base) {
-				console.base = (uptr)spcr->base;
-				pl011_init(&console, CONSOLE_BAUD);
-			}
-			kprintf("Serial: PL011 at %p, GSI %u (SPCR), the console\n",
-				(void *)console.base, spcr->has_gsiv ? spcr->gsiv : 0);
-		} else {
-			kprintf("Serial: the SPCR's port (type %u at %p) is not usable; keeping "
-				"the PL011 at %p\n",
-				spcr->interface_type, (void *)(uptr)spcr->base,
-				(void *)console.base);
+	if (spcr &&
+	    (spcr->interface_type == ACPI_SPCR_PL011 || spcr->interface_type == ACPI_SPCR_SBSA) &&
+	    spcr->space == ACPI_SPACE_MEMORY && in_mmio(spcr->base, PL011_REG_SIZE)) {
+		bool replayed = !serial_on;
+
+		if (!serial_on || console.base != spcr->base) {
+			console.base = (uptr)spcr->base;
+			pl011_init(&console, CONSOLE_BAUD);
+			/* A port first written now gets the report it missed. */
+			if (replayed)
+				boot_log_replay(serial_out, &console);
+			serial_on = true;
 		}
+		kprintf("Serial: PL011 at %p, GSI %u (SPCR), the console%s\n", (void *)console.base,
+			spcr->has_gsiv ? spcr->gsiv : 0,
+			replayed ? "; first written now, the report before it replayed" : "");
+	} else if (spcr && serial_on) {
+		kprintf("Serial: the SPCR's port (type %u at %p) is not usable; keeping the "
+			"PL011 at %p\n",
+			spcr->interface_type, (void *)(uptr)spcr->base, (void *)console.base);
+	} else if (!serial_on) {
+		kprintf("Serial: none usable in the SPCR; the screen and a virtio console show "
+			"the report\n");
+	}
+	if (acpi_only) {
+		acpi_gic(g);
+		return;
 	}
 	if (!g)
 		return;
@@ -666,6 +769,8 @@ static void pci_drivers(void)
 					p->bus, p->dev, p->func, why);
 				continue;
 			}
+			/* The report so far first, then everything from here on. */
+			boot_log_replay(vconsole_out, &con);
 			vconsole = con;
 			pci_driver[i] = "virtio-console";
 			kprintf("Serial: virtio console at %02x:%02x.%u, also the console\n",

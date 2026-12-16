@@ -14,8 +14,13 @@
 
 #ifndef __ASSEMBLY__
 
-/* Bring up the board's early devices (console first). Called once, from kernel_main. */
-void hal_init(void);
+/*
+ * Bring up the board's early devices (console first). Called once, from kernel_main,
+ * with the device tree, or 0 if the firmware described the machine with ACPI tables
+ * only: a board then touches no device at a fixed address, and waits for the tables to
+ * name them (hal_acpi_devices).
+ */
+void hal_init(uptr dtb);
 
 /* Write one raw byte to the console, waiting while the transmitter is busy. */
 void hal_console_putc(char c);

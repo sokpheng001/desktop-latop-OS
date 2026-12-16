@@ -73,8 +73,9 @@ static void board_uart_pins(void)
 	mmio_write32(pull, val);
 }
 
-void hal_init(void)
+void hal_init(uptr dtb)
 {
+	(void)dtb; /* the Pi's firmware always passes one; its devices are fixed */
 	board_uart_pins();
 	pl011_init(&console, CONSOLE_BAUD);
 	gicv2_init(&gic);
