@@ -5,8 +5,8 @@
  *
  * virtio devices over PCI (drivers/virtio_pci/virtio_pci.c): the modern transport of
  * OASIS "Virtual I/O Device (VIRTIO) Version 1.2", section 4.1, as on QEMU/KVM, Proxmox
- * and similar hosts: block devices (requests through virtio_blk_rw), keyboards and
- * entropy devices (random data).
+ * and similar hosts: block devices (requests through virtio_blk_rw), keyboards,
+ * entropy devices (random data) and consoles.
  */
 
 #ifndef OS001_DRIVERS_VIRTIO_PCI_H
@@ -60,6 +60,44 @@ bool virtio_pci_is_rng(const struct pci_dev *pci);
  */
 int virtio_pci_rng_read(const struct pci_dev *pci, bool (*map)(u64 addr, u64 size), u8 *out,
 			u32 len, const char **why);
+
+/* Bytes a virtio console collects before it sends them (a line usually fits). */
+#define VIRTIO_CONSOLE_TX_MAX 1024u
+
+/* A virtio console (5.3): port 0 only, polled. */
+struct virtio_console {
+	uptr rx, tx;		   /* one page each: the receive and transmit queues */
+	uptr rx_notify, tx_notify; /* their notify addresses */
+	u16 rx_avail, rx_used;	   /* receive buffers handed over, and taken back (wrap) */
+	u16 tx_avail;		   /* transmit buffers handed over (wraps) */
+	u32 rx_pos;		   /* bytes already taken from the current receive buffer */
+	u32 tx_len;		   /* bytes waiting in the transmit buffer */
+	bool ready;		   /* set up and answering */
+	bool busy;		   /* inside a send: a nested write is dropped */
+};
+
+/* Whether pci is a virtio console: modern (0x1043) or transitional (0x1003). */
+bool virtio_pci_is_console(const struct pci_dev *pci);
+
+/*
+ * Set up the virtio console pci (5.3) without any feature (one port, no control queue):
+ * its receive queue is filled with buffers the device writes typed bytes into, and its
+ * transmit queue sends what virtio_console_putc collects. Apple's Virtualization
+ * framework gives a virtual machine its serial port this way. Returns 0, or -1 with a
+ * reason in *why.
+ */
+int virtio_pci_console_probe(const struct pci_dev *pci, bool (*map)(u64 addr, u64 size),
+			     struct virtio_console *con, const char **why);
+
+/* Collect c for the console; a full buffer or a newline sends what was collected. */
+void virtio_console_putc(struct virtio_console *con, char c);
+
+/* Send what was collected, waiting (with a time limit) until the device has it. */
+void virtio_console_flush(struct virtio_console *con);
+
+/* The next typed byte without waiting, or -1. Sends what was collected first, so a
+ * prompt is out before its answer is read. */
+int virtio_console_getc(struct virtio_console *con);
 
 #endif /* !__ASSEMBLY__ */
 

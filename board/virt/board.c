@@ -69,14 +69,21 @@ void hal_init(void)
 	}
 }
 
+/* A virtio console over PCI, once found: Apple's Virtualization framework gives its
+ * serial port this way. It gets everything written from then on, and is read too. */
+static struct virtio_console vconsole;
+
 void hal_console_putc(char c)
 {
 	pl011_putc(&console, c);
+	virtio_console_putc(&vconsole, c);
 }
 
 int hal_console_getc(void)
 {
-	return pl011_getc(&console);
+	int c = pl011_getc(&console);
+
+	return c >= 0 ? c : virtio_console_getc(&vconsole);
 }
 
 static const struct hal_mmio_range mmio_ranges[] = {
@@ -651,6 +658,18 @@ static void pci_drivers(void)
 			usb_init(p);
 			if (have_usb)
 				pci_driver[i] = "xhci";
+		} else if (!vconsole.ready && virtio_pci_is_console(p)) {
+			struct virtio_console con;
+
+			if (virtio_pci_console_probe(p, pci_map_bar, &con, &why) != 0) {
+				kprintf("Serial: virtio console %02x:%02x.%u not used (%s)\n",
+					p->bus, p->dev, p->func, why);
+				continue;
+			}
+			vconsole = con;
+			pci_driver[i] = "virtio-console";
+			kprintf("Serial: virtio console at %02x:%02x.%u, also the console\n",
+				p->bus, p->dev, p->func);
 		} else if (!have_rng && virtio_pci_is_rng(p)) {
 			have_rng = rng_seed(p);
 			if (have_rng)

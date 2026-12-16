@@ -143,7 +143,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -387,6 +387,7 @@ for run in $RUNS; do
     uefi_drive= # default: the ESP folder (set below)
     virt_cpu="-cpu cortex-a72"
     virt_image_only=
+    vcon_expect= # lines the virtio console's output must hold (virt-vconsole)
     expect=$(common_expect "$board")
     case "$variant" in
     "")
@@ -569,6 +570,27 @@ for run in $RUNS; do
             "Self-test: pointer ready at 640,400" \
             "Self-test: pointer press 1 at 710,470, buttons 1" \
             "Self-test: pointer press 2 at 0,470, buttons 2" "Self-test: pointer done")
+        ;;
+    vconsole)
+        # virt only: a virtio console over PCI, as Apple's Virtualization framework
+        # gives a virtual machine its serial port. Typed bytes come in through it
+        # (QEMU reads them from a file) and must reach the shell; from the moment it is
+        # found, everything the kernel writes must go out through it too.
+        vcon_log="$LOG_DIR/vcon-$run.log"
+        vcon_in="$LOG_DIR/vcon-$run.in"
+        rm -f "$vcon_log"
+        printf 'version\necho vcon-X\bok\n' > "$vcon_in"
+        virt_pci_direct="-device virtio-blk-pci,drive=disk0,addr=0x2,disable-legacy=on
+              -device virtio-serial-pci,addr=0x3 -device virtconsole,chardev=vc
+              -chardev file,id=vc,path=$vcon_log,input-path=$vcon_in"
+        expect=$(printf '%s\n' "$expect" | grep -vF -e "virtio: 32 slots" \
+            -e "Keys:   QEMU" -e "Disk:   virtio block device at 0x")
+        vcon_expect=$(printf '%s\n' "Serial: virtio console at 00:03.0, also the console" \
+            "PCI:    00:03.0 1af4:1003 other, driver virtio-console" \
+            "$HELLO_BIN_LINE" "${SHELL_PROMPT}version" "$BANNER" "vcon-ok")
+        expect=$(printf '%s\n' "$expect" "virtio: 32 slots, 0 in use" \
+            "Disk:   virtio block device at 00:02.0, 131072 sectors (65536 KiB)" \
+            "$vcon_expect") # last: the run waits for it
         ;;
     usbtablet)
         # as usbmouse with QEMU's USB tablet (UTM's pointer), which has no boot
@@ -1395,6 +1417,15 @@ f.seek(n); b = f.read(1); f.seek(n); f.write(bytes([b[0] ^ 1]))' "$refused/OS001
     if [ -n "$image_sum" ] && [ "$(cksum < "${uefi_drive:-$pc_boot}")" != "$image_sum" ]; then
         missing=$(printf '%s\n' "$missing" "${uefi_drive:-$pc_boot} unchanged (nothing writes the boot disk)")
         missing=${missing#"${missing%%[![:space:]]*}"}
+    fi
+    if [ -n "$vcon_expect" ]; then
+        vcon_missing=$(printf '%s\n' "$vcon_expect" | while IFS= read -r line; do
+            grep -qF -- "$line" "$vcon_log" 2>/dev/null || echo "$line (on the virtio console)"
+        done)
+        if [ -n "$vcon_missing" ]; then
+            missing=$(printf '%s\n' "$missing" "$vcon_missing")
+            missing=${missing#"${missing%%[![:space:]]*}"}
+        fi
     fi
     if [ -n "$nvme_sum" ] && [ "$(cksum < "$nvme_img")" != "$nvme_sum" ]; then
         missing=$(printf '%s\n' "$missing" "$nvme_img unchanged (the NVMe driver is read-only)")

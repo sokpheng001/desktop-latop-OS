@@ -19,6 +19,7 @@
 /* Device IDs (spec 5). 0 means an empty slot. */
 #define VIRTIO_ID_NONE	  0u
 #define VIRTIO_ID_BLOCK	  2u
+#define VIRTIO_ID_CONSOLE 3u
 #define VIRTIO_ID_ENTROPY 4u
 #define VIRTIO_ID_INPUT	  18u
 

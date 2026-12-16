@@ -8,7 +8,8 @@
  * Local Bus Specification 3.0 (capability list, BARs). The device describes where its
  * register blocks are with vendor-specific PCI capabilities; every one of them is checked
  * to lie inside its BAR before use. Requests then go through the shared block and input
- * code (drivers/virtio/virtio_blk.c, virtio_input.c).
+ * code (drivers/virtio/virtio_blk.c, virtio_input.c); entropy devices and consoles
+ * are driven here.
  */
 
 #include "drivers/virtio_pci.h"
@@ -42,6 +43,8 @@
 #define DEVICE_BLK_TRANSITIONAL 0x1001u
 #define DEVICE_RNG_MODERN	(0x1040u + VIRTIO_ID_ENTROPY)
 #define DEVICE_RNG_TRANSITIONAL 0x1005u
+#define DEVICE_CON_MODERN	(0x1040u + VIRTIO_ID_CONSOLE)
+#define DEVICE_CON_TRANSITIONAL 0x1003u
 
 /* virtio PCI capability (4.1.4): cfg_type, bar, offset, length; notify adds a
  * multiplier. */
@@ -87,6 +90,14 @@
 #define VIRTQ_RNG_REQUESTQ 0u
 #define RNG_POLL_LIMIT	   100000000u
 
+/* Console without the multiport feature: port 0's receive and transmit queues (5.3.2).
+ * Receive buffers: VIRTQ_SIZE of CON_RX_BUF bytes after the rings; the transmit buffer
+ * likewise. Polls of the used ring before the device is given up on. */
+#define VIRTQ_CON_RECEIVEQ  0u
+#define VIRTQ_CON_TRANSMITQ 1u
+#define CON_RX_BUF	    64u
+#define CON_POLL_LIMIT	    10000000u
+
 struct region {
 	uptr base; /* mapped address of the block */
 	u32 length;
@@ -107,6 +118,12 @@ bool virtio_pci_is_blk(const struct pci_dev *pci)
 bool virtio_pci_is_input(const struct pci_dev *pci)
 {
 	return pci->vendor == PCI_VENDOR_VIRTIO && pci->device == DEVICE_INPUT_MODERN;
+}
+
+bool virtio_pci_is_console(const struct pci_dev *pci)
+{
+	return pci->vendor == PCI_VENDOR_VIRTIO &&
+	       (pci->device == DEVICE_CON_MODERN || pci->device == DEVICE_CON_TRANSITIONAL);
 }
 
 bool virtio_pci_is_rng(const struct pci_dev *pci)
@@ -469,4 +486,156 @@ int virtio_pci_rng_read(const struct pci_dev *pci, bool (*map)(u64 addr, u64 siz
 		((volatile u8 *)page)[i] = 0;
 	pmm_free_page(page);
 	return got;
+}
+
+static uptr zeroed_page(void)
+{
+	uptr page = pmm_alloc_page();
+
+	for (usize i = 0; page && i < PMM_PAGE_SIZE; i++)
+		((volatile u8 *)page)[i] = 0;
+	return page;
+}
+
+/* Hand receive buffer id back to the device (2.7.13). */
+static void rx_give(struct virtio_console *con, u16 id)
+{
+	volatile struct virtq_avail *avail = (void *)(con->rx + QUEUE_OFF_AVAIL);
+
+	avail->ring[con->rx_avail % VIRTQ_SIZE] = id;
+	mmio_order();
+	avail->idx = ++con->rx_avail;
+	mmio_barrier();
+}
+
+int virtio_pci_console_probe(const struct pci_dev *pci, bool (*map)(u64 addr, u64 size),
+			     struct virtio_console *con, const char **why)
+{
+	struct layout l;
+	u64 accept;
+
+	*con = (struct virtio_console){0};
+	*why = "not a virtio console";
+	if (!virtio_pci_is_console(pci) || !begin(pci, map, 0, 0, &l, &accept, why))
+		return -1;
+	uptr common = l.r[CFG_COMMON].base;
+
+	con->rx = zeroed_page();
+	con->tx = zeroed_page();
+	if (!con->rx || !con->tx)
+		goto out_of_memory;
+
+	/* Every receive buffer is the device's to write (5.3.6.1: never device-readable). */
+	volatile struct virtq_desc *desc = (void *)(con->rx + QUEUE_OFF_DESC);
+
+	for (u16 i = 0; i < VIRTQ_SIZE; i++) {
+		desc[i].addr = (u64)(con->rx + QUEUE_OFF_FREE + i * CON_RX_BUF);
+		desc[i].len = CON_RX_BUF;
+		desc[i].flags = VIRTQ_DESC_F_WRITE;
+		desc[i].next = 0;
+	}
+	if (!setup_queue(&l, VIRTQ_CON_RECEIVEQ, con->rx, &con->rx_notify, why) ||
+	    !setup_queue(&l, VIRTQ_CON_TRANSMITQ, con->tx, &con->tx_notify, why)) {
+		/* FAILED was set, but the device may still own the queues: reset it first. */
+		if (reset(common)) {
+			pmm_free_page(con->rx);
+			pmm_free_page(con->tx);
+		}
+		*con = (struct virtio_console){0};
+		return -1;
+	}
+	set_status(common, VIRTIO_STATUS_DRIVER_OK);
+	for (u16 i = 0; i < VIRTQ_SIZE; i++)
+		rx_give(con, i);
+	mmio_write16(con->rx_notify, VIRTQ_CON_RECEIVEQ);
+	con->ready = true;
+	return 0;
+
+out_of_memory:
+	if (con->rx)
+		pmm_free_page(con->rx);
+	if (con->tx)
+		pmm_free_page(con->tx);
+	*con = (struct virtio_console){0};
+	return fail(common, why, "out of memory");
+}
+
+void virtio_console_flush(struct virtio_console *con)
+{
+	if (!con->ready || con->busy || con->tx_len == 0)
+		return;
+	con->busy = true;
+
+	volatile struct virtq_desc *desc = (void *)(con->tx + QUEUE_OFF_DESC);
+	volatile struct virtq_avail *avail = (void *)(con->tx + QUEUE_OFF_AVAIL);
+	volatile struct virtq_used *used = (void *)(con->tx + QUEUE_OFF_USED);
+
+	/* One device-readable buffer (5.3.6.1), sent and waited for before the next. */
+	desc[0].addr = (u64)(con->tx + QUEUE_OFF_FREE);
+	desc[0].len = con->tx_len;
+	desc[0].flags = 0;
+	desc[0].next = 0;
+	avail->ring[con->tx_avail % VIRTQ_SIZE] = 0;
+	mmio_order();
+	avail->idx = ++con->tx_avail;
+	mmio_barrier();
+	mmio_write16(con->tx_notify, VIRTQ_CON_TRANSMITQ);
+
+	u32 polls = 0;
+
+	while (used->idx != con->tx_avail && ++polls < CON_POLL_LIMIT)
+		;
+	/* A device that stopped answering is not written to again: it may still own the
+	 * buffer, and every later line would wait the whole time limit. */
+	if (polls == CON_POLL_LIMIT)
+		con->ready = false;
+	con->tx_len = 0;
+	con->busy = false;
+}
+
+void virtio_console_putc(struct virtio_console *con, char c)
+{
+	if (!con->ready || con->busy)
+		return;
+	((volatile char *)(con->tx + QUEUE_OFF_FREE))[con->tx_len++] = c;
+	if (c == '\n' || con->tx_len == VIRTIO_CONSOLE_TX_MAX)
+		virtio_console_flush(con);
+}
+
+int virtio_console_getc(struct virtio_console *con)
+{
+	virtio_console_flush(con);
+	if (!con->ready || con->busy)
+		return -1;
+
+	volatile struct virtq_used *used = (void *)(con->rx + QUEUE_OFF_USED);
+
+	while (used->idx != con->rx_used) {
+		/* Read the element only after seeing the used index move. */
+		mmio_order();
+		u32 id = used->ring[con->rx_used % VIRTQ_SIZE].id;
+		u32 len = used->ring[con->rx_used % VIRTQ_SIZE].len;
+
+		if (id >= VIRTQ_SIZE) {
+			con->ready = false; /* the device broke the ring's rules */
+			return -1;
+		}
+		if (len > CON_RX_BUF)
+			len = CON_RX_BUF;
+		int c = -1;
+
+		if (con->rx_pos < len)
+			c = ((volatile u8 *)(con->rx + QUEUE_OFF_FREE +
+					     id * CON_RX_BUF))[con->rx_pos++];
+		if (con->rx_pos >= len) {
+			/* Buffer used up: back to the device. */
+			con->rx_pos = 0;
+			con->rx_used++;
+			rx_give(con, (u16)id);
+			mmio_write16(con->rx_notify, VIRTQ_CON_RECEIVEQ);
+		}
+		if (c >= 0)
+			return c;
+	}
+	return -1;
 }
