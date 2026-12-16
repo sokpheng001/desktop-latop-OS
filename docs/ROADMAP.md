@@ -175,7 +175,9 @@ machines on Apple Silicon Macs have, finding its hardware through ACPI.
 ## Writing code on OS-001 (after Phase 9)
 Goal: OS-001 can be used to write, build and run programs on itself, one small step at
 a time.
-- [ ] FAT32 writing: create, change and delete files and directories, in an order that leaves the volume readable if the power fails part-way; host-tested on disk images
+- [x] FAT32 writing, part 1: allocate and free cluster chains in every FAT copy, in an order that leaves at most lost space if the power fails part-way; host-tested on disk images, with writes cut off at every point
+- [ ] FAT32 writing, part 2: create a file in the root directory and write its data (the data and its chain written before the directory entry that refers to them), and change or extend an existing file; host-tested
+- [ ] FAT32 writing, part 3: delete files (the directory entry before the chain), create and remove directories, and keep the FSInfo free count as a hint; host-tested
 - [ ] File system calls for programs: open, read, write, close and list a directory, each checked against the program's permissions
 - [ ] Larger programs: more code and data pages, a heap that grows on request, and arguments from the shell
 - [ ] Shell commands for files: `ls`, `cat`, `cp`, `mv`, `rm`, `mkdir`

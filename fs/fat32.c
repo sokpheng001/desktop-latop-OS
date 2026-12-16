@@ -3,7 +3,7 @@
  * Date: 2026-11-30
  * Authors: kwan, oda, sokpheng001
  *
- * Read-only FAT32, written from Microsoft's "FAT32 File System Specification" (FAT:
+ * FAT32, written from Microsoft's "FAT32 File System Specification" (FAT:
  * General Overview of On-Disk Format, version 1.03, 2000; section names below refer to
  * it). Every value read from the disk is checked before it is used, so a damaged or
  * hostile volume makes a call fail instead of reading outside the volume or looping.
@@ -36,6 +36,9 @@
 #define FAT_ENTRY_SIZE	    4u
 #define FAT_ENTRY_MASK	    0x0fffffffu
 #define FAT_EOC_MIN	    0x0ffffff8u /* this value or above ends a chain */
+#define FAT_EOC		    0x0fffffffu /* the end-of-chain mark written */
+#define FAT_FREE	    0u		/* a free cluster's entry */
+#define FAT_RESERVED_BITS   0xf0000000u /* kept as they are when an entry is written */
 #define FAT_FIRST_CLUSTER   2u
 #define FAT_ENTRIES_PER_SEC (FAT32_SECTOR_SIZE / FAT_ENTRY_SIZE)
 
@@ -142,6 +145,9 @@ int fat32_mount(struct fat32 *fs, const struct block_dev *dev)
 	fs->data_start = (u32)data_start;
 	fs->clusters = (u32)clusters;
 	fs->root_cluster = le32(b + BPB_ROOT_CLUS);
+	fs->fat_size = fat_sz;
+	fs->fats = nfats;
+	fs->next_free = FAT_FIRST_CLUSTER;
 	if (!cluster_valid(fs, fs->root_cluster))
 		return -1;
 
@@ -317,4 +323,109 @@ long fat32_read(struct fat32 *fs, const struct fat32_file *f, u32 offset, void *
 		}
 	}
 	return (long)copied;
+}
+
+/* Cluster's FAT entry (low 28 bits) from the first FAT, in *v. */
+static int fat_get(struct fat32 *fs, u32 cluster, u32 *v)
+{
+	if (load(fs, fs->fat_start + cluster / FAT_ENTRIES_PER_SEC) != 0)
+		return -1;
+	*v = le32(fs->buf + cluster % FAT_ENTRIES_PER_SEC * FAT_ENTRY_SIZE) & FAT_ENTRY_MASK;
+	return 0;
+}
+
+/* Set cluster's FAT entry to v in every FAT copy, keeping its top four bits ("FAT
+ * Data Structure": they are reserved and must be preserved). */
+static int fat_set(struct fat32 *fs, u32 cluster, u32 v)
+{
+	for (u32 k = 0; k < fs->fats; k++) {
+		u64 sector = fs->fat_start + (u64)k * fs->fat_size + cluster / FAT_ENTRIES_PER_SEC;
+		u8 *e = fs->buf + cluster % FAT_ENTRIES_PER_SEC * FAT_ENTRY_SIZE;
+
+		if (load(fs, sector) != 0)
+			return -1;
+
+		u32 old = le32(e), now = (old & FAT_RESERVED_BITS) | (v & FAT_ENTRY_MASK);
+
+		for (u32 i = 0; i < FAT_ENTRY_SIZE; i++)
+			e[i] = (u8)(now >> (8 * i));
+		if (block_write(fs->dev, sector, fs->buf, 1) != 0) {
+			fs->cached = FAT32_NO_SECTOR; /* the buffer no longer matches the disk */
+			return -1;
+		}
+	}
+	return 0;
+}
+
+/* The next free cluster at or after from (wrapping around once), in *found. */
+static int find_free(struct fat32 *fs, u32 from, u32 *found)
+{
+	for (u32 i = 0; i < fs->clusters; i++) {
+		u32 c = FAT_FIRST_CLUSTER + (from - FAT_FIRST_CLUSTER + i) % fs->clusters, v;
+
+		if (fat_get(fs, c, &v) != 0)
+			return -1;
+		if (v == FAT_FREE) {
+			*found = c;
+			return 0;
+		}
+	}
+	return -1;
+}
+
+int fat32_alloc_chain(struct fat32 *fs, u32 count, u32 *first)
+{
+	u32 start = cluster_valid(fs, fs->next_free) ? fs->next_free : FAT_FIRST_CLUSTER;
+	u32 free = 0;
+
+	if (count == 0 || count > FAT32_ALLOC_MAX || fs->dev->read_only)
+		return -1;
+	/* Enough free clusters first, so a full volume is left as it was. */
+	for (u32 i = 0; i < fs->clusters && free < count; i++) {
+		u32 v;
+
+		if (fat_get(fs, FAT_FIRST_CLUSTER + i, &v) != 0)
+			return -1;
+		free += v == FAT_FREE;
+	}
+	if (free < count)
+		return -1;
+
+	u32 prev = 0, c = 0;
+
+	for (u32 n = 0; n < count; n++) {
+		/* The new cluster becomes the end, then the chain is linked to it. */
+		if (find_free(fs, prev ? prev + 1 : start, &c) != 0 || fat_set(fs, c, FAT_EOC) != 0)
+			return -1;
+		if (!prev)
+			*first = c;
+		else if (fat_set(fs, prev, c) != 0)
+			return -1;
+		prev = c;
+	}
+	fs->next_free = c + 1;
+	return 0;
+}
+
+long fat32_free_chain(struct fat32 *fs, u32 first)
+{
+	u32 c = first;
+	long freed = 0;
+
+	if (fs->dev->read_only || !cluster_valid(fs, first) || first == fs->root_cluster)
+		return -1;
+	/* At most every cluster once: a longer chain loops. */
+	for (u32 n = 0; n < fs->clusters; n++) {
+		u32 next;
+
+		if (fat_get(fs, c, &next) != 0 || next == FAT_FREE || fat_set(fs, c, FAT_FREE) != 0)
+			return -1;
+		freed++;
+		if (next >= FAT_EOC_MIN)
+			return freed;
+		if (!cluster_valid(fs, next))
+			return -1;
+		c = next;
+	}
+	return -1;
 }

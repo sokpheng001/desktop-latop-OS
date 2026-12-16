@@ -59,11 +59,29 @@ static int fake_read(void *ctx, u64 sector, void *buf, u32 count)
 	return 0;
 }
 
+/* Writes go to the image; after writes_left more writes (if it is not negative) every
+ * write fails, as a power cut would stop them. */
+static long writes_left = -1;
+static u64 writes;
+
+static int fake_write(void *ctx, u64 sector, const void *buf, u32 count)
+{
+	(void)ctx;
+	if (writes_left == 0)
+		return -1;
+	if (writes_left > 0)
+		writes_left--;
+	writes++;
+	memcpy(image + sector * FAT32_SECTOR_SIZE, buf, (usize)count * FAT32_SECTOR_SIZE);
+	return 0;
+}
+
 static struct block_dev disk = {
     .name = "fake",
     .sector_size = FAT32_SECTOR_SIZE,
     .read_only = true,
     .read = fake_read,
+    .write = fake_write,
 };
 
 static long load_file(const char *path, u8 *buf, unsigned long max)
@@ -349,6 +367,161 @@ static void test_chains(void)
 	check(fat32_find(&fs, "HELLO.TXT", &f) == 0, "chains: the repaired directory fails");
 }
 
+/* Cluster c's entry in FAT copy k. */
+static u32 entry_in(u32 k, u32 c)
+{
+	return get32(image + ((usize)fs.fat_start + (usize)k * fs.fat_size) * FAT32_SECTOR_SIZE +
+		     (usize)c * 4u) &
+	       0x0fffffffu;
+}
+
+/* Whether both FAT copies are the same. */
+static bool fats_agree(void)
+{
+	return bytes_equal(image + (usize)fs.fat_start * FAT32_SECTOR_SIZE,
+			   image + ((usize)fs.fat_start + fs.fat_size) * FAT32_SECTOR_SIZE,
+			   (usize)fs.fat_size * FAT32_SECTOR_SIZE);
+}
+
+/* Follow the chain at first: its length, or -1 if it does not end properly. */
+static long chain_length(u32 first)
+{
+	u32 c = first;
+
+	for (long n = 1; n <= (long)fs.clusters; n++) {
+		u32 v = entry_in(0, c);
+
+		if (v >= 0x0ffffff8u)
+			return n;
+		if (v < 2u || v - 2u >= fs.clusters)
+			return -1;
+		c = v;
+	}
+	return -1;
+}
+
+static u32 free_clusters(void)
+{
+	u32 n = 0;
+
+	for (u32 c = 2; c < fs.clusters + 2u; c++)
+		n += entry_in(0, c) == 0;
+	return n;
+}
+
+/* Writing, part 1: allocating and freeing cluster chains. */
+static void test_alloc(void)
+{
+	u32 first = 0, second = 0, before;
+	struct fat32_file f;
+
+	check(fat32_alloc_chain(&fs, 3, &first) != 0, "alloc: a read-only disk is written");
+	disk.read_only = false;
+	check(mounts(), "alloc: remount");
+	before = free_clusters();
+	check(fat32_alloc_chain(&fs, 0, &first) != 0 &&
+		  fat32_alloc_chain(&fs, FAT32_ALLOC_MAX + 1, &first) != 0,
+	      "alloc: 0 or too many clusters accepted");
+	check(fat32_alloc_chain(&fs, 3, &first) == 0 && chain_length(first) == 3,
+	      "alloc: 3 clusters not linked into one ended chain");
+	check(fats_agree(), "alloc: the two FAT copies differ");
+	check(free_clusters() == before - 3, "alloc: not exactly 3 clusters taken");
+	check(fat32_alloc_chain(&fs, 2, &second) == 0 && chain_length(second) == 2 &&
+		  second != first && entry_in(0, second) != first,
+	      "alloc: a second chain overlaps the first");
+	check(fat32_find(&fs, "HELLO.TXT", &f) == 0, "alloc: an existing file is lost");
+
+	/* Freeing: the clusters come back, the other chain is untouched. */
+	check(fat32_free_chain(&fs, first) == 3 && free_clusters() == before - 2 &&
+		  chain_length(second) == 2 && fats_agree(),
+	      "free: 3 clusters not freed in both FATs");
+	check(fat32_free_chain(&fs, first) == -1, "free: a free cluster freed again");
+	check(fat32_free_chain(&fs, fs.root_cluster) == -1, "free: the root directory freed");
+	check(fat32_free_chain(&fs, 1) == -1 && fat32_free_chain(&fs, fs.clusters + 2u) == -1,
+	      "free: a cluster outside the volume accepted");
+
+	/* A loop: freed once around, then refused. */
+	u32 a = 0;
+
+	check(fat32_alloc_chain(&fs, 2, &a) == 0, "loop: alloc");
+	put32(image + (usize)fs.fat_start * FAT32_SECTOR_SIZE + (usize)entry_in(0, a) * 4u, a);
+	fs.cached = FAT32_NO_SECTOR;
+	check(fat32_free_chain(&fs, a) == -1, "free: a looping chain not refused");
+
+	/* A full volume: every free cluster but two marked bad (in the FAT that is read),
+	 * so three cannot be had and nothing may be written. */
+	u32 *marked = malloc((unsigned long)fs.clusters * sizeof(u32));
+	u32 nmarked = 0, spare = 0;
+
+	for (u32 c = 2; marked && c < fs.clusters + 2u; c++) {
+		if (entry_in(0, c) != 0)
+			continue;
+		if (spare < 2) {
+			spare++;
+			continue;
+		}
+		put32(image + (usize)fs.fat_start * FAT32_SECTOR_SIZE + (usize)c * 4u, FAT_BAD);
+		marked[nmarked++] = c;
+	}
+	check(mounts(), "full: remount");
+	u64 w = writes;
+
+	check(fat32_alloc_chain(&fs, 3, &a) != 0 && writes == w,
+	      "alloc: a full volume is written to");
+	for (u32 i = 0; i < nmarked; i++)
+		put32(image + (usize)fs.fat_start * FAT32_SECTOR_SIZE + (usize)marked[i] * 4u, 0);
+
+	/* A write fails part-way (a power cut): every cluster taken so far lies on a
+	 * properly ended chain of clusters that were free before; at most two such chains
+	 * (the chain so far, and the next cluster marked as an end before it is linked).
+	 * Nothing refers to them yet: lost space at most, never a shared cluster. */
+	u8 *was_free = malloc(fs.clusters + 2u);
+
+	for (long cut = 0; was_free && cut < 16; cut++) {
+		u32 c = 0, taken = 0, heads[3], nheads = 0;
+
+		check(mounts(), "cut: remount");
+		for (u32 x = 2; x < fs.clusters + 2u; x++)
+			was_free[x] = entry_in(0, x) == 0;
+		writes_left = cut;
+		int r = fat32_alloc_chain(&fs, 4, &c);
+
+		writes_left = -1;
+		for (u32 x = 2; x < fs.clusters + 2u; x++) {
+			if (!was_free[x] || entry_in(0, x) == 0)
+				continue;
+			taken++;
+
+			bool pointed = false;
+
+			for (u32 y = 2; y < fs.clusters + 2u && !pointed; y++)
+				pointed = was_free[y] && entry_in(0, y) == x;
+			if (!pointed && nheads < 3)
+				heads[nheads++] = x;
+		}
+		long on_chains = 0;
+
+		for (u32 h = 0; h < nheads; h++) {
+			long len = chain_length(heads[h]);
+			u32 x = heads[h];
+
+			check(len > 0, "cut: a chain taken does not end properly");
+			for (long i = 0; i < len; i++, x = entry_in(0, x))
+				check(was_free[x], "cut: a chain reaches a cluster in use");
+			on_chains += len > 0 ? len : 0;
+		}
+		check(taken <= 4 && nheads <= 2 && on_chains == (long)taken,
+		      "cut: the clusters taken are not on at most two ended chains");
+		if (r == 0)
+			check(taken == 4 && nheads == 1 && heads[0] == c,
+			      "cut: a finished allocation is not one chain from *first");
+		for (u32 h = 0; h < nheads; h++)
+			check(fat32_free_chain(&fs, heads[h]) > 0, "cut: a chain cannot be freed");
+	}
+	disk.read_only = true;
+	check(mounts(), "alloc: remount read-only");
+}
+
 int main(int argc, char **argv)
 {
 	if (argc != 3) {
@@ -377,6 +550,7 @@ int main(int argc, char **argv)
 	test_names();
 	test_chains();
 	test_boot_sector();
+	test_alloc();
 
 	if (failures) {
 		printf("fat32_test: %d failure(s)\n", failures);

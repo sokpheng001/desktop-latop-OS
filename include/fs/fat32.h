@@ -33,6 +33,9 @@ struct fat32 {
 	u32 data_start;	  /* first sector of cluster 2 */
 	u32 clusters;	  /* data clusters: valid numbers are 2 .. clusters + 1 */
 	u32 root_cluster; /* first cluster of the root directory */
+	u32 fat_size;	  /* sectors in each FAT */
+	u32 fats;	  /* copies of the FAT, all kept the same when writing */
+	u32 next_free;	  /* where the search for a free cluster starts (a hint) */
 	char label[FAT32_LABEL_SIZE];
 	u64 cached; /* sector held in buf, or FAT32_NO_SECTOR */
 	u8 buf[FAT32_SECTOR_SIZE] ATTR_ALIGNED(16);
@@ -74,6 +77,28 @@ int fat32_readdir(struct fat32 *fs, u32 index, char name[FAT32_NAME_SIZE], struc
  * chain is damaged or the device reports an error.
  */
 long fat32_read(struct fat32 *fs, const struct fat32_file *f, u32 offset, void *buf, u32 len);
+
+/* Most clusters one fat32_alloc_chain call takes (64 MiB with 32 KiB clusters). */
+#define FAT32_ALLOC_MAX 2048u
+
+/*
+ * Writing, part 1: cluster chains. Take count (1 to FAT32_ALLOC_MAX) free clusters and
+ * link them into a chain ending with an end-of-chain mark, in every FAT copy; the first
+ * goes to *first. Nothing is written unless enough clusters are free. Each cluster is
+ * marked as the chain's end before the one before it is linked to it, so a write that
+ * fails (or a power cut) part-way leaves a shorter, properly ended chain that nothing
+ * refers to yet: lost space at worst, never two files sharing a cluster. The data is not
+ * cleared. Returns 0, or -1 (volume full, read-only device, write error).
+ */
+int fat32_alloc_chain(struct fat32 *fs, u32 count, u32 *first);
+
+/*
+ * Free the chain starting at first (never the root directory's), in every FAT copy,
+ * from its start. A failure part-way leaves the rest of the chain as lost space.
+ * Returns the number of clusters freed, or -1 if first is not a valid cluster, the
+ * chain leaves the volume or loops (what was walked is freed), or a write fails.
+ */
+long fat32_free_chain(struct fat32 *fs, u32 first);
 
 #endif /* !__ASSEMBLY__ */
 
