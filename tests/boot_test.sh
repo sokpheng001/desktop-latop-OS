@@ -143,7 +143,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -571,6 +571,27 @@ for run in $RUNS; do
             "Self-test: pointer ready at 640,400" \
             "Self-test: pointer press 1 at 710,470, buttons 1" \
             "Self-test: pointer press 2 at 0,470, buttons 2" "Self-test: pointer done")
+        ;;
+    xhciacpi)
+        # virt only: the xHCI driver on a register block named by ACPI (PNP0D10), as
+        # on ARM laptops, whose USB controllers are not on PCI. QEMU's AArch64 machine
+        # cannot add ACPI tables, so the self-test kernel hands the PCI controller's
+        # registers to that path instead of the PCI one; the keyboard and the test disk
+        # as a USB stick must be set up through it, and the stick's volume mounted.
+        make_args="$make_args KERNEL_TEST=xhci-acpi"
+        build_dir="build/$board-test-xhci-acpi"
+        virt_pci_direct="-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
+              -device usb-storage,bus=xhci.0,drive=disk0"
+        expect=$(printf '%s\n' "$expect" | grep -vF -e "virtio: 32 slots" \
+            -e "Keys:   QEMU" -e "Disk:   virtio block device at 0x" \
+            -e "131072 sectors (65536 KiB)" -e " on vda")
+        expect=$(printf '%s\n' "$expect" "virtio: 32 slots, 0 in use" \
+            "USB:    xHCI 1.0 at 0x0000000010000000 (ACPI), 8 ports, 64 slots; 2 of 2 devices set up" \
+            "USB:    port 2, super speed: 46f4:0001, storage" \
+            'Disk:   usb0: "QEMU QEMU HARDDISK", 64 MiB in 512-byte blocks, read-only' \
+            "USB:    port 5, high speed: 0627:0001, keyboard" \
+            "PCI:    00:01.0 1b36:000d USB, driver xhci, as ACPI" \
+            'FS:     FAT32 volume "OS-001 TEST" on usb0') # last: the run waits for it
         ;;
     vconsole)
         # virt only: a virtio console over PCI, as Apple's Virtualization framework

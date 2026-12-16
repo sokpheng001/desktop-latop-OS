@@ -168,7 +168,8 @@ machines on Apple Silicon Macs have, finding its hardware through ACPI.
 - [x] Virtual machines on Apple Silicon Macs, part 5c: Parallels Desktop, from what Parallels documents (no NVMe on Apple Silicon, so a SATA or virtio boot disk; a virtio GPU): the disk image's GPT partition found on a SATA disk under UEFI, with a USB keyboard and tablet, in a boot run; the virtual machines and what OS-001 uses of each in docs/HARDWARE.md
 - [ ] Virtual machines on Apple Silicon Macs, part 6: the image checked in UTM and Parallels on a real Mac; results in docs/HARDWARE.md
 - [x] ARM laptops, part 1: ACPI devices found by their _HID or _CID (as a string or an EISA ID, a _CID also as a package), with the device's own _CRS wherever it is in the device, in the DSDT and every SSDT (host-tested), as laptops name their USB controllers (generic xHCI ID `PNP0D10`)
-- [ ] ARM laptops, part 2: the xHCI driver on a register block named by ACPI (`PNP0D10`), not only on PCI
+- [x] ARM laptops, part 2: the xHCI driver on a register block named by ACPI (`PNP0D10`), not only on PCI
+  Note: only inside the board's device window, polled, and with cache-coherent DMA assumed (the device's `_CCA` is not read yet)
 - [ ] ARM laptops, part 3: checked on a real ARM laptop (for example Snapdragon X); results in docs/HARDWARE.md
 
 ## Writing code on OS-001 (after Phase 9)

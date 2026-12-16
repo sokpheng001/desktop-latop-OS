@@ -244,6 +244,10 @@ static void acpi_timer(const struct acpi_gtdt *t)
 
 /* virtio-mmio devices from the DSDT, for hal_devices_init without a device tree. */
 static struct aml_mmio_device acpi_virtio[BOARD_VIRTIO_MAX];
+/* USB controllers ACPI names outside PCI (PNP0D10): the first one usable is taken. */
+#define BOARD_ACPI_XHCI_MAX 4
+static struct aml_mmio_device acpi_xhci[BOARD_ACPI_XHCI_MAX];
+static int acpi_xhci_count;
 static int acpi_virtio_count = -1; /* -1: none from ACPI */
 
 /* The PCI Express configuration space from the MCFG, for hal_devices_init. */
@@ -324,6 +328,9 @@ void hal_acpi_devices(const struct hal_acpi *acpi)
 		for (int i = 0; i < acpi_virtio_count; i++)
 			acpi_virtio[i] = acpi->virtio[i];
 	}
+	acpi_xhci_count = acpi->nxhci < BOARD_ACPI_XHCI_MAX ? acpi->nxhci : BOARD_ACPI_XHCI_MAX;
+	for (int i = 0; acpi->xhci && i < acpi_xhci_count; i++)
+		acpi_xhci[i] = acpi->xhci[i];
 	if (acpi->mcfg) {
 		acpi_pci = *acpi->mcfg;
 		have_acpi_pci = true;
@@ -661,24 +668,23 @@ static const char *usb_speed(enum xhci_speed sp)
 }
 
 /* Take over the xHCI controller p, set up its devices and report them. */
-static void usb_init(const struct pci_dev *p)
+/* The xHCI controller just set up (usb): its devices found, listed and used. It is the
+ * PCI device p, or (p NULL) the ACPI one at acpi_base. */
+static void usb_start(const struct pci_dev *p, u64 acpi_base)
 {
-	const char *why;
-
-	if (xhci_probe(p, pci_map_bar, &usb, &why) != 0) {
-		kprintf("USB:    xHCI controller %02x:%02x.%u cannot be used (%s)\n", p->bus,
-			p->dev, p->func, why);
-		return;
-	}
 	have_usb = true;
 
 	u32 found = xhci_enumerate(&usb), connected = 0;
 
 	for (u32 port = 1; port <= usb.max_ports; port++)
 		connected += xhci_port_speed(&usb, port) != XHCI_SPEED_NONE;
-	kprintf("USB:    xHCI %x.%x at %02x:%02x.%u, %u ports, %u slots; %u of %u devices set up\n",
-		usb.version >> 8, (usb.version >> 4) & 0xfu, p->bus, p->dev, p->func, usb.max_ports,
-		usb.max_slots, found, connected);
+	kprintf("USB:    xHCI %x.%x at ", usb.version >> 8, (usb.version >> 4) & 0xfu);
+	if (p)
+		kprintf("%02x:%02x.%u", p->bus, p->dev, p->func);
+	else
+		kprintf("%p (ACPI)", (void *)(uptr)acpi_base);
+	kprintf(", %u ports, %u slots; %u of %u devices set up\n", usb.max_ports, usb.max_slots,
+		found, connected);
 	for (u32 k = 0; k < found; k++) {
 		struct xhci_device *d = &usb.devices[k];
 
@@ -704,6 +710,63 @@ static void usb_init(const struct pci_dev *p)
 		}
 	}
 }
+
+static void usb_init(const struct pci_dev *p)
+{
+	const char *why;
+
+	if (xhci_probe(p, pci_map_bar, &usb, &why) != 0) {
+		kprintf("USB:    xHCI controller %02x:%02x.%u cannot be used (%s)\n", p->bus,
+			p->dev, p->func, why);
+		return;
+	}
+	usb_start(p, 0);
+}
+
+/* Registers ACPI names are used only inside the device window the MMU maps. */
+static bool acpi_map(u64 addr, u64 size)
+{
+	return in_mmio(addr, size);
+}
+
+/*
+ * Without a PCI one: the first xHCI controller ACPI names (PNP0D10), as on ARM laptops,
+ * whose USB controllers are not on PCI. Its interrupt is not used: the driver polls.
+ */
+static void usb_init_acpi(void)
+{
+	for (int i = 0; i < acpi_xhci_count && !have_usb; i++) {
+		const struct aml_mmio_device *a = &acpi_xhci[i];
+		const char *why;
+
+		if (xhci_probe_mmio(a->base, a->size, acpi_map, &usb, &why) != 0) {
+			kprintf("USB:    xHCI controller at %p (ACPI) cannot be used (%s)\n",
+				(void *)(uptr)a->base, why);
+			continue;
+		}
+		usb_start(NULL, a->base);
+	}
+}
+
+#if defined(KERNEL_TEST_XHCI_ACPI)
+/* QEMU's qemu-xhci register block (its BAR 0). */
+#define TEST_XHCI_REG_SIZE    0x4000u
+#define PCI_CMD_MEMORY_MASTER 0x6u /* memory decoding and bus mastering (PCI 3.0, 6.2.2) */
+
+/* Enable the PCI controller p and list its registers as an ACPI xHCI would be. */
+static bool xhci_as_acpi(const struct pci_dev *p)
+{
+	u32 lo = pci_read32(p, 0x10), hi = (lo & 0x6u) == 0x4u ? pci_read32(p, 0x14) : 0;
+	u64 base = ((u64)hi << 32) | (lo & ~0xfu);
+
+	if (base == 0 || acpi_xhci_count >= BOARD_ACPI_XHCI_MAX)
+		return false;
+	pci_write32(p, 0x04, (pci_read32(p, 0x04) & 0xffffu) | PCI_CMD_MEMORY_MASTER);
+	acpi_xhci[acpi_xhci_count++] =
+	    (struct aml_mmio_device){.base = base, .size = TEST_XHCI_REG_SIZE};
+	return true;
+}
+#endif
 
 static void pci_drivers(void)
 {
@@ -758,6 +821,14 @@ static void pci_drivers(void)
 				(unsigned long)(sata.blk.sectors / (1024 * 1024 / 512)));
 		} else if (!have_usb && p->class_code == PCI_CLASS_SERIAL_BUS &&
 			   p->subclass == PCI_SUBCLASS_USB && p->prog_if == PCI_PROGIF_XHCI) {
+#if defined(KERNEL_TEST_XHCI_ACPI)
+			/* Self-test: this controller handed to the ACPI path instead, as if
+			 * the tables had named its registers (QEMU's AArch64 machine cannot
+			 * add ACPI tables). */
+			if (xhci_as_acpi(p))
+				pci_driver[i] = "xhci, as ACPI";
+			continue;
+#endif
 			usb_init(p);
 			if (have_usb)
 				pci_driver[i] = "xhci";
@@ -792,6 +863,8 @@ static void pci_drivers(void)
 				pci_keyboard.name, p->bus, p->dev, p->func);
 		}
 	}
+	if (!have_usb)
+		usb_init_acpi();
 	if (have_usb || have_pci_keyboard)
 		time_set_poll(pci_poll);
 }

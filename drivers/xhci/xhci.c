@@ -415,14 +415,26 @@ int xhci_probe(const struct pci_dev *pci, bool (*map)(u64 addr, u64 size), struc
 		base |= (u64)pci_read32(pci, PCI_BAR0 + 4) << 32;
 	u64 size = bar_size(pci, bar64);
 
-	if (base == 0 || size < PMM_PAGE_SIZE || size > BAR_SIZE_MAX || !map(base, size))
+	if (base == 0 || size < PMM_PAGE_SIZE || size > BAR_SIZE_MAX)
 		return -1;
 
-	/* Memory decoding and bus mastering for this device only; its INTx line off. */
+	/* Memory decoding and bus mastering for this device only; its INTx line off. The
+	 * registers are checked and mapped by xhci_probe_mmio. */
 	u32 cmd = pci_read32(pci, PCI_COMMAND) & 0xffffu;
 
 	pci_write32(pci, PCI_COMMAND,
 		    cmd | PCI_COMMAND_MEMORY | PCI_COMMAND_BUS_MASTER | PCI_COMMAND_INTX_DISABLE);
+	return xhci_probe_mmio(base, size, map, x, why);
+}
+
+int xhci_probe_mmio(u64 base, u64 size, bool (*map)(u64 addr, u64 size), struct xhci *x,
+		    const char **why)
+{
+	*x = (struct xhci){0};
+	*why = "registers cannot be mapped";
+	if (base == 0 || (base & (PMM_PAGE_SIZE - 1)) || size < PMM_PAGE_SIZE ||
+	    size > BAR_SIZE_MAX || !map(base, size))
+		return -1;
 
 	x->cap = (uptr)base;
 	u32 length_version = rd(x->cap, CAP_LENGTH_VERSION);

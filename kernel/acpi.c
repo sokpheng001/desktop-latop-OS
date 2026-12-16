@@ -24,6 +24,8 @@
 
 /* Most PCI host bridge memory windows read from the DSDT. */
 #define ACPI_PCI_WINDOWS_MAX 8u
+/* USB controllers named by ACPI (generic xHCI ID PNP0D10), as ARM laptops have. */
+#define ACPI_XHCI_MAX	     4u
 
 /* Most table signatures listed on the report line. */
 #define ACPI_REPORT_MAX 16u
@@ -108,6 +110,8 @@ bool acpi_tables_init(void)
 	static struct aml_mmio_device virtio[ACPI_VIRTIO_MAX];
 	const struct acpi_sdt_header *dsdt = acpi_dsdt(&root);
 	int nvirtio = find_devices(&root, dsdt, "LNRO0005", virtio, (int)ACPI_VIRTIO_MAX);
+	static struct aml_mmio_device xhci[ACPI_XHCI_MAX];
+	int nxhci = find_devices(&root, dsdt, "PNP0D10", xhci, (int)ACPI_XHCI_MAX);
 	static struct aml_window windows[ACPI_PCI_WINDOWS_MAX];
 	int nwin = dsdt ? aml_find_pci_windows((const u8 *)dsdt + sizeof(*dsdt),
 					       dsdt->length - (u32)sizeof(*dsdt), windows,
@@ -122,6 +126,8 @@ bool acpi_tables_init(void)
 	    .mcfg = have_mcfg ? &mcfg : NULL,
 	    .pci_windows = windows,
 	    .npci_windows = nwin < (int)ACPI_PCI_WINDOWS_MAX ? nwin : (int)ACPI_PCI_WINDOWS_MAX,
+	    .xhci = xhci,
+	    .nxhci = nxhci < (int)ACPI_XHCI_MAX ? nxhci : (int)ACPI_XHCI_MAX,
 	};
 
 	if (!dsdt)

@@ -82,6 +82,8 @@ struct hal_acpi {
 	const struct acpi_mcfg *mcfg;	      /* PCI Express configuration space */
 	const struct aml_window *pci_windows; /* the PCI host bridges' memory windows */
 	int npci_windows;
+	const struct aml_mmio_device *xhci; /* USB controllers not on PCI (PNP0D10) */
+	int nxhci;
 };
 
 /*

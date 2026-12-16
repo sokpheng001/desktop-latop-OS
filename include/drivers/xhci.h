@@ -105,6 +105,15 @@ int xhci_probe(const struct pci_dev *pci, bool (*map)(u64 addr, u64 size), struc
 	       const char **why);
 
 /*
+ * The same for a controller that is not on PCI (named by ACPI as PNP0D10, as on ARM
+ * laptops): its registers at base, size bytes (page-aligned, at most 1 MiB), mapped
+ * with map. The caller makes sure the controller can reach memory (DMA); like the PCI
+ * path, the driver assumes cache-coherent DMA.
+ */
+int xhci_probe_mmio(u64 base, u64 size, bool (*map)(u64 addr, u64 size), struct xhci *x,
+		    const char **why);
+
+/*
  * Every port with a device: reset the port if needed (USB 2 ports), enable a device slot,
  * address the device and read its device descriptor (checked). Fills x->devices; returns
  * how many were set up. A device that fails is skipped and its slot given back.
