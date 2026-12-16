@@ -165,7 +165,7 @@ machines on Apple Silicon Macs have, finding its hardware through ACPI.
 - [x] Virtual machines on Apple Silicon Macs, part 4c: the pointer on AArch64: the `virt` kernel sets up the pointer layer over its screen, and a pointer self-test boot run with a USB tablet on `virt`
 - [x] Virtual machines on Apple Silicon Macs, part 5a: a virtio console over PCI (Apple's Virtualization framework gives a virtual machine its serial port this way): typed bytes reach the shell and everything written from then on goes out through it too, with a boot run
 - [x] Virtual machines on Apple Silicon Macs, part 5b: no fixed device addresses on an ACPI-only boot (the board's PL011 written only if the SPCR names it, as Apple's Virtualization framework may have nothing there), and the boot report kept in memory and replayed to a virtio console when one is found
-- [ ] Virtual machines on Apple Silicon Macs, part 5c: Parallels Desktop's firmware and devices, from what Parallels documents
+- [x] Virtual machines on Apple Silicon Macs, part 5c: Parallels Desktop, from what Parallels documents (no NVMe on Apple Silicon, so a SATA or virtio boot disk; a virtio GPU): the disk image's GPT partition found on a SATA disk under UEFI, with a USB keyboard and tablet, in a boot run; the virtual machines and what OS-001 uses of each in docs/HARDWARE.md
 - [ ] Virtual machines on Apple Silicon Macs, part 6: the image checked in UTM and Parallels on a real Mac; results in docs/HARDWARE.md
 - [ ] ARM laptops (for example Snapdragon X)
 

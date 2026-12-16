@@ -21,6 +21,27 @@ OS-001 is a **desktop/laptop** OS (not mobile). One codebase builds a separate k
 
 No legacy BIOS. Pi firmware or UEFI only.
 
+## Virtual machines on Apple Silicon Macs
+
+What each virtual machine gives an ARM guest, what OS-001 uses of it, and the boot run
+that stands in for it. None of these has been checked on a real Mac yet (roadmap
+Phase 9, part 6).
+
+| Virtual machine | Boot disk | Serial port | Keyboard, pointer | Random source | Boot run |
+|---|---|---|---|---|---|
+| UTM, QEMU backend (Apple's hypervisor) | virtio-blk, the disk image | PL011 (SPCR) | USB keyboard, USB tablet | virtio-rng | `virt-uefihvf`, `virt-uefiboot`, `virt-usbtablet` |
+| UTM, Apple backend (Virtualization framework) | virtio-blk | virtio console | USB keyboard, USB tablet | virtio entropy | `virt-vconsole`; ACPI-only boots touch no fixed address |
+| Parallels Desktop | SATA (AHCI) or virtio: no NVMe on Apple Silicon ([Parallels KB 128914](https://kb.parallels.com/en/128914)) | not documented | USB | not documented | `virt-uefisata` |
+
+Notes:
+- Parallels gives Linux ARM guests a virtio GPU ([Parallels KB 128518](https://kb.parallels.com/en/128518)).
+  OS-001 draws on the firmware's screen (GOP) and needs no GPU driver.
+- QEMU's AArch64 firmware (edk2) has no SATA driver, so `virt-uefisata` starts the loader
+  from a second disk; the kernel then finds the image's GPT partition on the SATA disk.
+  Parallels' own firmware is expected to boot from SATA directly.
+- A Parallels forum report says ARM guests see processor features in the ID registers
+  that the processor lacks (SVE2). OS-001 does not use SVE.
+
 ## Minimum requirements
 
 | Component | Base OS | AI-lite | AI-full |

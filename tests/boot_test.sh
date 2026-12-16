@@ -143,7 +143,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -387,6 +387,7 @@ for run in $RUNS; do
     uefi_drive= # default: the ESP folder (set below)
     virt_cpu="-cpu cortex-a72"
     virt_image_only=
+    virt_sata= # virt-uefisata: the disk image on SATA
     vcon_expect= # lines the virtio console's output must hold (virt-vconsole)
     expect=$(common_expect "$board")
     case "$variant" in
@@ -792,7 +793,7 @@ for run in $RUNS; do
             "Exec:   starting HELLO.BIN from ahci0p1" "$HELLO_BIN_LINE" \
             "Shell:  type help for the commands" "$SHELL_PROMPT")
         ;;
-    uefi | uefiimage | uefidt | uefibad | uefigic3 | uefipci | uefiboot | uefihvf)
+    uefi | uefiimage | uefidt | uefibad | uefigic3 | uefipci | uefiboot | uefihvf | uefisata)
         # virt only: the AArch64 UEFI loader on edk2; only uefidt starts the kernel.
         # (edk2's vendor string varies: "EDK II" from Homebrew, "Debian distribution of
         # EDK II".)
@@ -807,7 +808,7 @@ for run in $RUNS; do
             virt_cpu="-accel hvf -cpu host"
         fi
         if [ "$variant" = uefiimage ] || [ "$variant" = uefiboot ] ||
-            [ "$variant" = uefihvf ]; then
+            [ "$variant" = uefihvf ] || [ "$variant" = uefisata ]; then
             make_args="$make_args image"
             uefi_drive="build/virt/os001-arm64.img"
         fi
@@ -886,7 +887,7 @@ for run in $RUNS; do
                     "Disk:   virtio block device at 0x" "131072 sectors (65536 KiB)" \
                     'FS:     FAT32 volume "OS-001 TEST" on vda' "$(first_program_expect virt)")
                 if [ "$variant" = uefipci ] || [ "$variant" = uefiboot ] ||
-                    [ "$variant" = uefihvf ]; then
+                    [ "$variant" = uefihvf ] || [ "$variant" = uefisata ]; then
                     # Only PCI devices: the disk and the keyboard as virtio over PCI,
                     # their registers in the 64-bit windows the firmware put above
                     # 512 GB, so the 48-bit address space must reach them.
@@ -923,6 +924,37 @@ for run in $RUNS; do
                         "Loader: booted from GPT partition " "Part:   vda: GPT with 1 partition" \
                         'Boot:   volume "OS-001 BOOT" on vdap1, the partition the loader was read from' \
                         "Exec:   starting HELLO.BIN from vdap1" "$HELLO_BIN_LINE" \
+                        "Shell:  type help for the commands" "$SHELL_PROMPT")
+                fi
+                if [ "$variant" = uefisata ]; then
+                    # As a Parallels Desktop virtual machine on an Apple Silicon Mac,
+                    # which has no NVMe there (Parallels KB 128914): the disk image on
+                    # SATA (AHCI), a USB keyboard and tablet, an entropy device. QEMU's
+                    # edk2 has no SATA driver, so the loader comes from the ESP folder
+                    # at 00:04.0; the kernel must find the image's GPT partition on the
+                    # SATA disk and start HELLO.BIN from it.
+                    virt_pci_only=
+                    virt_sata=1
+                    expect=$(printf '%s\n' "$expect" | grep -vF -e "PCI:    4 devices" \
+                        -e "Disk:   virtio block device" -e "Keys:   virtio keyboard" \
+                        -e "131072 sectors (65536 KiB)" \
+                        -e "PCI:    00:01.0" -e "PCI:    00:02.0" \
+                        -e 'FS:     FAT32 volume "OS-001 TEST"' -e "Exec:   starting" \
+                        -e "$HELLO_BIN_LINE" -e "Shell:  type help" -e "$SHELL_PROMPT")
+                    expect=$(printf '%s\n' "$expect" \
+                        "PCI:    5 devices, configuration space at 0x0000004010000000, buses 0-255 (MCFG)" \
+                        'Disk:   ahci0: "QEMU HARDDISK", 64 MiB, read-only' \
+                        "USB:    xHCI 1.0 at 00:02.0, 8 ports, 64 slots; 2 of 2 devices set up" \
+                        "USB:    port 5, high speed: 0627:0001, keyboard" \
+                        "USB:    port 6, high speed: 0627:0001, tablet" \
+                        "Random: 256 bits from virtio-rng at 00:03.0, keys allowed" \
+                        "PCI:    00:01.0 8086:2922 SATA (AHCI), driver ahci" \
+                        "PCI:    00:02.0 1b36:000d USB, driver xhci" \
+                        "PCI:    00:03.0 1af4:1005 other, driver virtio-rng" \
+                        "Loader: not booted from a GPT partition" \
+                        "Part:   ahci0: GPT with 1 partition" \
+                        'FS:     FAT32 volume "OS-001 BOOT" on ahci0p1' \
+                        "Exec:   starting HELLO.BIN from ahci0p1" "$HELLO_BIN_LINE" \
                         "Shell:  type help for the commands" "$SHELL_PROMPT")
                 fi
                 if [ "$variant" = uefihvf ]; then
@@ -1241,6 +1273,16 @@ for run in $RUNS; do
               -device virtio-blk-pci,drive=boot,addr=0x1,disable-legacy=on,bootindex=0
               -device virtio-keyboard-pci,addr=0x2 -device virtio-rng-pci,addr=0x3
               -device ramfb"
+        elif [ -n "$virt_sata" ]; then
+            # virt-uefisata: the disk image on SATA, the loader from the ESP folder.
+            qemu_args="-M virt$machine_opts $virt_cpu -m 1G -nic none
+              -drive if=pflash,format=raw,readonly=on,file=$UEFI_FW_AA64
+              -drive if=none,format=raw,file=$uefi_drive,id=boot
+              -device ich9-ahci,id=ahci,addr=0x1 -device ide-hd,drive=boot,bus=ahci.0
+              -drive if=none,format=raw,file=fat:rw:$uefi_esp,id=esp
+              -device virtio-blk-pci,drive=esp,addr=0x4,bootindex=0
+              -device qemu-xhci,addr=0x2 -device usb-kbd -device usb-tablet
+              -device virtio-rng-pci,addr=0x3 -device ramfb"
         elif [ -n "$virt_pci_only" ]; then
             # virt-uefipci: the ESP folder, the test disk and the keyboard over PCI.
             qemu_args="-M virt$machine_opts $virt_cpu -m 1G -nic none
@@ -1472,7 +1514,7 @@ f.seek(n); b = f.read(1); f.seek(n); f.write(bytes([b[0] ^ 1]))' "$refused/OS001
     fi
     if [ "$run" = virt-uefidt ] || [ "$run" = virt-uefi ] || [ "$run" = virt-uefigic3 ] ||
         [ "$run" = virt-uefipci ] || [ "$run" = virt-uefiimage ] || [ "$run" = virt-uefihvf ] ||
-        [ "$run" = virt-uefiboot ]; then
+        [ "$run" = virt-uefiboot ] || [ "$run" = virt-uefisata ]; then
         # ...and the UEFI memory map: the firmware's runtime memory kept, and nearly all
         # of the RAM free (900 MiB = 230400 pages).
         kept=$(tr -d '\r' < "$log" | sed -n 's/.* \([0-9]*\) KiB kept for the firmware.*/\1/p' | head -n 1)
