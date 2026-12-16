@@ -321,10 +321,51 @@ int main(void)
 		CHECK(!acpi_mcfg((const void *)t, &m), "MCFG: zero base refused");
 	}
 
+	/* SSDTs: every good one in order, a bad checksum and other tables skipped. */
+	static unsigned char ssdt1[40] __attribute__((aligned(16)));
+	static unsigned char ssdt2[40] __attribute__((aligned(16)));
+	static unsigned char ssdt_bad[40] __attribute__((aligned(16)));
+	static unsigned char root2[36 + 40] __attribute__((aligned(16)));
+
+	table(ssdt1, "SSDT", 40);
+	table(ssdt2, "SSDT", 40);
+	table(ssdt_bad, "SSDT", 40);
+	ssdt_bad[39] ^= 1; /* its checksum no longer holds */
+	memset(root2, 0, sizeof(root2));
+	memcpy(root2, "XSDT", 4);
+	put32(root2 + 4, sizeof(root2));
+	put64(root2 + 36, (unsigned long long)(uptr)apic);
+	put64(root2 + 44, (unsigned long long)(uptr)ssdt1);
+	put64(root2 + 52, (unsigned long long)(uptr)ssdt_bad);
+	put64(root2 + 60, (unsigned long long)(uptr)spcr);
+	put64(root2 + 68, (unsigned long long)(uptr)ssdt2);
+	root2[9] = fix(root2, sizeof(root2));
+	build(1);
+	put64(rsdp + 24, (unsigned long long)(uptr)root2);
+	rsdp[32] = 0;
+	rsdp[32] = fix(rsdp, 36);
+	CHECK(acpi_root_init((u64)(uptr)rsdp, NULL, &r, &why) && r.count == 5,
+	      "XSDT with SSDTs: 5 entries");
+
+	u32 at = 0;
+	const struct acpi_sdt_header *s1 = acpi_next_ssdt(&r, &at);
+
+	CHECK(s1 == (const void *)ssdt1 && at == 2, "first SSDT");
+
+	const struct acpi_sdt_header *s2 = acpi_next_ssdt(&r, &at);
+
+	CHECK(s2 == (const void *)ssdt2 && at == 5, "second SSDT, the bad one skipped");
+	CHECK(acpi_next_ssdt(&r, &at) == NULL && at == 5, "no more SSDTs");
+	build(1);
+	CHECK(acpi_root_init((u64)(uptr)rsdp, NULL, &r, &why), "XSDT without SSDTs");
+	at = 0;
+	CHECK(acpi_next_ssdt(&r, &at) == NULL, "none found where there are none");
+
 	if (failures) {
 		printf("acpi_test: %d failure(s)\n", failures);
 		return 1;
 	}
-	puts("  PASS    acpi: root pointer, root tables, table checks, SPCR, MADT GIC, GTDT, MCFG");
+	puts("  PASS    acpi: root pointer, root tables, table checks, SPCR, MADT GIC, GTDT, MCFG, "
+	     "SSDTs");
 	return 0;
 }

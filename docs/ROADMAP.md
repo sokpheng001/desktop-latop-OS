@@ -167,7 +167,9 @@ machines on Apple Silicon Macs have, finding its hardware through ACPI.
 - [x] Virtual machines on Apple Silicon Macs, part 5b: no fixed device addresses on an ACPI-only boot (the board's PL011 written only if the SPCR names it, as Apple's Virtualization framework may have nothing there), and the boot report kept in memory and replayed to a virtio console when one is found
 - [x] Virtual machines on Apple Silicon Macs, part 5c: Parallels Desktop, from what Parallels documents (no NVMe on Apple Silicon, so a SATA or virtio boot disk; a virtio GPU): the disk image's GPT partition found on a SATA disk under UEFI, with a USB keyboard and tablet, in a boot run; the virtual machines and what OS-001 uses of each in docs/HARDWARE.md
 - [ ] Virtual machines on Apple Silicon Macs, part 6: the image checked in UTM and Parallels on a real Mac; results in docs/HARDWARE.md
-- [ ] ARM laptops (for example Snapdragon X)
+- [x] ARM laptops, part 1: ACPI devices found by their _HID or _CID (as a string or an EISA ID, a _CID also as a package), with the device's own _CRS wherever it is in the device, in the DSDT and every SSDT (host-tested), as laptops name their USB controllers (generic xHCI ID `PNP0D10`)
+- [ ] ARM laptops, part 2: the xHCI driver on a register block named by ACPI (`PNP0D10`), not only on PCI
+- [ ] ARM laptops, part 3: checked on a real ARM laptop (for example Snapdragon X); results in docs/HARDWARE.md
 
 ## Writing code on OS-001 (after Phase 9)
 Goal: OS-001 can be used to write, build and run programs on itself, one small step at

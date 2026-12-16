@@ -35,6 +35,27 @@ static bool in_ram(u64 addr, u64 len)
 	return mem_in_ram(addr, len);
 }
 
+/*
+ * The devices whose _HID or _CID is id, from the DSDT and then every SSDT (firmware
+ * may define them in either); up to max stored in out. Returns how many were found.
+ */
+static int find_devices(const struct acpi_root *root, const struct acpi_sdt_header *dsdt,
+			const char *id, struct aml_mmio_device *out, int max)
+{
+	int n = 0;
+	u32 at = 0;
+	const struct acpi_sdt_header *t = dsdt ? dsdt : acpi_next_ssdt(root, &at);
+
+	while (t) {
+		int room = n < max ? max - n : 0;
+
+		n += aml_find_mmio_devices((const u8 *)t + sizeof(*t), t->length - (u32)sizeof(*t),
+					   id, out + (max - room), room);
+		t = acpi_next_ssdt(root, &at);
+	}
+	return n;
+}
+
 bool acpi_tables_init(void)
 {
 	const struct boot_info *bi = mem_boot_info();
@@ -86,10 +107,7 @@ bool acpi_tables_init(void)
 	/* virtio-mmio devices, as QEMU's virt machine lists them (_HID "LNRO0005"). */
 	static struct aml_mmio_device virtio[ACPI_VIRTIO_MAX];
 	const struct acpi_sdt_header *dsdt = acpi_dsdt(&root);
-	int nvirtio = dsdt ? aml_find_mmio_devices((const u8 *)dsdt + sizeof(*dsdt),
-						   dsdt->length - (u32)sizeof(*dsdt), "LNRO0005",
-						   virtio, ACPI_VIRTIO_MAX)
-			   : 0;
+	int nvirtio = find_devices(&root, dsdt, "LNRO0005", virtio, (int)ACPI_VIRTIO_MAX);
 	static struct aml_window windows[ACPI_PCI_WINDOWS_MAX];
 	int nwin = dsdt ? aml_find_pci_windows((const u8 *)dsdt + sizeof(*dsdt),
 					       dsdt->length - (u32)sizeof(*dsdt), windows,

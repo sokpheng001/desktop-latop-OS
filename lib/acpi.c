@@ -185,6 +185,17 @@ const struct acpi_sdt_header *acpi_find(const struct acpi_root *root, const char
 	return NULL;
 }
 
+const struct acpi_sdt_header *acpi_next_ssdt(const struct acpi_root *root, u32 *index)
+{
+	while (*index < root->count) {
+		const struct acpi_sdt_header *t = acpi_table(root, (*index)++);
+
+		if (t && same(t->signature, "SSDT", 4) && t->length >= sizeof(*t))
+			return t;
+	}
+	return NULL;
+}
+
 bool acpi_spcr(const struct acpi_sdt_header *spcr, struct acpi_spcr *out)
 {
 	const u8 *t = (const u8 *)spcr;

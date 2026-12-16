@@ -33,11 +33,14 @@ struct aml_mmio_device {
 };
 
 /*
- * Find the devices defined as Name (_HID, "hid") with a Name (_CRS, Buffer) after it, in
- * the same device, holding a Memory32Fixed register range and optionally an Extended
- * Interrupt; store up to max of them in out. The same untrusted-input rules as above:
- * nothing past len is read, and a _CRS that does not parse is skipped. Returns how many
- * were found (may be more than max).
+ * Find the devices whose Name (_HID, ...) or Name (_CID, ...) is hid, as a string or in
+ * EISA form (EISAID ("PNP0D10"); a _CID may be a package of IDs), with a Name (_CRS,
+ * Buffer) of the same device (anywhere in its body, never a nested device's; without a
+ * Device around the ID, the next _CRS before another _HID) holding a Memory32Fixed
+ * register range and optionally an Extended Interrupt; store up to max of them in out.
+ * A device is counted once even if its _HID and _CID both match. The same untrusted-input rules as
+ * above: nothing past len is read, and a _CRS that does not parse is skipped. Returns how many were
+ * found (may be more than max).
  */
 int aml_find_mmio_devices(const u8 *aml, u32 len, const char *hid, struct aml_mmio_device *out,
 			  int max);

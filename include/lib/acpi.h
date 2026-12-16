@@ -71,6 +71,13 @@ const struct acpi_sdt_header *acpi_find(const struct acpi_root *root, const char
  */
 const struct acpi_sdt_header *acpi_dsdt(const struct acpi_root *root);
 
+/*
+ * The next good Secondary System Description Table (SSDT: more AML, ACPI 6.5, 5.2.11.2)
+ * at or after root entry *index, *index moved past it; NULL when there is none. Start
+ * with *index = 0. Firmware may define devices there as well as in the DSDT.
+ */
+const struct acpi_sdt_header *acpi_next_ssdt(const struct acpi_root *root, u32 *index);
+
 /* Serial Port Console Redirection table (Microsoft SPCR specification, revision 2). */
 #define ACPI_SPCR_MIN_LENGTH 80u
 #define ACPI_SPCR_PL011	     0x03u /* interface types */

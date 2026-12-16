@@ -8,9 +8,10 @@
  * PkgLength, 20.2.3 data objects) and 7.4.2 (the \_Sx objects). There is no AML
  * interpreter: the firmware's definition Name (_S5_, Package () {...}) is found by its
  * bytes, which is how every firmware writes it in practice; a \_S5 computed by a method
- * is not supported. Devices are found the same way: Name (_HID, "...") with a string,
- * then the next Name (_CRS, Buffer (...) {...}) before the next _HID, its resource
- * descriptors read as 6.4 describes (6.4.3.4 Memory32Fixed, 6.4.3.6 Extended Interrupt).
+ * is not supported. Devices are found the same way: Name (_HID, ...) or Name (_CID,
+ * ...) with the ID as a string or in EISA form (6.1.2, 6.1.5; _CID also a package of
+ * IDs), then the device's Name (_CRS, Buffer (...) {...}), its resource descriptors
+ * read as 6.4 describes (6.4.3.4 Memory32Fixed, 6.4.3.6 Extended Interrupt).
  */
 
 #include "lib/aml.h"
@@ -214,30 +215,158 @@ static bool read_crs(const u8 *aml, u32 len, u32 at, struct aml_mmio_device *d)
 	return mem && d->size;
 }
 
+/*
+ * The 32-bit EISA form of id (ACPI 6.5, 6.1.5 and 19.6.37 EISAID): three capital
+ * letters, 5 bits each ('A' = 1), then four hexadecimal digits, stored so that the
+ * bytes in memory read: letters (2 bytes, big-endian), product number (2 bytes,
+ * big-endian). "PNP0D10" is 0x100dd041. False if id is not of that form.
+ */
+static bool eisa_id(const char *id, u32 hlen, u32 *v)
+{
+	u32 letters = 0, product = 0;
+
+	if (hlen != 7)
+		return false;
+	for (u32 i = 0; i < 3; i++) {
+		if (id[i] < 'A' || id[i] > 'Z')
+			return false;
+		letters = letters << 5 | (u32)(id[i] - 'A' + 1);
+	}
+	for (u32 i = 3; i < 7; i++) {
+		char c = id[i];
+		u32 d;
+
+		if (c >= '0' && c <= '9')
+			d = (u32)(c - '0');
+		else if (c >= 'A' && c <= 'F')
+			d = (u32)(c - 'A' + 10);
+		else
+			return false;
+		product = product << 4 | d;
+	}
+	*v = (letters >> 8) | (letters & 0xffu) << 8 | (product >> 8) << 16 |
+	     (product & 0xffu) << 24;
+	return true;
+}
+
+/* What a device is searched for: its ID as a string, and in EISA form if it has one. */
+struct want_id {
+	const char *id;
+	u32 len;
+	u32 eisa;
+	bool has_eisa;
+};
+
+/*
+ * Whether the ID object at aml[p] is want, the next object's position in *next: a
+ * string, an EISA ID (DWordConst), or (packages allowed, as _CID may be, 6.1.2) a
+ * package of those. Nothing past len is read.
+ */
+static bool id_object(const u8 *aml, u32 len, u32 p, const struct want_id *want, bool packages,
+		      u32 *next)
+{
+	if (p >= len)
+		return false;
+	if (aml[p] == AML_STRING_PREFIX) {
+		u32 k = 0;
+
+		p++;
+		while (p + k < len && aml[p + k] != 0)
+			k++;
+		if (p + k >= len)
+			return false; /* no terminating NUL inside the table */
+		*next = p + k + 1;
+		if (k != want->len)
+			return false;
+		for (u32 i = 0; i < k; i++)
+			if (aml[p + i] != (u8)want->id[i])
+				return false;
+		return true;
+	}
+	if (aml[p] == AML_DWORD_PREFIX) {
+		if (len - p < 5)
+			return false;
+		*next = p + 5;
+		return want->has_eisa && rd_le(aml + p + 1, 4) == want->eisa;
+	}
+	if (aml[p] != AML_PACKAGE_OP || !packages)
+		return false;
+
+	u32 start = ++p, pkg;
+
+	if (!read_pkglen(aml, len, &p, &pkg) || pkg > len - start || p >= start + pkg)
+		return false;
+
+	u32 end = start + pkg, count = aml[p++];
+	bool match = false;
+
+	for (u32 e = 0; e < count && p < end; e++) {
+		u32 after = p; /* stays p if the element is no ID: the walk stops */
+
+		if (id_object(aml, end, p, want, false, &after))
+			match = true;
+		else if (after <= p)
+			break;
+		p = after;
+	}
+	*next = end;
+	return match;
+}
+
+static bool device_around(const u8 *aml, u32 len, u32 i, u32 *start, u32 *end);
+
+/* The _CRS of the device whose body is [start, end): its own, not a nested device's. */
+static bool device_crs(const u8 *aml, u32 len, u32 start, u32 end, struct aml_mmio_device *d)
+{
+	for (u32 j = start; j < end; j++) {
+		u32 s, e;
+
+		if (name_at(aml, len, j, "_CRS") && device_around(aml, len, j, &s, &e) &&
+		    s == start)
+			return read_crs(aml, end, j, d); /* never past the device's end */
+	}
+	return false;
+}
+
 int aml_find_mmio_devices(const u8 *aml, u32 len, const char *hid, struct aml_mmio_device *out,
 			  int max)
 {
-	u32 hlen = 0;
+	struct want_id want = {.id = hid};
 	int found = 0;
+	u32 last_device = ~0u; /* body start of the device last taken */
 
-	while (hid[hlen])
-		hlen++;
-	for (u32 i = 0; i + 6 + hlen <= len; i++) {
-		if (!name_at(aml, len, i, "_HID") || aml[i + 5] != AML_STRING_PREFIX)
+	while (hid[want.len])
+		want.len++;
+	want.has_eisa = eisa_id(hid, want.len, &want.eisa);
+	for (u32 i = 0; i + 5 < len; i++) {
+		bool is_hid = name_at(aml, len, i, "_HID");
+		u32 next = 0;
+
+		if (!is_hid && !name_at(aml, len, i, "_CID"))
+			continue;
+		if (!id_object(aml, len, i + 5, &want, !is_hid, &next))
 			continue;
 
-		u32 k = 0;
-
-		while (k < hlen && aml[i + 6 + k] == (u8)hid[k])
-			k++;
-		if (k < hlen || i + 6 + hlen >= len || aml[i + 6 + hlen] != 0)
-			continue;
-
-		/* Its _CRS: the first one after it, before the next _HID. */
-		u32 limit = len - i > CRS_SEARCH_WINDOW ? i + CRS_SEARCH_WINDOW : len;
 		struct aml_mmio_device d;
+		u32 start, end;
 
-		for (u32 j = i + 6 + hlen + 1; j < limit; j++) {
+		if (device_around(aml, len, i, &start, &end)) {
+			/* Inside a Device: its _CRS wherever it is in the body, and the device
+			 * taken once even if both its _HID and its _CID match. */
+			if (start == last_device)
+				continue;
+			last_device = start;
+			if (device_crs(aml, len, start, end, &d)) {
+				if (found < max)
+					out[found] = d;
+				found++;
+			}
+			continue;
+		}
+		/* No Device around it: the first _CRS after it, before the next _HID. */
+		u32 limit = len - i > CRS_SEARCH_WINDOW ? i + CRS_SEARCH_WINDOW : len;
+
+		for (u32 j = next; j < limit; j++) {
 			if (name_at(aml, len, j, "_HID"))
 				break;
 			if (name_at(aml, len, j, "_CRS")) {
