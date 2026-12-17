@@ -751,7 +751,49 @@ fail:
 
 #define LFN_ORDINAL_MASK 0x3fu /* a long-name part's number ("Long File Name Implementation") */
 
-int fat32_delete(struct fat32 *fs, const char *name)
+/*
+ * Whether the directory whose chain starts at first holds nothing but "." and "..":
+ * 1 if empty, 0 if not, -1 on a read error or a damaged chain.
+ */
+static int dir_empty(struct fat32 *fs, u32 first)
+{
+	const u8 *dot = (const u8 *)".          ", *dotdot = (const u8 *)"..         ";
+	u32 cluster = first;
+
+	for (u32 walked = 0; walked < fs->clusters; walked++) {
+		for (u32 s = 0; s < fs->sec_per_clus; s++) {
+			if (load(fs, cluster_sector(fs, cluster) + s) != 0)
+				return -1;
+			for (u32 off = 0; off < FAT32_SECTOR_SIZE; off += DIR_ENTRY_SIZE) {
+				const u8 *e = fs->buf + off;
+
+				if (e[0] == DIR_END)
+					return 1;
+				/* Long-name parts belong to a short entry, which is what counts. */
+				if (e[0] == DIR_FREE ||
+				    (e[DIR_ATTR] & ATTR_LONG_NAME_MASK) == ATTR_LONG_NAME)
+					continue;
+				if (!(e[DIR_ATTR] & ATTR_DIRECTORY) ||
+				    (!name_equal(e, dot) && !name_equal(e, dotdot)))
+					return 0;
+			}
+		}
+		int r = next_cluster(fs, cluster, &cluster);
+
+		if (r != 1)
+			return r == 0 ? 1 : -1;
+	}
+	return -1;
+}
+
+/*
+ * Remove the root directory's entry name: a file, or if directory is set an empty
+ * directory. The entry goes first, in one sector write, with the long-name parts just
+ * before it in the same sector (parts in an earlier sector are left: their checksum no
+ * longer matches any short name there, so readers skip them). Then nothing refers to
+ * the chain, and freeing it can fail part-way leaving only lost space.
+ */
+static int remove_entry(struct fat32 *fs, const char *name, bool directory)
 {
 	u8 want[DIR_NAME_LEN], e[DIR_ENTRY_SIZE];
 	u64 at[2] = {0, 0};
@@ -761,16 +803,16 @@ int fat32_delete(struct fat32 *fs, const char *name)
 	    root_entry(fs, want, 0, e, at) != 0)
 		return -1;
 	entry_file(e, &f);
-	if (f.directory || (f.size == 0) != (f.first_cluster == 0) ||
-	    (f.first_cluster && !cluster_valid(fs, f.first_cluster)) ||
+	if (f.directory != directory || (f.first_cluster && !cluster_valid(fs, f.first_cluster)) ||
 	    f.first_cluster == fs->root_cluster)
+		return -1;
+	/* A file has a chain exactly when it has data; a directory always has one (its
+	 * size field stays 0, "FAT Directory Structure"). */
+	if (directory ? f.first_cluster == 0 || dir_empty(fs, f.first_cluster) != 1
+		      : (f.size == 0) != (f.first_cluster == 0))
 		return -1;
 	if (load(fs, at[0]) != 0)
 		return -1;
-	/* The entry goes first, in one sector write, with the long-name parts just before
-	 * it in the same sector (parts in an earlier sector are left: their checksum no
-	 * longer matches any short name there, so readers skip them). Then nothing refers
-	 * to the chain, and freeing it can fail part-way leaving only lost space. */
 	fs->buf[at[1]] = DIR_FREE;
 	for (u32 off = (u32)at[1]; off >= DIR_ENTRY_SIZE; off -= DIR_ENTRY_SIZE) {
 		u8 *p = fs->buf + off - DIR_ENTRY_SIZE;
@@ -785,4 +827,56 @@ int fat32_delete(struct fat32 *fs, const char *name)
 	if (f.first_cluster && fat32_free_chain(fs, f.first_cluster) < 0)
 		return -1;
 	return 0;
+}
+
+int fat32_delete(struct fat32 *fs, const char *name)
+{
+	return remove_entry(fs, name, false);
+}
+
+/* Writing, part 3b: directories. */
+
+int fat32_rmdir(struct fat32 *fs, const char *name)
+{
+	return remove_entry(fs, name, true);
+}
+
+int fat32_mkdir(struct fat32 *fs, const char *name, struct fat32_file *out)
+{
+	u8 want[DIR_NAME_LEN], e[DIR_ENTRY_SIZE];
+	struct dir_slot slot = {0};
+	u32 c = 0;
+
+	if (fs->dev->read_only || short_name(name, want) != 0 || root_slot(fs, want, &slot) != 0 ||
+	    fat32_alloc_chain(fs, 1, &c) != 0)
+		return -1;
+	/* The new directory's cluster first: "." (itself) and ".." (its parent; 0 stands
+	 * for the root directory, "FAT Directory Structure"), the rest cleared. */
+	for (u32 s = 0; s < fs->sec_per_clus; s++) {
+		memset(fs->buf, 0, FAT32_SECTOR_SIZE);
+		if (s == 0) {
+			make_entry(fs->buf, (const u8 *)".          ", c, 0);
+			make_entry(fs->buf + DIR_ENTRY_SIZE, (const u8 *)"..         ", 0, 0);
+			fs->buf[DIR_ATTR] = ATTR_DIRECTORY;
+			fs->buf[DIR_ENTRY_SIZE + DIR_ATTR] = ATTR_DIRECTORY;
+		}
+		if (store(fs, cluster_sector(fs, c) + s) != 0)
+			goto undo;
+	}
+	/* Then its entry in the root directory, which makes it appear. */
+	make_entry(e, want, c, 0);
+	e[DIR_ATTR] = ATTR_DIRECTORY;
+
+	int r = put_entry(fs, &slot, e);
+
+	if (r == -2)
+		return -1; /* the entry may refer to the cluster: it stays */
+	if (r != 0)
+		goto undo;
+	if (out)
+		entry_file(e, out);
+	return 0;
+undo:
+	(void)fat32_free_chain(fs, c);
+	return -1;
 }

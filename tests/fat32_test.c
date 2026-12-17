@@ -914,6 +914,141 @@ static void test_delete(void)
 	check(mounts(), "delete: remount read-only");
 }
 
+/* Whether the directory cluster c holds "." (pointing at c) and ".." and nothing else. */
+static bool dir_is_fresh(u32 c)
+{
+	const u8 *d = cluster_data(c);
+
+	return c >= 2u && c - 2u < fs.clusters && chain_length(c) == 1 &&
+	       bytes_equal(d, (const u8 *)".          ", 11) && (get32(d + 26) & 0xffffu) == c &&
+	       bytes_equal(d + 32, (const u8 *)"..         ", 11) && d[64] == 0;
+}
+
+/* Writing, part 3b: creating and removing directories. */
+static void test_dirs(void)
+{
+	static u8 data[64];
+	struct fat32_file f, g;
+	char name[FAT32_NAME_SIZE];
+	u32 before;
+
+	check(fat32_mkdir(&fs, "DOCS", &f) != 0, "mkdir: a read-only disk is written");
+	disk.read_only = false;
+	check(mounts(), "mkdir: remount");
+	memcpy(image + ((usize)fs.fat_start + fs.fat_size) * FAT32_SECTOR_SIZE,
+	       image + (usize)fs.fat_start * FAT32_SECTOR_SIZE,
+	       (usize)fs.fat_size * FAT32_SECTOR_SIZE);
+	before = free_clusters();
+
+	/* A new directory: one cluster holding "." and "..", listed and found as one. */
+	check(fat32_mkdir(&fs, "docs", &f) == 0 && f.directory && f.size == 0 &&
+		  chain_length(f.first_cluster) == 1 && free_clusters() == before - 1 &&
+		  fats_agree(),
+	      "mkdir: the directory is wrong");
+	u8 *d = cluster_data(f.first_cluster);
+
+	check(bytes_equal(d, (const u8 *)".          ", 11) && d[11] == 0x10 &&
+		  (get32(d + 26) & 0xffffu) == f.first_cluster && get32(d + 20) % 65536u == 0 &&
+		  bytes_equal(d + 32, (const u8 *)"..         ", 11) && d[43] == 0x10 &&
+		  (get32(d + 52) >> 16) == 0 && d[64] == 0,
+	      "mkdir: \".\" or \"..\" is wrong");
+	bool listed = false;
+
+	for (u32 i = 0; fat32_readdir(&fs, i, name, &g) == 0; i++)
+		listed |=
+		    str_equal(name, "DOCS") && g.directory && g.first_cluster == f.first_cluster;
+	check(listed, "mkdir: the directory is not listed");
+
+	/* The name is taken, and file calls refuse a directory; nothing written. */
+	u64 w = writes;
+
+	check(fat32_mkdir(&fs, "DOCS", NULL) != 0 && fat32_mkdir(&fs, "HELLO.TXT", NULL) != 0 &&
+		  fat32_mkdir(&fs, "BAD NAME", NULL) != 0 &&
+		  fat32_create(&fs, "DOCS", data, 1, NULL) != 0 &&
+		  fat32_write(&fs, "DOCS", 0, data, 1, NULL) != 0 &&
+		  fat32_delete(&fs, "DOCS") != 0 && fat32_rmdir(&fs, "HELLO.TXT") != 0 &&
+		  fat32_rmdir(&fs, "NONE") != 0,
+	      "dirs: a taken name or the wrong kind of entry accepted");
+
+	/* Not empty: a file in it (by hand, as there is no subdirectory writing yet). A
+	 * deleted entry or a long-name part alone does not count. */
+	memcpy(d + 64, "INNER   TXT", 11);
+	d[75] = 0x20;
+	fs.cached = FAT32_NO_SECTOR;
+	check(fat32_rmdir(&fs, "DOCS") != 0 && writes == w,
+	      "rmdir: a directory with a file removed");
+	d[64] = 0xe5;
+	memset(d + 96, 0, 32);
+	d[96] = 0x41;
+	d[107] = 0x0f;
+	fs.cached = FAT32_NO_SECTOR;
+	u32 c = f.first_cluster;
+
+	check(fat32_rmdir(&fs, "DOCS") == 0 && fat32_find(&fs, "DOCS", &g) != 0 &&
+		  entry_in(0, c) == 0 && free_clusters() == before && fats_agree(),
+	      "rmdir: an empty directory or its cluster remains");
+
+	/* A directory spanning two clusters with a file in the second is not empty. */
+	check(fat32_mkdir(&fs, "TWO", &f) == 0, "two: mkdir");
+	u32 more = 0;
+
+	check(fat32_alloc_chain(&fs, 1, &more) == 0, "two: alloc");
+	memset(cluster_data(more), 0, fs.sec_per_clus * FAT32_SECTOR_SIZE);
+	memset(cluster_data(f.first_cluster) + 64, 0xe5, 1); /* the first: free entries only */
+	for (u32 off = 64; off < fs.sec_per_clus * FAT32_SECTOR_SIZE; off += 32)
+		cluster_data(f.first_cluster)[off] = 0xe5;
+	memcpy(cluster_data(more), "DEEP    TXT", 11);
+	put32(fat_entry(f.first_cluster), more);
+	fs.cached = FAT32_NO_SECTOR;
+	check(fat32_rmdir(&fs, "TWO") != 0, "two: a file in a second cluster missed");
+	cluster_data(more)[0] = 0;
+	fs.cached = FAT32_NO_SECTOR;
+	check(fat32_rmdir(&fs, "TWO") == 0 && entry_in(0, more) == 0 &&
+		  entry_in(0, f.first_cluster) == 0,
+	      "two: an empty two-cluster directory not removed");
+
+	/* Power cuts: the directory is whole or absent, the other files untouched. */
+	bool made = false, removed = false;
+
+	for (long cut = 0; cut < 20 && !made; cut++) {
+		check(mounts(), "cut: remount");
+		writes_left = cut;
+		int r = fat32_mkdir(&fs, "CUTDIR", NULL);
+
+		writes_left = -1;
+		check(mounts(), "cut: remount after");
+		if (fat32_find(&fs, "CUTDIR", &f) == 0)
+			check(f.directory && dir_is_fresh(f.first_cluster),
+			      "cut: a half-made directory");
+		else
+			check(r != 0, "cut: mkdir succeeded but the directory is missing");
+		check(fat32_find(&fs, "FILE23.TXT", &g) == 0 && chain_length(g.first_cluster) == 1,
+		      "cut: another file damaged");
+		made = r == 0;
+		if (!made && fat32_find(&fs, "CUTDIR", &f) == 0)
+			check(fat32_rmdir(&fs, "CUTDIR") == 0,
+			      "cut: a directory cannot be removed");
+	}
+	check(made, "cut: mkdir never finished");
+	for (long cut = 0; cut < 20 && !removed; cut++) {
+		check(mounts(), "cut: remount");
+		check(fat32_find(&fs, "CUTDIR", &f) == 0 || fat32_mkdir(&fs, "CUTDIR", NULL) == 0,
+		      "cut: setup");
+		writes_left = cut;
+		int r = fat32_rmdir(&fs, "CUTDIR");
+
+		writes_left = -1;
+		check(mounts(), "cut: remount after");
+		if (fat32_find(&fs, "CUTDIR", &f) == 0)
+			check(r != 0 && dir_is_fresh(f.first_cluster),
+			      "cut: a half-removed directory");
+		removed = r == 0;
+	}
+	check(removed, "cut: rmdir never finished");
+	disk.read_only = true;
+	check(mounts(), "dirs: remount read-only");
+}
+
 int main(int argc, char **argv)
 {
 	if (argc != 3) {
@@ -946,6 +1081,7 @@ int main(int argc, char **argv)
 	test_create();
 	test_write();
 	test_delete();
+	test_dirs();
 
 	if (failures) {
 		printf("fat32_test: %d failure(s)\n", failures);

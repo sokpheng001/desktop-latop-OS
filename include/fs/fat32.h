@@ -136,6 +136,17 @@ int fat32_write(struct fat32 *fs, const char *name, u32 offset, const void *data
  */
 int fat32_delete(struct fat32 *fs, const char *name);
 
+/*
+ * Writing, part 3b: directories in the root directory. fat32_mkdir creates the
+ * directory name: its cluster, holding "." and "..", is written before its entry, so a
+ * failure (or power cut) leaves it whole or absent. fat32_rmdir removes the directory
+ * name if it holds nothing but "." and "..": the entry first, then its chain, as
+ * fat32_delete does for files. Both return 0, or -1 (bad or taken name, not empty, not
+ * a directory, damaged entry, volume full, read-only device, write error).
+ */
+int fat32_mkdir(struct fat32 *fs, const char *name, struct fat32_file *out);
+int fat32_rmdir(struct fat32 *fs, const char *name);
+
 #endif /* !__ASSEMBLY__ */
 
 #endif /* OS001_FS_FAT32_H */
