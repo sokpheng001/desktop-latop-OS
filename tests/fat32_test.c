@@ -684,6 +684,124 @@ static void test_create(void)
 	check(mounts(), "create: remount read-only");
 }
 
+/* Writing, part 2b: changing and extending files. Expected contents are kept in want. */
+static void test_write(void)
+{
+	static u8 want[FILE_MAX], data[FILE_MAX], orig[FILE_MAX];
+	struct fat32_file f;
+	u32 before;
+
+	for (u32 i = 0; i < FILE_MAX; i++) {
+		orig[i] = (u8)(i * 7u + i / 251u); /* the data test_create wrote */
+		want[i] = orig[i];
+		data[i] = (u8)(0x5a ^ (i * 13u));
+	}
+	check(fat32_write(&fs, "NEW.TXT", 0, data, 1, NULL) != 0,
+	      "write: a read-only disk is written");
+	disk.read_only = false;
+	check(mounts(), "write: remount");
+	/* test_create's power cuts can leave the second FAT behind the first: bring it
+	 * level, as a disk check would. */
+	memcpy(image + ((usize)fs.fat_start + fs.fat_size) * FAT32_SECTOR_SIZE,
+	       image + (usize)fs.fat_start * FAT32_SECTOR_SIZE,
+	       (usize)fs.fat_size * FAT32_SECTOR_SIZE);
+	check(file_is("NEW.TXT", want, 2568), "write: NEW.TXT not as created");
+	before = free_clusters();
+
+	/* In place, inside and across sectors: no clusters taken, size kept. */
+	check(fat32_write(&fs, "NEW.TXT", 1000, data, 100, &f) == 0 && f.size == 2568,
+	      "write: a change in place failed");
+	memcpy(want + 1000, data, 100);
+	check(fat32_write(&fs, "new.txt", 500, data + 7, 30, NULL) == 0, "write: across a sector");
+	memcpy(want + 500, data + 7, 30);
+	check(file_is("NEW.TXT", want, 2568) && free_clusters() == before,
+	      "write: a change in place reads back wrong");
+
+	/* Growing inside the last cluster, then over new clusters. */
+	check(fat32_write(&fs, "NEW.TXT", 2568, data, 20, &f) == 0 && f.size == 2588 &&
+		  chain_length(f.first_cluster) == 6 && free_clusters() == before,
+	      "write: growing inside the last cluster is wrong");
+	memcpy(want + 2568, data, 20);
+	check(fat32_write(&fs, "NEW.TXT", 2500, data + 40, 1600, &f) == 0 && f.size == 4100 &&
+		  chain_length(f.first_cluster) == 9 && free_clusters() == before - 3 &&
+		  fats_agree(),
+	      "write: growing over new clusters is wrong");
+	memcpy(want + 2500, data + 40, 1600);
+	check(file_is("NEW.TXT", want, 4100), "write: a grown file reads back wrong");
+
+	/* An empty file gets its first chain. */
+	check(fat32_write(&fs, "EMPTY.TXT", 0, data, 700, &f) == 0 && f.size == 700 &&
+		  f.first_cluster != 0 && chain_length(f.first_cluster) == 2 &&
+		  file_is("EMPTY.TXT", data, 700),
+	      "write: an empty file does not grow");
+
+	/* Refused, with nothing written; len 0 changes nothing. */
+	u64 w = writes;
+
+	check(fat32_write(&fs, "NEW.TXT", 4101, data, 1, NULL) != 0 &&
+		  fat32_write(&fs, "NONE.TXT", 0, data, 1, NULL) != 0 &&
+		  fat32_write(&fs, "NEW.TXT", 0, NULL, 1, NULL) != 0 &&
+		  fat32_write(&fs, "BAD NAME", 0, data, 1, NULL) != 0 &&
+		  fat32_write(&fs, "NEW.TXT", 4100, data,
+			      (FAT32_ALLOC_MAX + 1u) * fs.sec_per_clus * FAT32_SECTOR_SIZE,
+			      NULL) != 0 &&
+		  fat32_write(&fs, "NEW.TXT", 4100, data, 0, &f) == 0 && f.size == 4100,
+	      "write: a hole, a missing file, missing data, a bad name or a huge size accepted");
+	check(writes == w && file_is("NEW.TXT", want, 4100), "write: a refused call wrote");
+
+	/* Damaged entries: a directory, no size with a chain, a size without one. */
+	u8 *e = root_entry_named("FILE07  TXT");
+
+	if (e) {
+		e[11] |= 0x10;
+		fs.cached = FAT32_NO_SECTOR;
+		check(fat32_write(&fs, "FILE07.TXT", 0, data, 1, NULL) != 0,
+		      "write: a directory written");
+		e[11] &= (u8)~0x10u;
+		u8 saved[4];
+
+		memcpy(saved, e + 28, 4);
+		memset(e + 28, 0, 4);
+		fs.cached = FAT32_NO_SECTOR;
+		check(fat32_write(&fs, "FILE07.TXT", 0, data, 1, NULL) != 0,
+		      "write: an empty file with a chain written");
+		memcpy(e + 28, saved, 4);
+		e[20] = e[21] = e[26] = e[27] = 0;
+		fs.cached = FAT32_NO_SECTOR;
+		check(fat32_write(&fs, "FILE07.TXT", 0, data, 1, NULL) != 0,
+		      "write: a file with a size but no chain written");
+	}
+	check(e != NULL, "write: FILE07.TXT not found");
+
+	/* A power cut while growing: the file is the old one or the new one, nothing else,
+	 * and the other files are untouched. */
+	bool finished = false;
+	u32 size = 4100;
+
+	for (long cut = 0; cut < 40 && !finished; cut++) {
+		check(mounts(), "cut: remount");
+		writes_left = cut;
+		int r = fat32_write(&fs, "NEW.TXT", size, data + cut, 1100, NULL);
+
+		writes_left = -1;
+		check(mounts(), "cut: remount after");
+		if (fat32_find(&fs, "NEW.TXT", &f) == 0 && f.size == size + 1100) {
+			memcpy(want + size, data + cut, 1100);
+			check(file_is("NEW.TXT", want, f.size),
+			      "cut: a grown file reads back wrong");
+			size = f.size;
+		} else {
+			check(r != 0 && file_is("NEW.TXT", want, size),
+			      "cut: the file is neither old nor new");
+		}
+		check(file_is("FILE23.TXT", orig + 23, 123), "cut: another file damaged");
+		finished = r == 0;
+	}
+	check(finished, "cut: write never finished");
+	disk.read_only = true;
+	check(mounts(), "write: remount read-only");
+}
+
 int main(int argc, char **argv)
 {
 	if (argc != 3) {
@@ -714,6 +832,7 @@ int main(int argc, char **argv)
 	test_boot_sector();
 	test_alloc();
 	test_create();
+	test_write();
 
 	if (failures) {
 		printf("fat32_test: %d failure(s)\n", failures);

@@ -112,6 +112,20 @@ long fat32_free_chain(struct fat32 *fs, u32 first);
 int fat32_create(struct fat32 *fs, const char *name, const void *data, u32 len,
 		 struct fat32_file *out);
 
+/*
+ * Writing, part 2b: write len bytes of data into the existing file name at byte offset
+ * (at most its size: no holes), replacing what is there and growing the file past its
+ * end (by at most FAT32_ALLOC_MAX clusters). Growth is ordered so a failure (or power
+ * cut) leaves the file at its old size with its old bytes outside the written range:
+ * new clusters get their data first, then are joined to the chain past the file's
+ * size, and the size (in its one directory entry sector) is written last. Bytes
+ * replaced in place are not atomic: each sector is either old or new. Fills *out with
+ * the file as it is now if it is not NULL. Returns 0, or -1 (no such file, a
+ * directory, offset past the end, a damaged chain, volume full, read-only, write error).
+ */
+int fat32_write(struct fat32 *fs, const char *name, u32 offset, const void *data, u32 len,
+		struct fat32_file *out);
+
 #endif /* !__ASSEMBLY__ */
 
 #endif /* OS001_FS_FAT32_H */

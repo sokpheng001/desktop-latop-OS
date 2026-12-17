@@ -212,10 +212,12 @@ static void entry_file(const u8 *e, struct fat32_file *out)
 /*
  * Walk the root directory's files and directories (not free entries, long-name parts or
  * the volume label). Stops at the one whose name is want, or if want is NULL at the
- * index-th, and copies its entry to entry. Returns 0 if found, 1 if the directory ended
- * first, -1 on a read error or a damaged chain.
+ * index-th, and copies its entry to entry (and if at is not NULL, the sector and byte
+ * offset it was found at to at[0] and at[1]). Returns 0 if found, 1 if the directory
+ * ended first, -1 on a read error or a damaged chain.
  */
-static int root_entry(struct fat32 *fs, const u8 *want, u32 index, u8 entry[DIR_ENTRY_SIZE])
+static int root_entry(struct fat32 *fs, const u8 *want, u32 index, u8 entry[DIR_ENTRY_SIZE],
+		      u64 at[2])
 {
 	u32 cluster = fs->root_cluster;
 	u32 seen = 0;
@@ -237,6 +239,10 @@ static int root_entry(struct fat32 *fs, const u8 *want, u32 index, u8 entry[DIR_
 					continue;
 				if (want ? name_equal(e, want) : seen++ == index) {
 					memcpy(entry, e, DIR_ENTRY_SIZE);
+					if (at) {
+						at[0] = cluster_sector(fs, cluster) + s;
+						at[1] = off;
+					}
 					return 0;
 				}
 			}
@@ -253,7 +259,7 @@ int fat32_find(struct fat32 *fs, const char *name, struct fat32_file *out)
 {
 	u8 want[DIR_NAME_LEN], e[DIR_ENTRY_SIZE];
 
-	if (short_name(name, want) != 0 || root_entry(fs, want, 0, e) != 0)
+	if (short_name(name, want) != 0 || root_entry(fs, want, 0, e, NULL) != 0)
 		return -1;
 	entry_file(e, out);
 	return 0;
@@ -262,7 +268,7 @@ int fat32_find(struct fat32 *fs, const char *name, struct fat32_file *out)
 int fat32_readdir(struct fat32 *fs, u32 index, char name[FAT32_NAME_SIZE], struct fat32_file *out)
 {
 	u8 e[DIR_ENTRY_SIZE];
-	int r = root_entry(fs, NULL, index, e);
+	int r = root_entry(fs, NULL, index, e, NULL);
 
 	if (r != 0)
 		return r;
@@ -622,5 +628,121 @@ int fat32_create(struct fat32 *fs, const char *name, const void *data, u32 len,
 undo:
 	if (first)
 		(void)fat32_free_chain(fs, first);
+	return -1;
+}
+
+/* Writing, part 2b: changing and extending files. */
+
+/*
+ * Write the bytes of [from, to) of a file (byte positions in it) that fall in cluster
+ * number idx of its chain, cluster c, from data (which holds the file's bytes from
+ * position base on). A sector only partly written is read first.
+ */
+static int write_in_cluster(struct fat32 *fs, u32 c, u32 idx, u32 from, u32 to, const u8 *data,
+			    u32 base)
+{
+	u32 cluster_bytes = fs->sec_per_clus * FAT32_SECTOR_SIZE;
+	u64 start = (u64)idx * cluster_bytes;
+
+	for (u32 s = 0; s < fs->sec_per_clus; s++) {
+		u64 lo = start + (u64)s * FAT32_SECTOR_SIZE, hi = lo + FAT32_SECTOR_SIZE;
+		u64 a = lo > from ? lo : from, b = hi < to ? hi : to;
+		u64 sector = cluster_sector(fs, c) + s;
+
+		if (a >= b)
+			continue;
+		if (b - a < FAT32_SECTOR_SIZE && load(fs, sector) != 0)
+			return -1;
+		memcpy(fs->buf + (a - lo), data + (a - base), (usize)(b - a));
+		if (store(fs, sector) != 0)
+			return -1;
+	}
+	return 0;
+}
+
+int fat32_write(struct fat32 *fs, const char *name, u32 offset, const void *data, u32 len,
+		struct fat32_file *out)
+{
+	u32 cluster_bytes = fs->sec_per_clus * FAT32_SECTOR_SIZE;
+	u8 want[DIR_NAME_LEN], e[DIR_ENTRY_SIZE];
+	u64 at[2] = {0, 0}, end = (u64)offset + len;
+	u32 have, need, extra, first_new = 0, last = 0;
+	const u8 *src = data;
+	struct fat32_file f;
+
+	if (fs->dev->read_only || short_name(name, want) != 0 || (len && !data) ||
+	    root_entry(fs, want, 0, e, at) != 0)
+		return -1;
+	entry_file(e, &f);
+	/* No holes, no directories, and an empty file has no chain ("FAT Directory
+	 * Structure"); anything else is a damaged entry. */
+	if (f.directory || offset > f.size || end > 0xffffffffu ||
+	    (f.size == 0) != (f.first_cluster == 0))
+		return -1;
+	if (len == 0)
+		goto done;
+
+	have = f.size / cluster_bytes + (f.size % cluster_bytes != 0);
+	need = (u32)(end / cluster_bytes + (end % cluster_bytes != 0));
+	extra = need > have ? need - have : 0;
+	if (extra > FAT32_ALLOC_MAX)
+		return -1;
+	/* 1. New clusters with their data, not yet part of the file. */
+	if (extra && (fat32_alloc_chain(fs, extra, &first_new) != 0 ||
+		      write_chain(fs, first_new, src + ((u64)have * cluster_bytes - offset),
+				  (u32)(end - (u64)have * cluster_bytes)) != 0))
+		goto undo;
+	/* 2. The bytes in clusters the file has: in place (old bytes are replaced as they
+	 * are written), and in the unused end of its last cluster (not part of the file
+	 * until its size grows). The chain must be as long as the size says. */
+	if (have) {
+		u32 c = f.first_cluster,
+		    upto = end < (u64)have * cluster_bytes ? (u32)end : have * cluster_bytes;
+
+		if (!cluster_valid(fs, c))
+			goto undo;
+		for (u32 idx = 0; idx < have; idx++) {
+			if (write_in_cluster(fs, c, idx, offset, upto, src, offset) != 0)
+				goto undo;
+			last = c;
+			if (idx + 1 < have && next_cluster(fs, c, &c) != 1)
+				goto undo;
+		}
+	}
+	/* 3. The new clusters joined to the file's chain: past its size, so its contents
+	 * do not change yet. If this write fails the link may be in place: keep them. */
+	if (extra && have && fat_set(fs, last, first_new) != 0)
+		return -1;
+	/* 4. The new size (and the first cluster of a file that was empty) in one sector
+	 * write: the file grows at once. */
+	if (end > f.size) {
+		if (!have)
+			f.first_cluster = first_new;
+		f.size = (u32)end;
+		if (load(fs, at[0]) != 0)
+			goto fail;
+		/* Keep the entry's other fields (attributes, times) as they are. */
+		memcpy(e, fs->buf + at[1], DIR_ENTRY_SIZE);
+		for (u32 i = 0; i < 2; i++) {
+			e[DIR_FST_CLUS_HI + i] = (u8)(f.first_cluster >> (16 + 8 * i));
+			e[DIR_FST_CLUS_LO + i] = (u8)(f.first_cluster >> (8 * i));
+		}
+		for (u32 i = 0; i < 4; i++)
+			e[DIR_FILE_SIZE + i] = (u8)(f.size >> (8 * i));
+		memcpy(fs->buf + at[1], e, DIR_ENTRY_SIZE);
+		if (store(fs, at[0]) != 0)
+			goto fail;
+	}
+done:
+	if (out)
+		*out = f;
+	return 0;
+undo:
+	if (first_new)
+		(void)fat32_free_chain(fs, first_new);
+	return -1;
+fail:
+	/* The new clusters stay: they may be linked to the file's chain (past its size),
+	 * or a failed entry write may have reached the disk. Lost space at worst. */
 	return -1;
 }
