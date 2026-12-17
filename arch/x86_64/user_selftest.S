@@ -428,6 +428,146 @@ vault_limit_msg: .ascii "[user] key limit per program enforced\n"
 	.equ	vault_limit_len, . - vault_limit_msg
 user_vault_end:
 
+/*
+ * Files: opens HELLO.TXT (asked for in lower case), reads it in 40-byte pieces and
+ * checks how it starts, checks that bad calls are refused and the open-file limit
+ * holds, then drops the files permission: opening, and reading a file still open, must
+ * be refused. Exits with the number of bytes read, or 1000 plus the failing step.
+ */
+	.global user_files_start, user_files_end
+user_files_start:
+	sub	$128, %rsp
+	mov	%rsp, %rbx
+	mov	$1, %r15d
+	lea	files_name(%rip), %rdi
+	mov	$files_name_len, %esi
+	sys	SYS_OPEN
+	test	%rax, %rax
+	js	files_fail
+	mov	%rax, %r12
+	xor	%r13d, %r13d
+1:	mov	$2, %r15d
+	mov	%r12, %rdi
+	lea	64(%rbx), %rsi
+	mov	$40, %edx
+	sys	SYS_READ
+	test	%rax, %rax
+	js	files_fail
+	jz	3f
+	test	%r13, %r13
+	jnz	2f
+	mov	$3, %r15d		/* the first piece: how the file starts */
+	lea	files_head(%rip), %rsi
+	lea	64(%rbx), %rdi
+	mov	$files_head_len, %ecx
+	cld
+	repe cmpsb
+	jne	files_fail
+2:	add	%rax, %r13
+	jmp	1b
+3:	print	files_read_msg, files_read_len
+
+	mov	$4, %r15d		/* into read-only memory (its code) */
+	mov	%r12, %rdi
+	lea	user_files_start(%rip), %rsi
+	mov	$8, %edx
+	sys	SYS_READ
+	cmp	$-SYS_EFAULT, %rax
+	jne	files_fail
+	mov	$5, %r15d		/* a descriptor never opened */
+	mov	$7, %edi
+	mov	%rbx, %rsi
+	mov	$8, %edx
+	sys	SYS_READ
+	cmp	$-SYS_EBADF, %rax
+	jne	files_fail
+	mov	$6, %r15d
+	lea	files_missing(%rip), %rdi
+	mov	$files_missing_len, %esi
+	sys	SYS_OPEN
+	cmp	$-SYS_ENOENT, %rax
+	jne	files_fail
+	mov	$7, %r15d
+	lea	files_missing(%rip), %rdi
+	mov	$(SYS_NAME_MAX + 1), %esi
+	sys	SYS_OPEN
+	cmp	$-SYS_ENAMETOOLONG, %rax
+	jne	files_fail
+	mov	$8, %r15d		/* a name outside its memory */
+	xor	%edi, %edi
+	mov	$9, %esi
+	sys	SYS_OPEN
+	cmp	$-SYS_EFAULT, %rax
+	jne	files_fail
+	mov	$9, %r15d
+	mov	%r12, %rdi
+	sys	SYS_CLOSE
+	test	%rax, %rax
+	jnz	files_fail
+	mov	$10, %r15d
+	mov	%r12, %rdi
+	sys	SYS_CLOSE
+	cmp	$-SYS_EBADF, %rax
+	jne	files_fail
+	print	files_bad_msg, files_bad_len
+
+	mov	$SYS_FILES_PER_PROGRAM, %r14d
+5:	mov	$11, %r15d
+	lea	files_name(%rip), %rdi
+	mov	$files_name_len, %esi
+	sys	SYS_OPEN
+	test	%rax, %rax
+	js	files_fail
+	mov	%rax, %r12
+	dec	%r14d
+	jnz	5b
+	mov	$12, %r15d
+	lea	files_name(%rip), %rdi
+	mov	$files_name_len, %esi
+	sys	SYS_OPEN
+	cmp	$-SYS_EMFILE, %rax
+	jne	files_fail
+	print	files_limit_msg, files_limit_len
+
+	mov	$PERM_FILES, %edi
+	sys	SYS_PERM_DROP
+	mov	$13, %r15d
+	lea	files_name(%rip), %rdi
+	mov	$files_name_len, %esi
+	sys	SYS_OPEN
+	cmp	$-SYS_EPERM, %rax
+	jne	files_fail
+	mov	$14, %r15d
+	mov	%r12, %rdi
+	mov	%rbx, %rsi
+	mov	$8, %edx
+	sys	SYS_READ
+	cmp	$-SYS_EPERM, %rax
+	jne	files_fail
+	print	files_dropped_msg, files_dropped_len
+	mov	%r13, %rdi
+	sys	SYS_EXIT
+files_fail:
+	lea	1000(%r15), %rdi
+	sys	SYS_EXIT
+	ud2
+
+files_name:	.ascii "hello.txt"
+	.equ	files_name_len, . - files_name
+files_missing:	.ascii "MISSING.TXTXX"	/* 11 bytes, then more for the long name */
+	.equ	files_missing_len, 11
+files_head:	.ascii "Project: OS-001"
+	.equ	files_head_len, . - files_head
+files_read_msg:	.ascii "[user] read HELLO.TXT in pieces\n"
+	.equ	files_read_len, . - files_read_msg
+files_bad_msg:	.ascii "[user] bad file calls refused\n"
+	.equ	files_bad_len, . - files_bad_msg
+files_limit_msg: .ascii "[user] open file limit enforced\n"
+	.equ	files_limit_len, . - files_limit_msg
+files_dropped_msg: .ascii "[user] files closed to it after dropping the permission\n"
+	.equ	files_dropped_len, . - files_dropped_msg
+user_files_end:
+
 /* Runs an instruction only the kernel may use (cli): must be killed by #GP. */
 	.global user_priv_start, user_priv_end
 user_priv_start:

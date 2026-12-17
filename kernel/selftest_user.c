@@ -8,6 +8,7 @@
  * programs with its own instructions and system call convention.
  */
 
+#include "file.h"
 #include "heap.h"
 #include "lib/kprintf.h"
 #include "perm.h"
@@ -29,6 +30,7 @@ extern const char user_client_start[], user_client_end[];
 extern const char user_quitter_start[], user_quitter_end[];
 extern const char user_lonely_start[], user_lonely_end[];
 extern const char user_vault_start[], user_vault_end[];
+extern const char user_files_start[], user_files_end[];
 extern const char user_peek_addr_offset[]; /* an offset, not an address */
 extern char kernel_start[];
 
@@ -43,6 +45,21 @@ extern char kernel_start[];
 #define SELFTEST_VAULT_EXIT	 8
 /* A bit outside PERM_ALL: user_spawn must ignore it. */
 #define SELFTEST_PERM_BOGUS	 (1u << 31)
+
+/* HELLO.TXT's size as the kernel reads it through a table of its own, or -1. */
+static long selftest_hello_size(void)
+{
+	struct file_slot table[FILE_MAX_OPEN] = {0};
+	u8 buf[64];
+	long fd = file_open(table, "HELLO.TXT"), total = 0, n;
+
+	if (fd < 0)
+		return -1;
+	while ((n = file_read(table, (u64)fd, buf, sizeof(buf))) > 0)
+		total += n;
+	file_close(table, (u64)fd);
+	return n < 0 ? -1 : total;
+}
 
 /* Run the programs to the end; true if each ended the way it must. */
 static bool user_round(void)
@@ -97,7 +114,13 @@ static bool user_round(void)
 	struct user_proc *vault = user_spawn(
 	    "vault", user_vault_start, (usize)(user_vault_end - user_vault_start), 0, PERM_CONSOLE);
 
-	ok = ok && server && quitter && lonely && vault;
+	/* Files: it ends with the number of bytes of HELLO.TXT it read. */
+	struct user_proc *files =
+	    user_spawn("files", user_files_start, (usize)(user_files_end - user_files_start), 0,
+		       PERM_CONSOLE | PERM_FILES);
+	long hello_size = selftest_hello_size();
+
+	ok = ok && server && quitter && lonely && vault && files && hello_size > 0;
 	for (u32 i = 0; i < SELFTEST_CLIENTS; i++)
 		ok = ok && client[i];
 
@@ -113,7 +136,11 @@ static bool user_round(void)
 	     server->exit_code == (int)(SELFTEST_CLIENTS * SELFTEST_CLIENT_REQUESTS) &&
 	     quitter->exited && quitter->exit_code == 0 && lonely->exited &&
 	     lonely->exit_code == SELFTEST_LONELY_EXIT && vault->exited &&
-	     vault->exit_code == SELFTEST_VAULT_EXIT && keys_count() == 0;
+	     vault->exit_code == SELFTEST_VAULT_EXIT && keys_count() == 0 && files->exited &&
+	     files->exit_code == (int)hello_size;
+	if (files && files->exited && files->exit_code != (int)hello_size)
+		kprintf("Self-test: files program ended with %d, HELLO.TXT has %ld bytes\n",
+			files->exit_code, hello_size);
 	for (u32 i = 0; ok && i < SELFTEST_CLIENTS; i++)
 		ok = client[i]->exited && client[i]->exit_code == SELFTEST_CLIENT_EXIT;
 	if (hello)
@@ -141,6 +168,8 @@ static bool user_round(void)
 		user_release(lonely);
 	if (vault)
 		user_release(vault);
+	if (files)
+		user_release(files);
 	kfree(peek);
 	return ok;
 }

@@ -26,6 +26,7 @@
 #include "pointer.h"
 #include "random.h"
 #include "selftest.h"
+#include "file.h"
 #include "shell.h"
 #include "thread.h"
 #include "time.h"
@@ -217,6 +218,7 @@ void kernel_main(uptr dtb, uptr boot_info)
 			kprintf("Console: cannot use the screen\n");
 	}
 	mount_boot_disk();
+	file_set_volume(boot_fs_mounted ? &boot_fs : NULL);
 	kprintf("Hello from OS-001!\n");
 
 	/* Each source is still disabled at the controller until a driver registers it. */

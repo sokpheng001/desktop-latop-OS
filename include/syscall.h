@@ -57,22 +57,46 @@
 /* key_destroy(handle): wipe and free one of the caller's keys; returns 0 or -EBADF. */
 #define SYS_KEY_DESTROY 11
 
+/*
+ * open(name, len): open the file name (len bytes, an 8.3 name such as "HELLO.TXT", no
+ * NUL) on the boot volume for reading. Returns a file descriptor (0 or more), or
+ * -ENOENT (no such file or a bad name), -EISDIR, -EMFILE (SYS_FILES_PER_PROGRAM open),
+ * -ENAMETOOLONG, -EFAULT. Needs PERM_FILES.
+ */
+#define SYS_OPEN  12
+/*
+ * read(fd, buf, len): read up to len bytes of open file fd into buf (writable memory of
+ * the caller: its stack) and move on past them; returns the number read, 0 at the end.
+ * Needs PERM_FILES (held now, not only when the file was opened).
+ */
+#define SYS_READ  13
+/* close(fd): close open file fd; returns 0 or -EBADF. Needs no permission. */
+#define SYS_CLOSE 14
+
+#define SYS_FILES_PER_PROGRAM 8	 /* open files one program may hold at once */
+#define SYS_NAME_MAX	      12 /* longest file name: "NAMEXXXX.EXT" */
+
 #define SYS_KEY_DATA_OFFSET 12	 /* the nonce comes first */
 #define SYS_KEY_OVERHEAD    28	 /* nonce and tag */
 #define SYS_KEY_MAX_DATA    1024 /* most bytes one call seals */
 #define SYS_KEY_PER_PROGRAM 8	 /* keys one program may hold at once */
 
 /* Errors, returned negated. */
-#define SYS_EPERM   1  /* the caller does not hold the permission */
-#define SYS_ESRCH   3  /* no such program, or it ended */
-#define SYS_E2BIG   7  /* data too long */
-#define SYS_EBADF   9  /* no such key handle, or not the caller's */
-#define SYS_EAGAIN  11 /* not possible yet (no strong random numbers) */
-#define SYS_ENOMEM  12 /* the kernel is out of memory */
-#define SYS_EFAULT  14 /* a pointer outside the caller's own memory */
-#define SYS_ENOSPC  28 /* no room for another key */
-#define SYS_EDEADLK 35 /* a message to itself: it could never be received */
-#define SYS_ENOSYS  38 /* no such system call */
-#define SYS_EBADMSG 74 /* a sealed message that is damaged or changed */
+#define SYS_EPERM	 1  /* the caller does not hold the permission */
+#define SYS_ENOENT	 2  /* no such file */
+#define SYS_ESRCH	 3  /* no such program, or it ended */
+#define SYS_EIO		 5  /* the disk failed, or the file is damaged */
+#define SYS_E2BIG	 7  /* data too long */
+#define SYS_EBADF	 9  /* no such key handle or open file, or not the caller's */
+#define SYS_EAGAIN	 11 /* not possible yet (no strong random numbers) */
+#define SYS_ENOMEM	 12 /* the kernel is out of memory */
+#define SYS_EFAULT	 14 /* a pointer outside the caller's own memory */
+#define SYS_EISDIR	 21 /* a directory where a file is needed */
+#define SYS_EMFILE	 24 /* the caller has too many open files */
+#define SYS_ENOSPC	 28 /* no room for another key */
+#define SYS_EDEADLK	 35 /* a message to itself: it could never be received */
+#define SYS_ENAMETOOLONG 36 /* a file name longer than SYS_NAME_MAX */
+#define SYS_ENOSYS	 38 /* no such system call */
+#define SYS_EBADMSG	 74 /* a sealed message that is damaged or changed */
 
 #endif /* OS001_SYSCALL_H */

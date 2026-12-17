@@ -282,6 +282,54 @@ static long user_key_crypt(const struct user_proc *p, u64 handle, u64 va, u64 le
 	return seal ? 0 : (long)(len - SYS_KEY_OVERHEAD);
 }
 
+_Static_assert(SYS_FILES_PER_PROGRAM == FILE_MAX_OPEN, "syscall.h and file.h disagree");
+_Static_assert(SYS_NAME_MAX + 1 == FAT32_NAME_SIZE, "syscall.h and fat32.h disagree");
+
+/* open (syscall.h): the name is copied into the kernel and must hold no NUL. */
+static long user_file_open(struct user_proc *p, u64 va, u64 len)
+{
+	char name[SYS_NAME_MAX + 1];
+
+	if (len > SYS_NAME_MAX)
+		return -SYS_ENAMETOOLONG;
+	if (!user_range_ok(p, va, len))
+		return -SYS_EFAULT;
+	user_copy((u8 *)name, (const u8 *)(uptr)va, (usize)len);
+	name[len] = '\0';
+	for (u64 i = 0; i < len; i++)
+		if (name[i] == '\0')
+			return -SYS_ENOENT;
+	return file_open(p->files, name);
+}
+
+/* Bytes one step of a read moves through the kernel's buffer. */
+#define USER_FILE_CHUNK 256u
+
+/* read (syscall.h): through a kernel buffer, in steps, into the program's stack. */
+static long user_file_read(struct user_proc *p, u64 fd, u64 va, u64 len)
+{
+	u8 buf[USER_FILE_CHUNK];
+	long done = 0;
+
+	if (!user_range_writable(va, len))
+		return -SYS_EFAULT;
+	while ((u64)done < len) {
+		u32 want =
+		    len - (u64)done < USER_FILE_CHUNK ? (u32)(len - (u64)done) : USER_FILE_CHUNK;
+		long n = file_read(p->files, fd, buf, want);
+
+		if (n < 0)
+			return done ? done : n;
+		user_copy((u8 *)(uptr)(va + (u64)done), buf, (usize)n);
+		done += n;
+		if ((u32)n < want)
+			break;
+	}
+	if (len == 0 && !(fd < FILE_MAX_OPEN && p->files[fd].open))
+		return -SYS_EBADF;
+	return done;
+}
+
 /* Print len bytes of a program's output, filtered (console_write_untrusted). */
 static void user_console_write(const u8 *s, usize len)
 {
@@ -354,6 +402,16 @@ long user_syscall(u64 nr, u64 *regs)
 	case SYS_KEY_SEAL:
 	case SYS_KEY_OPEN:
 		return user_key_crypt(p, a0, a1, regs[2], nr == SYS_KEY_SEAL);
+	case SYS_OPEN:
+		if (!user_may(p, PERM_FILES))
+			return -SYS_EPERM;
+		return user_file_open(p, a0, a1);
+	case SYS_READ:
+		if (!user_may(p, PERM_FILES))
+			return -SYS_EPERM;
+		return user_file_read(p, a0, a1, regs[2]);
+	case SYS_CLOSE:
+		return file_close(p->files, a0);
 	case SYS_KEY_DESTROY:
 		if (a0 > 0xffffffffu)
 			return -SYS_EBADF;

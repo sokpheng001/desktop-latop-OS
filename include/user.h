@@ -11,6 +11,7 @@
 #define OS001_USER_H
 
 #include "compiler.h"
+#include "file.h"
 #include "ipc.h"
 #include "types.h"
 
@@ -56,6 +57,9 @@ struct user_proc {
 	long ipc_result;	       /* outcome for a sender that was queued */
 	struct user_proc *ipc_senders; /* programs waiting for this one to receive */
 	struct user_proc *ipc_next;    /* link in the receiver's ipc_senders queue */
+
+	/* Open files (kernel/file.c); nothing to release when the program ends. */
+	struct file_slot files[FILE_MAX_OPEN];
 };
 
 /*

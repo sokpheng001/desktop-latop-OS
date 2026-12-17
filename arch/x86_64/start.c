@@ -9,6 +9,7 @@
  * the interrupt controllers, the timer and the keyboard, and idles.
  */
 
+#include "file.h"
 #include "boot_info.h"
 #include "arch/x86_64/acpi.h"
 #include "arch/x86_64/cpu.h"
@@ -799,13 +800,15 @@ static void boot_volume_init(const struct boot_info *bi)
 		kprintf("Boot:   the partition the loader was read from is not mounted\n");
 }
 
-/* Normal kernels and the disk self-test load programs from the disk. */
-#if !defined(KERNEL_SELFTEST) || defined(KERNEL_TEST_DISK)
-/* The first FAT32 volume, or -1: programs are loaded from it. */
+/* The boot volume, else the first FAT32 volume, or -1: programs are loaded from it, and
+ * their files (kernel/file.c) live on it. */
 static int program_volume(void)
 {
 	return boot_volume >= 0 ? boot_volume : volume_count > 0 ? 0 : -1;
 }
+
+/* Normal kernels and the disk self-test load programs from the disk. */
+#if !defined(KERNEL_SELFTEST) || defined(KERNEL_TEST_DISK)
 
 /* Yields to wait for a program to end before giving up on it. */
 #define PROGRAM_WAIT_SPINS 1000u
@@ -1085,6 +1088,7 @@ void x86_start(const struct boot_info *bi)
 	virtio_keyboards_init();
 	pci_report();
 	boot_volume_init(bi);
+	file_set_volume(program_volume() >= 0 ? &volumes[program_volume()] : NULL);
 	const char *why;
 	bool user_ok = arch_user_allowed(&why);
 

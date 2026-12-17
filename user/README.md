@@ -26,6 +26,12 @@ Sealing works in place in a buffer on the program's stack: the data starts 12 by
 room for the nonce), and the sealed message is 28 bytes longer (nonce and tag). At most 1024
 bytes per call and 8 keys per program; a program's keys are wiped when it ends.
 
+Programs started with the files permission can read files on the boot volume: `SYS_OPEN`
+(name and length, an 8.3 name such as `hello.txt`) returns a descriptor, `SYS_READ` fills a
+buffer on the program's stack, `SYS_CLOSE` frees the descriptor. At most 8 files are open at
+once. Every open and read needs the permission at that moment, so a program that drops it
+can no longer read even the files it has open.
+
 Programs:
 
 - `hello.S` (`HELLO.BIN`, both architectures): prints a greeting and exits with its argument
