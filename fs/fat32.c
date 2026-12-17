@@ -598,7 +598,7 @@ int fat32_create(struct fat32 *fs, const char *name, const void *data, u32 len,
 	u32 cluster_bytes = fs->sec_per_clus * FAT32_SECTOR_SIZE;
 	u32 count = len / cluster_bytes + (len % cluster_bytes != 0);
 	u8 want[DIR_NAME_LEN], e[DIR_ENTRY_SIZE];
-	struct dir_slot slot;
+	struct dir_slot slot = {0};
 	u32 first = 0;
 
 	if (fs->dev->read_only || short_name(name, want) != 0 || count > FAT32_ALLOC_MAX ||
