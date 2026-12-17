@@ -431,8 +431,8 @@ user_vault_end:
 /*
  * Files: opens HELLO.TXT (asked for in lower case), reads it in 40-byte pieces and
  * checks how it starts, checks that bad calls are refused and the open-file limit
- * holds, then drops the files permission: opening, and reading a file still open, must
- * be refused. Exits with the number of bytes read, or 1000 plus the failing step.
+ * holds, lists the root directory, then drops the files permission: opening, listing,
+ * and reading a file still open, must be refused. Exits with the number of bytes read, or 1000 plus the failing step.
  */
 	.global user_files_start, user_files_end
 user_files_start:
@@ -511,6 +511,49 @@ user_files_start:
 	jne	files_fail
 	print	files_bad_msg, files_bad_len
 
+	/* Listing: HELLO.TXT is among at least three entries. */
+	xor	%r14d, %r14d
+	xor	%ebp, %ebp
+6:	mov	$15, %r15d
+	mov	%r14, %rdi
+	lea	64(%rbx), %rsi
+	mov	$SYS_LIST_MAX, %edx
+	sys	SYS_LIST
+	test	%rax, %rax
+	js	files_fail
+	jz	8f
+	inc	%r14
+	cmp	$files_hello_len, %rax
+	jne	6b
+	lea	files_hello(%rip), %rsi
+	lea	64(%rbx), %rdi
+	mov	$files_hello_len, %ecx
+	cld
+	repe cmpsb
+	jne	6b
+	mov	$1, %ebp
+	jmp	6b
+8:	mov	$16, %r15d
+	test	%ebp, %ebp
+	jz	files_fail
+	cmp	$3, %r14
+	jb	files_fail
+	mov	$17, %r15d		/* a buffer too small for the name */
+	xor	%edi, %edi
+	lea	64(%rbx), %rsi
+	mov	$2, %edx
+	sys	SYS_LIST
+	cmp	$-SYS_E2BIG, %rax
+	jne	files_fail
+	mov	$18, %r15d		/* into read-only memory */
+	xor	%edi, %edi
+	lea	user_files_start(%rip), %rsi
+	mov	$SYS_LIST_MAX, %edx
+	sys	SYS_LIST
+	cmp	$-SYS_EFAULT, %rax
+	jne	files_fail
+	print	files_list_msg, files_list_len
+
 	mov	$SYS_FILES_PER_PROGRAM, %r14d
 5:	mov	$11, %r15d
 	lea	files_name(%rip), %rdi
@@ -544,6 +587,13 @@ user_files_start:
 	sys	SYS_READ
 	cmp	$-SYS_EPERM, %rax
 	jne	files_fail
+	mov	$19, %r15d
+	xor	%edi, %edi
+	lea	64(%rbx), %rsi
+	mov	$SYS_LIST_MAX, %edx
+	sys	SYS_LIST
+	cmp	$-SYS_EPERM, %rax
+	jne	files_fail
 	print	files_dropped_msg, files_dropped_len
 	mov	%r13, %rdi
 	sys	SYS_EXIT
@@ -558,6 +608,10 @@ files_missing:	.ascii "MISSING.TXTXX"	/* 11 bytes, then more for the long name *
 	.equ	files_missing_len, 11
 files_head:	.ascii "Project: OS-001"
 	.equ	files_head_len, . - files_head
+files_hello:	.ascii "HELLO.TXT"
+	.equ	files_hello_len, . - files_hello
+files_list_msg:	.ascii "[user] listed the root directory\n"
+	.equ	files_list_len, . - files_list_msg
 files_read_msg:	.ascii "[user] read HELLO.TXT in pieces\n"
 	.equ	files_read_len, . - files_read_msg
 files_bad_msg:	.ascii "[user] bad file calls refused\n"

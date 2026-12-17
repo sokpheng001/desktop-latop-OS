@@ -182,7 +182,8 @@ a time.
 - [x] FAT32 writing, part 3b: create and remove directories (a new directory's `.` and `..` entries written before its entry in the parent; only empty directories removed; in the root directory for now); host-tested, with writes cut off at every point
 - [x] FAT32 writing, part 3c: keep the FSInfo free count and next-free hint, trusted only as hints (the count on the disk set to unknown before the FAT changes); host-tested, with writes cut off at every point
 - [x] File system calls for programs, part 1: open, read and close files on the boot volume (`SYS_OPEN`, `SYS_READ`, `SYS_CLOSE`), each read checked against the permissions the program holds at that moment; checked by the user-mode boot runs on every board
-- [ ] File system calls for programs, part 2: create and write files, and list a directory, checked the same way
+- [x] File system calls for programs, part 2a: list the root directory (`SYS_LIST`), checked the same way
+- [ ] File system calls for programs, part 2b: create and write files, checked the same way
 - [ ] Larger programs: more code and data pages, a heap that grows on request, and arguments from the shell
 - [ ] Shell commands for files: `ls`, `cat`, `cp`, `mv`, `rm`, `mkdir`
 - [ ] A text editor (our own, a user program): open, edit, search and save a file, full-screen on the console

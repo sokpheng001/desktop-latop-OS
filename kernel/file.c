@@ -11,6 +11,7 @@
 
 #include "file.h"
 #include "arch.h"
+#include "lib/string.h"
 #include "syscall.h"
 
 static struct fat32 *file_volume;
@@ -79,4 +80,23 @@ long file_close(struct file_slot table[FILE_MAX_OPEN], u64 fd)
 		return -SYS_EBADF;
 	s->open = false;
 	return 0;
+}
+
+long file_list(u32 index, char name[FAT32_NAME_SIZE], bool *directory)
+{
+	struct fat32_file f;
+
+	if (!file_volume)
+		return 0;
+
+	unsigned long flags = arch_irq_save();
+	int rc = fat32_readdir(file_volume, index, name, &f);
+
+	arch_irq_restore(flags);
+	if (rc < 0)
+		return -SYS_EIO;
+	if (rc > 0)
+		return 0;
+	*directory = f.directory;
+	return (long)strlen(name);
 }

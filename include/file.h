@@ -42,6 +42,13 @@ long file_open(struct file_slot table[FILE_MAX_OPEN], const char *name);
  */
 long file_read(struct file_slot table[FILE_MAX_OPEN], u64 fd, void *buf, u32 len);
 
+/*
+ * The index-th entry of the volume's root directory: its name ("HELLO.TXT", printable
+ * ASCII only) and whether it is a directory. Returns the name's length, 0 past the last
+ * entry (or with no volume), or -SYS_EIO.
+ */
+long file_list(u32 index, char name[FAT32_NAME_SIZE], bool *directory);
+
 /* Close descriptor fd. Returns 0 or -SYS_EBADF. */
 long file_close(struct file_slot table[FILE_MAX_OPEN], u64 fd);
 

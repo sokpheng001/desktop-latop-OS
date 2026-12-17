@@ -73,6 +73,16 @@
 /* close(fd): close open file fd; returns 0 or -EBADF. Needs no permission. */
 #define SYS_CLOSE 14
 
+/*
+ * list(index, buf, len): the name of the index-th entry (0 first) of the boot volume's
+ * root directory, such as "HELLO.TXT", or "DOCS/" for a directory, into buf (writable
+ * memory of the caller: its stack), without a NUL. Returns the name's length, 0 past
+ * the last entry, or -E2BIG (len too small: SYS_LIST_MAX always fits), -EFAULT, -EIO.
+ * Needs PERM_FILES.
+ */
+#define SYS_LIST     15
+#define SYS_LIST_MAX 13 /* a directory's name and its '/' */
+
 #define SYS_FILES_PER_PROGRAM 8	 /* open files one program may hold at once */
 #define SYS_NAME_MAX	      12 /* longest file name: "NAMEXXXX.EXT" */
 

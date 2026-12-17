@@ -330,6 +330,31 @@ static long user_file_read(struct user_proc *p, u64 fd, u64 va, u64 len)
 	return done;
 }
 
+_Static_assert(SYS_LIST_MAX == FAT32_NAME_SIZE, "a directory's name and its '/' fit");
+
+/* list (syscall.h): one name of the root directory into the program's stack. */
+static long user_file_list(u64 index, u64 va, u64 len)
+{
+	char name[FAT32_NAME_SIZE + 1];
+	bool directory = false;
+
+	if (!user_range_writable(va, len))
+		return -SYS_EFAULT;
+	if (index > 0xffffffffu)
+		return 0;
+
+	long n = file_list((u32)index, name, &directory);
+
+	if (n <= 0)
+		return n;
+	if (directory)
+		name[n++] = '/';
+	if ((u64)n > len)
+		return -SYS_E2BIG;
+	user_copy((u8 *)(uptr)va, (const u8 *)name, (usize)n);
+	return n;
+}
+
 /* Print len bytes of a program's output, filtered (console_write_untrusted). */
 static void user_console_write(const u8 *s, usize len)
 {
@@ -410,6 +435,10 @@ long user_syscall(u64 nr, u64 *regs)
 		if (!user_may(p, PERM_FILES))
 			return -SYS_EPERM;
 		return user_file_read(p, a0, a1, regs[2]);
+	case SYS_LIST:
+		if (!user_may(p, PERM_FILES))
+			return -SYS_EPERM;
+		return user_file_list(a0, a1, regs[2]);
 	case SYS_CLOSE:
 		return file_close(p->files, a0);
 	case SYS_KEY_DESTROY:

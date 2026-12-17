@@ -31,6 +31,8 @@ Programs started with the files permission can read files on the boot volume: `S
 buffer on the program's stack, `SYS_CLOSE` frees the descriptor. At most 8 files are open at
 once. Every open and read needs the permission at that moment, so a program that drops it
 can no longer read even the files it has open.
+`SYS_LIST` (an index from 0) gives the names in the root directory one at a time, a
+directory's name ending in `/`, and 0 after the last.
 
 Programs:
 

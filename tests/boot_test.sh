@@ -1194,6 +1194,7 @@ for run in $RUNS; do
             "[user] client got every reply" \
             "[user] send to an ended program failed" \
             "[user] read HELLO.TXT in pieces" "[user] bad file calls refused" \
+            "[user] listed the root directory" \
             "[user] open file limit enforced" "(files) denied files" \
             "[user] files closed to it after dropping the permission")
         # The key store: only with a strong random generator (rpi4 has none yet).
