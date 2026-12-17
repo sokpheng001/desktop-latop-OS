@@ -3,8 +3,8 @@
  * Date: 2026-11-30
  * Authors: kwan, oda, sokpheng001
  *
- * FAT32 file system, read-only: mount a volume on a block device, find a file in the
- * root directory by its 8.3 name and read it.
+ * FAT32 file system: mount a volume on a block device, find, read and create files in
+ * the root directory by their 8.3 names, and allocate and free cluster chains.
  */
 
 #ifndef OS001_FS_FAT32_H
@@ -99,6 +99,18 @@ int fat32_alloc_chain(struct fat32 *fs, u32 count, u32 *first);
  * chain leaves the volume or loops (what was walked is freed), or a write fails.
  */
 long fat32_free_chain(struct fat32 *fs, u32 first);
+
+/*
+ * Writing, part 2: create the file name (an 8.3 name not yet in the root directory)
+ * holding len bytes of data (at most FAT32_ALLOC_MAX clusters; data may be NULL when
+ * len is 0). The data and its cluster chain are written first, then the directory
+ * entry that refers to them, in one sector write; a full root directory grows by a
+ * cluster. A failure (or a power cut) before that write leaves at most lost space,
+ * never a file with wrong contents. Fills *out if it is not NULL. Returns 0, or -1
+ * (bad or taken name, volume full, read-only device, write error).
+ */
+int fat32_create(struct fat32 *fs, const char *name, const void *data, u32 len,
+		 struct fat32_file *out);
 
 #endif /* !__ASSEMBLY__ */
 

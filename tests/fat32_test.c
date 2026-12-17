@@ -522,6 +522,168 @@ static void test_alloc(void)
 	check(mounts(), "alloc: remount read-only");
 }
 
+/* Address of the root directory entry named name11 ("HELLO   TXT") in the cluster
+ * chain from the root, or NULL. */
+static u8 *root_entry_named(const char *name11)
+{
+	for (u32 c = fs.root_cluster; c >= 2u && c - 2u < fs.clusters; c = entry_in(0, c)) {
+		for (u32 off = 0; off < fs.sec_per_clus * FAT32_SECTOR_SIZE; off += 32u) {
+			u8 *e = cluster_data(c) + off;
+
+			if (e[0] == 0)
+				return NULL;
+			if (bytes_equal(e, (const u8 *)name11, 11))
+				return e;
+		}
+	}
+	return NULL;
+}
+
+/* Whether name is in the root directory with exactly the len bytes of want. */
+static bool file_is(const char *name, const u8 *want, u32 len)
+{
+	struct fat32_file f;
+
+	return fat32_find(&fs, name, &f) == 0 && f.size == len && !f.directory &&
+	       (len ? reads_back(&f, want, 700) : f.first_cluster == 0);
+}
+
+/* Writing, part 2: creating files in the root directory. */
+static void test_create(void)
+{
+	static u8 data[FILE_MAX];
+	struct fat32_file f;
+	char name[FAT32_NAME_SIZE];
+
+	for (u32 i = 0; i < FILE_MAX; i++)
+		data[i] = (u8)(i * 7u + i / 251u);
+	check(fat32_create(&fs, "NEW.TXT", data, 10, &f) != 0,
+	      "create: a read-only disk is written");
+	disk.read_only = false;
+	check(mounts(), "create: remount");
+
+	/* Leftovers after the end mark (free by the specification) must stay hidden once
+	 * the mark moves on. */
+	u8 *end = cluster_data(fs.root_cluster);
+
+	while (end[0] != 0)
+		end += 32;
+	memcpy(end + 64, "GARBAGE TXT", 11);
+	fs.cached = FAT32_NO_SECTOR;
+
+	/* Free clusters hold old data, as on a used disk. */
+	for (u32 c = 2; c < fs.clusters + 2u; c++)
+		if (entry_in(0, c) == 0)
+			memset(cluster_data(c), 0xaa, fs.sec_per_clus * FAT32_SECTOR_SIZE);
+
+	u32 before = free_clusters();
+
+	check(fat32_create(&fs, "NEW.TXT", data, 2568, &f) == 0 && f.size == 2568 && !f.directory &&
+		  chain_length(f.first_cluster) == 6,
+	      "create: a 2568-byte file is not 6 clusters");
+	check(file_is("new.txt", data, 2568), "create: the new file does not read back");
+	check(free_clusters() == before - 6 && fats_agree(),
+	      "create: not exactly 6 clusters taken in both FATs");
+	check(fat32_find(&fs, "GARBAGE.TXT", &f) != 0, "create: an entry after the end mark shows");
+
+	/* The rest of the last cluster is zeroed: old disk data must not linger there. */
+	u32 last = 0;
+
+	if (fat32_find(&fs, "NEW.TXT", &f) == 0)
+		for (last = f.first_cluster; entry_in(0, last) < 0x0ffffff8u;)
+			last = entry_in(0, last);
+	bool zero = last != 0;
+
+	for (u32 i = 2568 % (fs.sec_per_clus * FAT32_SECTOR_SIZE);
+	     zero && i < fs.sec_per_clus * FAT32_SECTOR_SIZE; i++)
+		zero = cluster_data(last)[i] == 0;
+	check(zero, "create: the end of the last cluster is not zeroed");
+	check(file_is("EMPTY.TXT", NULL, 0) == false &&
+		  fat32_create(&fs, "EMPTY.TXT", NULL, 0, &f) == 0 && f.first_cluster == 0 &&
+		  file_is("EMPTY.TXT", NULL, 0),
+	      "create: an empty file is wrong");
+
+	/* Refused, with nothing written. */
+	u64 w = writes;
+
+	check(fat32_create(&fs, "NEW.TXT", data, 5, NULL) != 0 &&
+		  fat32_create(&fs, "Hello.txt", data, 5, NULL) != 0 &&
+		  fat32_create(&fs, "BAD NAME", data, 5, NULL) != 0 &&
+		  fat32_create(&fs, "TOOLONGNAME.TXT", data, 5, NULL) != 0 &&
+		  fat32_create(&fs, "NULL.TXT", NULL, 5, NULL) != 0 &&
+		  fat32_create(&fs, "HUGE.TXT", data,
+			       (FAT32_ALLOC_MAX + 1u) * fs.sec_per_clus * FAT32_SECTOR_SIZE,
+			       NULL) != 0,
+	      "create: a taken or bad name, missing data or a huge file accepted");
+	check(writes == w && file_is("NEW.TXT", data, 2568), "create: a refused call wrote");
+
+	/* A full root directory grows by a cluster; every file stays readable. */
+	long root_len = chain_length(fs.root_cluster);
+
+	for (u32 i = 0; i < 24; i++) {
+		char n[] = "FILEnn.TXT";
+
+		n[4] = (char)('0' + i / 10);
+		n[5] = (char)('0' + i % 10);
+		check(fat32_create(&fs, n, data + i, 100 + i, NULL) == 0, "grow: create failed");
+	}
+	check(chain_length(fs.root_cluster) > root_len && fats_agree(),
+	      "grow: the root directory did not grow");
+	for (u32 i = 0; i < 24; i++) {
+		char n[] = "FILEnn.TXT";
+
+		n[4] = (char)('0' + i / 10);
+		n[5] = (char)('0' + i % 10);
+		check(file_is(n, data + i, 100 + i), "grow: a file does not read back");
+	}
+	u32 listed = 0;
+
+	while (fat32_readdir(&fs, listed, name, &f) == 0)
+		listed++;
+	check(listed == 3 + 2 + 24, "grow: readdir does not list every file once");
+	check(file_is("HELLO.TXT", NULL, 0) == false && fat32_find(&fs, "HELLO.TXT", &f) == 0,
+	      "grow: an old file is lost");
+
+	/* A free entry (0xe5) is taken before the directory grows again. */
+	u8 *e = root_entry_named("FILE03  TXT");
+	long len_now = chain_length(fs.root_cluster);
+
+	if (e) {
+		e[0] = 0xe5;
+		fs.cached = FAT32_NO_SECTOR;
+	}
+	check(e && fat32_create(&fs, "REUSE.TXT", data, 1, NULL) == 0 &&
+		  root_entry_named("REUSE   TXT") == e && chain_length(fs.root_cluster) == len_now,
+	      "reuse: a free entry is not taken");
+
+	/* A power cut after any number of writes: the file is either there with all of its
+	 * data, or not there at all; the other files are untouched. */
+	bool finished = false;
+
+	for (long cut = 0; cut < 40 && !finished; cut++) {
+		char n[] = "CUTnn.TXT";
+		int r;
+
+		n[3] = (char)('0' + cut / 10);
+		n[4] = (char)('0' + cut % 10);
+		check(mounts(), "cut: remount");
+		writes_left = cut;
+		r = fat32_create(&fs, n, data + cut, 1500, NULL);
+		writes_left = -1;
+		check(mounts(), "cut: remount after");
+		if (fat32_find(&fs, n, &f) == 0)
+			check(file_is(n, data + cut, 1500), "cut: a file is there with wrong data");
+		else
+			check(r != 0, "cut: create succeeded but the file is missing");
+		check(file_is("NEW.TXT", data, 2568) && file_is("FILE23.TXT", data + 23, 123),
+		      "cut: another file was damaged");
+		finished = r == 0;
+	}
+	check(finished, "cut: create never finished");
+	disk.read_only = true;
+	check(mounts(), "create: remount read-only");
+}
+
 int main(int argc, char **argv)
 {
 	if (argc != 3) {
@@ -551,6 +713,7 @@ int main(int argc, char **argv)
 	test_chains();
 	test_boot_sector();
 	test_alloc();
+	test_create();
 
 	if (failures) {
 		printf("fat32_test: %d failure(s)\n", failures);

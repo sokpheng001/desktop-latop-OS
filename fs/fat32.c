@@ -429,3 +429,198 @@ long fat32_free_chain(struct fat32 *fs, u32 first)
 	}
 	return -1;
 }
+
+/* Writing, part 2: new files. */
+
+#define ATTR_ARCHIVE 0x20u /* set on a new file ("FAT Directory Structure") */
+
+/* Write the sector held in fs->buf (already changed) to sector. */
+static int store(struct fat32 *fs, u64 sector)
+{
+	if (block_write(fs->dev, sector, fs->buf, 1) != 0) {
+		fs->cached = FAT32_NO_SECTOR;
+		return -1;
+	}
+	fs->cached = sector;
+	return 0;
+}
+
+/* Write len bytes of data over the chain at first, sector by sector; what is left of
+ * the last cluster is zeroed, so no old data on the disk becomes part of the file. */
+static int write_chain(struct fat32 *fs, u32 first, const u8 *data, u32 len)
+{
+	u32 cluster = first, done = 0;
+
+	for (;;) {
+		for (u32 s = 0; s < fs->sec_per_clus; s++) {
+			u32 n = len - done < FAT32_SECTOR_SIZE ? len - done : FAT32_SECTOR_SIZE;
+
+			memset(fs->buf, 0, FAT32_SECTOR_SIZE);
+			memcpy(fs->buf, data + done, n);
+			done += n;
+			if (store(fs, cluster_sector(fs, cluster) + s) != 0)
+				return -1;
+		}
+		if (done == len)
+			return 0;
+		if (next_cluster(fs, cluster, &cluster) != 1)
+			return -1;
+	}
+}
+
+/* Where a new directory entry goes. */
+struct dir_slot {
+	u64 sector;  /* 0: the directory is full */
+	u32 off;     /* byte offset of the entry in sector */
+	bool at_end; /* the slot holds the end mark (DIR_END), not a free entry */
+	u32 last;    /* the cluster holding the end slot, or the directory's last one */
+};
+
+/*
+ * Walk the root directory: -1 if a short name equal to want is in it (or on a read error
+ * or a damaged chain), else 0 with the first free or end slot in *slot.
+ */
+static int root_slot(struct fat32 *fs, const u8 *want, struct dir_slot *slot)
+{
+	u32 cluster = fs->root_cluster;
+
+	slot->sector = 0;
+	for (u32 walked = 0; walked < fs->clusters; walked++) {
+		slot->last = cluster;
+		for (u32 s = 0; s < fs->sec_per_clus; s++) {
+			u64 sector = cluster_sector(fs, cluster) + s;
+
+			if (load(fs, sector) != 0)
+				return -1;
+			for (u32 off = 0; off < FAT32_SECTOR_SIZE; off += DIR_ENTRY_SIZE) {
+				const u8 *e = fs->buf + off;
+				u32 attr = e[DIR_ATTR];
+
+				if ((e[0] == DIR_END || e[0] == DIR_FREE) && !slot->sector) {
+					slot->sector = sector;
+					slot->off = off;
+					slot->at_end = e[0] == DIR_END;
+				}
+				if (e[0] == DIR_END)
+					return 0;
+				if (e[0] != DIR_FREE &&
+				    (attr & ATTR_LONG_NAME_MASK) != ATTR_LONG_NAME &&
+				    !(attr & ATTR_VOLUME_ID) && name_equal(e, want))
+					return -1;
+			}
+		}
+		int r = next_cluster(fs, cluster, &cluster);
+
+		if (r != 1)
+			return r == 0 ? 0 : -1;
+	}
+	return -1;
+}
+
+/* Fill directory entry e for a new file. Times and dates stay zero: there is no clock
+ * yet to take them from. */
+static void make_entry(u8 *e, const u8 *name, u32 first, u32 size)
+{
+	memset(e, 0, DIR_ENTRY_SIZE);
+	memcpy(e, name, DIR_NAME_LEN);
+	e[DIR_ATTR] = ATTR_ARCHIVE;
+	for (u32 i = 0; i < 2; i++) {
+		e[DIR_FST_CLUS_HI + i] = (u8)(first >> (16 + 8 * i));
+		e[DIR_FST_CLUS_LO + i] = (u8)(first >> (8 * i));
+	}
+	for (u32 i = 0; i < 4; i++)
+		e[DIR_FILE_SIZE + i] = (u8)(size >> (8 * i));
+}
+
+/*
+ * Put entry e into the root directory at *slot. Taking the end mark's place moves the
+ * mark to the next entry: the rest of the sector is cleared in the same write, and if
+ * the slot is a sector's last entry the next sector is cleared first. A full directory
+ * gets a new, cleared cluster holding the entry, which is linked to the directory's end
+ * only once it is written: one FAT write makes the entry appear.
+ * Returns 0; -1 if it failed before the write that makes the entry appear (nothing
+ * refers to the file's chain); -2 if that write itself failed, so the entry may be
+ * there (in the first FAT copy, which is the one read) and its chain must be kept.
+ */
+static int put_entry(struct fat32 *fs, struct dir_slot *slot, const u8 *e)
+{
+	if (!slot->sector) {
+		u32 c;
+
+		if (fat32_alloc_chain(fs, 1, &c) != 0)
+			return -1;
+		for (u32 s = 0; s < fs->sec_per_clus; s++) {
+			memset(fs->buf, 0, FAT32_SECTOR_SIZE);
+			if (s == 0)
+				memcpy(fs->buf, e, DIR_ENTRY_SIZE);
+			if (store(fs, cluster_sector(fs, c) + s) != 0)
+				goto undo;
+		}
+		return fat_set(fs, slot->last, c) == 0 ? 0 : -2;
+	undo:
+		(void)fat32_free_chain(fs, c);
+		return -1;
+	}
+	if (slot->at_end && slot->off == FAT32_SECTOR_SIZE - DIR_ENTRY_SIZE) {
+		u64 next = slot->sector + 1;
+		u32 c = slot->last;
+
+		/* The next sector of the directory: in this cluster, or the first of the
+		 * next one (if the chain goes on). */
+		if (next == cluster_sector(fs, c) + fs->sec_per_clus) {
+			int r = next_cluster(fs, c, &c);
+
+			next = r == 1 ? cluster_sector(fs, c) : 0;
+			if (r < 0)
+				return -1;
+		}
+		if (next) {
+			if (load(fs, next) != 0)
+				return -1;
+			if (fs->buf[0] != DIR_END) {
+				memset(fs->buf, 0, FAT32_SECTOR_SIZE);
+				if (store(fs, next) != 0)
+					return -1;
+			}
+		}
+	}
+	if (load(fs, slot->sector) != 0)
+		return -1;
+	if (slot->at_end)
+		memset(fs->buf + slot->off, 0, FAT32_SECTOR_SIZE - slot->off);
+	memcpy(fs->buf + slot->off, e, DIR_ENTRY_SIZE);
+	return store(fs, slot->sector) == 0 ? 0 : -2;
+}
+
+int fat32_create(struct fat32 *fs, const char *name, const void *data, u32 len,
+		 struct fat32_file *out)
+{
+	u32 cluster_bytes = fs->sec_per_clus * FAT32_SECTOR_SIZE;
+	u32 count = len / cluster_bytes + (len % cluster_bytes != 0);
+	u8 want[DIR_NAME_LEN], e[DIR_ENTRY_SIZE];
+	struct dir_slot slot;
+	u32 first = 0;
+
+	if (fs->dev->read_only || short_name(name, want) != 0 || count > FAT32_ALLOC_MAX ||
+	    (len && !data) || root_slot(fs, want, &slot) != 0)
+		return -1;
+	/* The data and its chain first: until the entry is written they are lost space. */
+	if (count &&
+	    (fat32_alloc_chain(fs, count, &first) != 0 || write_chain(fs, first, data, len) != 0))
+		goto undo;
+	make_entry(e, want, first, len);
+
+	int r = put_entry(fs, &slot, e);
+
+	if (r == -2)
+		return -1; /* the entry may refer to the chain: it stays */
+	if (r != 0)
+		goto undo;
+	if (out)
+		entry_file(e, out);
+	return 0;
+undo:
+	if (first)
+		(void)fat32_free_chain(fs, first);
+	return -1;
+}
