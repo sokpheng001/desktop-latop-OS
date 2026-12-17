@@ -746,3 +746,43 @@ fail:
 	 * or a failed entry write may have reached the disk. Lost space at worst. */
 	return -1;
 }
+
+/* Writing, part 3a: deleting files. */
+
+#define LFN_ORDINAL_MASK 0x3fu /* a long-name part's number ("Long File Name Implementation") */
+
+int fat32_delete(struct fat32 *fs, const char *name)
+{
+	u8 want[DIR_NAME_LEN], e[DIR_ENTRY_SIZE];
+	u64 at[2] = {0, 0};
+	struct fat32_file f;
+
+	if (fs->dev->read_only || short_name(name, want) != 0 ||
+	    root_entry(fs, want, 0, e, at) != 0)
+		return -1;
+	entry_file(e, &f);
+	if (f.directory || (f.size == 0) != (f.first_cluster == 0) ||
+	    (f.first_cluster && !cluster_valid(fs, f.first_cluster)) ||
+	    f.first_cluster == fs->root_cluster)
+		return -1;
+	if (load(fs, at[0]) != 0)
+		return -1;
+	/* The entry goes first, in one sector write, with the long-name parts just before
+	 * it in the same sector (parts in an earlier sector are left: their checksum no
+	 * longer matches any short name there, so readers skip them). Then nothing refers
+	 * to the chain, and freeing it can fail part-way leaving only lost space. */
+	fs->buf[at[1]] = DIR_FREE;
+	for (u32 off = (u32)at[1]; off >= DIR_ENTRY_SIZE; off -= DIR_ENTRY_SIZE) {
+		u8 *p = fs->buf + off - DIR_ENTRY_SIZE;
+
+		if ((p[DIR_ATTR] & ATTR_LONG_NAME_MASK) != ATTR_LONG_NAME || p[0] == DIR_FREE ||
+		    (p[0] & LFN_ORDINAL_MASK) == 0)
+			break;
+		p[0] = DIR_FREE;
+	}
+	if (store(fs, at[0]) != 0)
+		return -1;
+	if (f.first_cluster && fat32_free_chain(fs, f.first_cluster) < 0)
+		return -1;
+	return 0;
+}

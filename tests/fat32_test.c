@@ -802,6 +802,118 @@ static void test_write(void)
 	check(mounts(), "write: remount read-only");
 }
 
+/* Writing, part 3a: deleting files. */
+static void test_delete(void)
+{
+	static u8 data[FILE_MAX];
+	struct fat32_file f;
+	u32 before;
+
+	for (u32 i = 0; i < FILE_MAX; i++)
+		data[i] = (u8)(i * 29u + 3u);
+	check(fat32_delete(&fs, "NEW.TXT") != 0, "delete: a read-only disk is written");
+	disk.read_only = false;
+	check(mounts(), "delete: remount");
+	/* Earlier power-cut tests can leave the second FAT behind: bring it level. */
+	memcpy(image + ((usize)fs.fat_start + fs.fat_size) * FAT32_SECTOR_SIZE,
+	       image + (usize)fs.fat_start * FAT32_SECTOR_SIZE,
+	       (usize)fs.fat_size * FAT32_SECTOR_SIZE);
+
+	/* A file with clusters: gone, its clusters free in both FATs, the others kept. */
+	before = free_clusters();
+	check(fat32_create(&fs, "DEL.TXT", data, 1500, &f) == 0 && free_clusters() == before - 3,
+	      "delete: setup");
+	u32 first = f.first_cluster;
+
+	check(fat32_delete(&fs, "del.txt") == 0 && fat32_find(&fs, "DEL.TXT", &f) != 0 &&
+		  free_clusters() == before && entry_in(0, first) == 0 && fats_agree(),
+	      "delete: a file or its clusters remain");
+	check(fat32_find(&fs, "FILE23.TXT", &f) == 0 && fat32_find(&fs, "HELLO.TXT", &f) == 0,
+	      "delete: another file is lost");
+	check(fat32_create(&fs, "DEL.TXT", data, 10, NULL) == 0 && file_is("DEL.TXT", data, 10),
+	      "delete: the name cannot be used again");
+
+	/* An empty file (no chain). */
+	check(fat32_create(&fs, "ZERO.TXT", NULL, 0, NULL) == 0 &&
+		  fat32_delete(&fs, "ZERO.TXT") == 0 && fat32_find(&fs, "ZERO.TXT", &f) != 0,
+	      "delete: an empty file remains");
+
+	/* Long-name parts just before the entry go with it. */
+	check(fat32_create(&fs, "LONG.TXT", data, 5, NULL) == 0, "lfn: setup");
+	u8 *e = root_entry_named("LONG    TXT");
+	bool room =
+	    e && (usize)(e - image) % FAT32_SECTOR_SIZE <= FAT32_SECTOR_SIZE - 64 && e[32] == 0;
+
+	if (room) {
+		memcpy(e + 32, e, 32); /* the short entry moves on; a long-name part before it */
+		memset(e, 0, 32);
+		e[0] = 0x41; /* part 1, the last part */
+		e[11] = 0x0f;
+		fs.cached = FAT32_NO_SECTOR;
+		check(file_is("LONG.TXT", data, 5) && fat32_delete(&fs, "LONG.TXT") == 0 &&
+			  e[32] == 0xe5 && e[0] == 0xe5,
+		      "lfn: a long-name part is left behind");
+	}
+	check(room, "lfn: no room to set up the long-name part");
+
+	/* Refused, with nothing written: a missing file, a bad name, a directory, and an
+	 * entry whose chain is the root directory's. */
+	u64 w = writes;
+
+	check(fat32_delete(&fs, "NONE.TXT") != 0 && fat32_delete(&fs, "BAD NAME") != 0,
+	      "delete: a missing file or a bad name accepted");
+	e = root_entry_named("FILE09  TXT");
+	if (e) {
+		u8 saved[32];
+
+		memcpy(saved, e, sizeof(saved));
+		e[11] |= 0x10;
+		fs.cached = FAT32_NO_SECTOR;
+		check(fat32_delete(&fs, "FILE09.TXT") != 0, "delete: a directory deleted");
+		memcpy(e, saved, sizeof(saved));
+		e[20] = (u8)(fs.root_cluster >> 16);
+		e[21] = (u8)(fs.root_cluster >> 24);
+		e[26] = (u8)fs.root_cluster;
+		e[27] = (u8)(fs.root_cluster >> 8);
+		fs.cached = FAT32_NO_SECTOR;
+		check(fat32_delete(&fs, "FILE09.TXT") != 0,
+		      "delete: the root directory's chain freed");
+		memcpy(e, saved, sizeof(saved));
+		fs.cached = FAT32_NO_SECTOR;
+	}
+	check(e && writes == w && fat32_find(&fs, "FILE09.TXT", &f) == 0,
+	      "delete: a refused call wrote");
+
+	/* A power cut: the file is whole (its chain untouched) or gone; clusters not freed
+	 * are lost space, and the other files are untouched. */
+	bool finished = false;
+
+	for (long cut = 0; cut < 20 && !finished; cut++) {
+		char n[] = "PCnn.TXT";
+
+		n[2] = (char)('0' + cut / 10);
+		n[3] = (char)('0' + cut % 10);
+		check(mounts(), "cut: remount");
+		check(fat32_create(&fs, n, data + cut, 1500, &f) == 0, "cut: setup");
+		u32 c0 = f.first_cluster;
+
+		writes_left = cut;
+		int r = fat32_delete(&fs, n);
+
+		writes_left = -1;
+		check(mounts(), "cut: remount after");
+		if (fat32_find(&fs, n, &f) == 0)
+			check(r != 0 && file_is(n, data + cut, 1500) && chain_length(c0) == 3,
+			      "cut: a file still there is damaged");
+		check(fat32_find(&fs, "FILE23.TXT", &f) == 0 && chain_length(f.first_cluster) == 1,
+		      "cut: another file damaged");
+		finished = r == 0;
+	}
+	check(finished, "cut: delete never finished");
+	disk.read_only = true;
+	check(mounts(), "delete: remount read-only");
+}
+
 int main(int argc, char **argv)
 {
 	if (argc != 3) {
@@ -833,6 +945,7 @@ int main(int argc, char **argv)
 	test_alloc();
 	test_create();
 	test_write();
+	test_delete();
 
 	if (failures) {
 		printf("fat32_test: %d failure(s)\n", failures);

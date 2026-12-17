@@ -126,6 +126,16 @@ int fat32_create(struct fat32 *fs, const char *name, const void *data, u32 len,
 int fat32_write(struct fat32 *fs, const char *name, u32 offset, const void *data, u32 len,
 		struct fat32_file *out);
 
+/*
+ * Writing, part 3a: delete the file name from the root directory (not a directory).
+ * Its directory entry (and any long-name parts just before it in the same sector) is
+ * marked free first, in one sector write, then its chain is freed: a failure or power
+ * cut leaves the file whole or gone, with lost space at worst. Returns 0, or -1 (no
+ * such file, a directory, a damaged entry, read-only device, write error; after the
+ * entry is gone, -1 means part of its chain is left as lost space).
+ */
+int fat32_delete(struct fat32 *fs, const char *name);
+
 #endif /* !__ASSEMBLY__ */
 
 #endif /* OS001_FS_FAT32_H */
