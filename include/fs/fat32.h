@@ -22,20 +22,26 @@
 /* Volume label: 11 characters, trailing spaces removed, plus the terminating NUL. */
 #define FAT32_LABEL_SIZE 12u
 
+/* struct fat32's free_count (and the FSInfo free count on the disk) when not known. */
+#define FAT32_FREE_UNKNOWN 0xffffffffu
+
 /* struct fat32's cached field when its buffer holds no sector. */
 #define FAT32_NO_SECTOR (~(u64)0)
 
 /* A mounted volume. All fields are set by fat32_mount. */
 struct fat32 {
 	const struct block_dev *dev;
-	u32 sec_per_clus; /* sectors per cluster (a power of two) */
-	u32 fat_start;	  /* first sector of the first FAT */
-	u32 data_start;	  /* first sector of cluster 2 */
-	u32 clusters;	  /* data clusters: valid numbers are 2 .. clusters + 1 */
-	u32 root_cluster; /* first cluster of the root directory */
-	u32 fat_size;	  /* sectors in each FAT */
-	u32 fats;	  /* copies of the FAT, all kept the same when writing */
-	u32 next_free;	  /* where the search for a free cluster starts (a hint) */
+	u32 sec_per_clus;  /* sectors per cluster (a power of two) */
+	u32 fat_start;	   /* first sector of the first FAT */
+	u32 data_start;	   /* first sector of cluster 2 */
+	u32 clusters;	   /* data clusters: valid numbers are 2 .. clusters + 1 */
+	u32 root_cluster;  /* first cluster of the root directory */
+	u32 fat_size;	   /* sectors in each FAT */
+	u32 fats;	   /* copies of the FAT, all kept the same when writing */
+	u32 next_free;	   /* where the search for a free cluster starts (a hint) */
+	u32 fsinfo;	   /* sector of the FSInfo hints, or 0 if the volume has none */
+	u32 free_count;	   /* free clusters, or FAT32_FREE_UNKNOWN (a hint) */
+	bool fsinfo_dirty; /* the FAT changed since the hints were last written */
 	char label[FAT32_LABEL_SIZE];
 	u64 cached; /* sector held in buf, or FAT32_NO_SECTOR */
 	u8 buf[FAT32_SECTOR_SIZE] ATTR_ALIGNED(16);
@@ -146,6 +152,17 @@ int fat32_delete(struct fat32 *fs, const char *name);
  */
 int fat32_mkdir(struct fat32 *fs, const char *name, struct fat32_file *out);
 int fat32_rmdir(struct fat32 *fs, const char *name);
+
+/*
+ * Writing, part 3c: the FSInfo hints (free cluster count, where to look for a free
+ * cluster). fat32_mount takes them if the FSInfo sector is valid and they are in range;
+ * they are never trusted for anything but speed. Before the first FAT change the count
+ * on the disk is set to unknown, so a power cut leaves no wrong count behind; this call
+ * writes the real one again. fat32_create, fat32_write, fat32_delete, fat32_mkdir and
+ * fat32_rmdir call it when they succeed; after fat32_alloc_chain or fat32_free_chain
+ * the caller does. Returns 0, or -1 if the write fails (the count then stays unknown).
+ */
+int fat32_sync(struct fat32 *fs);
 
 #endif /* !__ASSEMBLY__ */
 

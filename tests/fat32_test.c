@@ -1049,6 +1049,133 @@ static void test_dirs(void)
 	check(mounts(), "dirs: remount read-only");
 }
 
+/* Writing, part 3c: the FSInfo hints. */
+static u8 *fsinfo_sector(void)
+{
+	return image + 1u * FAT32_SECTOR_SIZE; /* BPB_FSInfo is 1 in images from mkfat32 */
+}
+
+/* Whether the disk's count is unknown or exactly right. */
+static bool count_honest(void)
+{
+	u32 c = get32(fsinfo_sector() + 488);
+
+	return c == 0xffffffffu || c == free_clusters();
+}
+
+static void test_fsinfo(void)
+{
+	static u8 data[2048];
+	u8 *fi = fsinfo_sector(), saved[FAT32_SECTOR_SIZE];
+	struct fat32_file f;
+
+	for (u32 i = 0; i < sizeof(data); i++)
+		data[i] = (u8)(i ^ 0x33u);
+	check(get32(image + 48) % 65536u == 1 && get32(fi) == 0x41615252u,
+	      "fsinfo: no FSInfo sector");
+	disk.read_only = false;
+	check(mounts(), "fsinfo: remount");
+	memcpy(image + ((usize)fs.fat_start + fs.fat_size) * FAT32_SECTOR_SIZE,
+	       image + (usize)fs.fat_start * FAT32_SECTOR_SIZE,
+	       (usize)fs.fat_size * FAT32_SECTOR_SIZE);
+
+	/* Hints in range are taken. */
+	put32(fi + 488, free_clusters());
+	put32(fi + 492, 100);
+	check(mounts() && fs.fsinfo == 1 && fs.free_count == free_clusters() && fs.next_free == 100,
+	      "fsinfo: valid hints not taken");
+
+	/* Each call leaves the right count and the next-free hint on the disk. */
+	check(fat32_create(&fs, "INFO.TXT", data, 1500, &f) == 0 && !fs.fsinfo_dirty &&
+		  get32(fi + 488) == free_clusters() && get32(fi + 492) == fs.next_free,
+	      "fsinfo: create leaves a wrong count");
+	check(fat32_write(&fs, "INFO.TXT", 1500, data, 2000, NULL) == 0 &&
+		  get32(fi + 488) == free_clusters(),
+	      "fsinfo: write leaves a wrong count");
+	check(fat32_mkdir(&fs, "INFODIR", NULL) == 0 && get32(fi + 488) == free_clusters() &&
+		  fat32_rmdir(&fs, "INFODIR") == 0 && get32(fi + 488) == free_clusters(),
+	      "fsinfo: mkdir or rmdir leaves a wrong count");
+	check(fat32_delete(&fs, "INFO.TXT") == 0 && get32(fi + 488) == free_clusters() &&
+		  fs.free_count == free_clusters(),
+	      "fsinfo: delete leaves a wrong count");
+	check(get32(fi) == 0x41615252u && get32(fi + 484) == 0x61417272u &&
+		  get32(fi + 508) == 0xaa550000u,
+	      "fsinfo: signatures damaged");
+
+	/* Chains alone: unknown on the disk until fat32_sync. */
+	u32 c = 0;
+
+	check(fat32_alloc_chain(&fs, 2, &c) == 0 && fs.fsinfo_dirty &&
+		  get32(fi + 488) == 0xffffffffu && fat32_sync(&fs) == 0 &&
+		  get32(fi + 488) == free_clusters() && fat32_free_chain(&fs, c) == 2 &&
+		  fat32_sync(&fs) == 0 && get32(fi + 488) == free_clusters(),
+	      "fsinfo: alloc, free and sync leave a wrong count");
+
+	/* Power cuts: the disk's count is unknown or right, never wrong. */
+	bool finished = false;
+
+	for (long cut = 0; cut < 30 && !finished; cut++) {
+		char n[] = "FInn.TXT";
+
+		n[2] = (char)('0' + cut / 10);
+		n[3] = (char)('0' + cut % 10);
+		check(mounts(), "cut: remount");
+		writes_left = cut;
+		int r = fat32_create(&fs, n, data, 1500, NULL);
+
+		writes_left = -1;
+		check(count_honest(), "cut: the disk's free count is wrong");
+		finished = r == 0;
+	}
+	check(finished, "cut: create never finished");
+
+	/* Hints out of range, or a damaged FSInfo sector, are not used. */
+	memcpy(saved, fi, sizeof(saved));
+	put32(fi + 488, fs.clusters + 1u);
+	put32(fi + 492, fs.clusters + 2u);
+	check(mounts() && fs.fsinfo == 1 && fs.free_count == FAT32_FREE_UNKNOWN &&
+		  fs.next_free == 2,
+	      "fsinfo: out-of-range hints taken");
+	memcpy(fi, saved, sizeof(saved));
+	put32(fi, 0x41615253u);
+	check(mounts() && fs.fsinfo == 0 && fs.free_count == FAT32_FREE_UNKNOWN,
+	      "fsinfo: a bad signature accepted");
+	check(fat32_create(&fs, "NOINFO.TXT", data, 10, NULL) == 0 && get32(fi) == 0x41615253u &&
+		  bytes_equal(fi + 4, saved + 4, FAT32_SECTOR_SIZE - 4),
+	      "fsinfo: a damaged FSInfo sector was written");
+	memcpy(fi, saved, sizeof(saved));
+	for (u32 off = 484; off <= 508; off += 24) {
+		fi[off] ^= 1u;
+		check(mounts() && fs.fsinfo == 0,
+		      "fsinfo: a bad middle or trailing signature accepted");
+		fi[off] ^= 1u;
+	}
+
+	/* A valid-looking FSInfo sector past the reserved area (in a free data cluster). */
+	u32 spare = 2;
+
+	while (spare < fs.clusters + 2u && entry_in(0, spare) != 0)
+		spare++;
+	u32 sector = fs.data_start + (spare - 2u) * fs.sec_per_clus;
+	u8 b48 = image[48], b49 = image[49];
+
+	check(sector < 65536u, "fsinfo: no free cluster in reach");
+	memcpy(cluster_data(spare), saved, FAT32_SECTOR_SIZE);
+	image[48] = (u8)sector;
+	image[49] = (u8)(sector >> 8);
+	check(mounts() && fs.fsinfo == 0,
+	      "fsinfo: an FSInfo sector outside the reserved area used");
+	image[48] = b48;
+	image[49] = b49;
+	memset(cluster_data(spare), 0, FAT32_SECTOR_SIZE);
+
+	/* A read-only mount writes nothing. */
+	disk.read_only = true;
+	u64 w = writes;
+
+	check(mounts() && writes == w, "fsinfo: a read-only mount wrote");
+}
+
 int main(int argc, char **argv)
 {
 	if (argc != 3) {
@@ -1082,6 +1209,7 @@ int main(int argc, char **argv)
 	test_write();
 	test_delete();
 	test_dirs();
+	test_fsinfo();
 
 	if (failures) {
 		printf("fat32_test: %d failure(s)\n", failures);

@@ -23,9 +23,20 @@
 #define BPB_TOT_SEC32	 32u
 #define BPB_FAT_SZ32	 36u
 #define BPB_ROOT_CLUS	 44u
+#define BPB_FS_INFO	 48u
 #define BS_VOL_LAB	 71u
 #define BS_SIGNATURE	 510u
 #define BS_LABEL_LEN	 11u
+
+/* FSInfo sector ("FAT32 FSInfo Sector Structure and Backup Boot Sector"). */
+#define FSI_LEAD_SIG	0u
+#define FSI_STRUC_SIG	484u
+#define FSI_FREE_COUNT	488u
+#define FSI_NXT_FREE	492u
+#define FSI_TRAIL_SIG	508u
+#define FSI_LEAD_VALUE	0x41615252u
+#define FSI_STRUC_VALUE 0x61417272u
+#define FSI_TRAIL_VALUE 0xaa550000u
 
 /* Largest cluster the specification allows (32 KiB). */
 #define FAT32_MAX_CLUSTER_BYTES 32768u
@@ -148,6 +159,9 @@ int fat32_mount(struct fat32 *fs, const struct block_dev *dev)
 	fs->fat_size = fat_sz;
 	fs->fats = nfats;
 	fs->next_free = FAT_FIRST_CLUSTER;
+	fs->free_count = FAT32_FREE_UNKNOWN;
+	fs->fsinfo = le16(b + BPB_FS_INFO);
+	fs->fsinfo_dirty = false;
 	if (!cluster_valid(fs, fs->root_cluster))
 		return -1;
 
@@ -157,6 +171,22 @@ int fat32_mount(struct fat32 *fs, const struct block_dev *dev)
 		n--;
 	memcpy(fs->label, b + BS_VOL_LAB, n);
 	fs->label[n] = '\0';
+
+	/* The FSInfo sector lies in the reserved area after the boot sector; with a wrong
+	 * signature, or out-of-range values, there are no hints. */
+	if (fs->fsinfo == 0 || fs->fsinfo >= rsvd || load(fs, fs->fsinfo) != 0 ||
+	    le32(fs->buf + FSI_LEAD_SIG) != FSI_LEAD_VALUE ||
+	    le32(fs->buf + FSI_STRUC_SIG) != FSI_STRUC_VALUE ||
+	    le32(fs->buf + FSI_TRAIL_SIG) != FSI_TRAIL_VALUE) {
+		fs->fsinfo = 0;
+		return 0;
+	}
+	u32 count = le32(fs->buf + FSI_FREE_COUNT), next = le32(fs->buf + FSI_NXT_FREE);
+
+	if (count <= fs->clusters)
+		fs->free_count = count;
+	if (cluster_valid(fs, next))
+		fs->next_free = next;
 	return 0;
 }
 
@@ -340,10 +370,46 @@ static int fat_get(struct fat32 *fs, u32 cluster, u32 *v)
 	return 0;
 }
 
+static void put32le(u8 *p, u32 v)
+{
+	for (u32 i = 0; i < 4; i++)
+		p[i] = (u8)(v >> (8 * i));
+}
+
+/* Write count and next_free into the FSInfo sector (its other bytes kept). */
+static int fsinfo_write(struct fat32 *fs, u32 count)
+{
+	if (load(fs, fs->fsinfo) != 0)
+		return -1;
+	put32le(fs->buf + FSI_FREE_COUNT, count);
+	put32le(fs->buf + FSI_NXT_FREE, fs->next_free);
+	if (block_write(fs->dev, fs->fsinfo, fs->buf, 1) != 0) {
+		fs->cached = FAT32_NO_SECTOR;
+		return -1;
+	}
+	return 0;
+}
+
+int fat32_sync(struct fat32 *fs)
+{
+	if (!fs->fsinfo || !fs->fsinfo_dirty)
+		return 0;
+	if (fsinfo_write(fs, fs->free_count) != 0)
+		return -1;
+	fs->fsinfo_dirty = false;
+	return 0;
+}
+
 /* Set cluster's FAT entry to v in every FAT copy, keeping its top four bits ("FAT
  * Data Structure": they are reserved and must be preserved). */
 static int fat_set(struct fat32 *fs, u32 cluster, u32 v)
 {
+	/* The count on the disk becomes unknown before the FAT it describes changes. */
+	if (fs->fsinfo && !fs->fsinfo_dirty) {
+		if (fsinfo_write(fs, FAT32_FREE_UNKNOWN) != 0)
+			return -1;
+		fs->fsinfo_dirty = true;
+	}
 	for (u32 k = 0; k < fs->fats; k++) {
 		u64 sector = fs->fat_start + (u64)k * fs->fat_size + cluster / FAT_ENTRIES_PER_SEC;
 		u8 *e = fs->buf + cluster % FAT_ENTRIES_PER_SEC * FAT_ENTRY_SIZE;
@@ -397,8 +463,11 @@ int fat32_alloc_chain(struct fat32 *fs, u32 count, u32 *first)
 	if (free < count)
 		return -1;
 
-	u32 prev = 0, c = 0;
+	/* The count is unknown while the FAT changes, and known again only if every cluster
+	 * was taken (a hint below count is stale: it stays unknown). */
+	u32 known = fs->free_count, prev = 0, c = 0;
 
+	fs->free_count = FAT32_FREE_UNKNOWN;
 	for (u32 n = 0; n < count; n++) {
 		/* The new cluster becomes the end, then the chain is linked to it. */
 		if (find_free(fs, prev ? prev + 1 : start, &c) != 0 || fat_set(fs, c, FAT_EOC) != 0)
@@ -409,17 +478,20 @@ int fat32_alloc_chain(struct fat32 *fs, u32 count, u32 *first)
 			return -1;
 		prev = c;
 	}
-	fs->next_free = c + 1;
+	fs->next_free = cluster_valid(fs, c + 1) ? c + 1 : FAT_FIRST_CLUSTER;
+	if (known != FAT32_FREE_UNKNOWN && known >= count)
+		fs->free_count = known - count;
 	return 0;
 }
 
 long fat32_free_chain(struct fat32 *fs, u32 first)
 {
-	u32 c = first;
+	u32 c = first, known = fs->free_count;
 	long freed = 0;
 
 	if (fs->dev->read_only || !cluster_valid(fs, first) || first == fs->root_cluster)
 		return -1;
+	fs->free_count = FAT32_FREE_UNKNOWN; /* known again only if the whole chain is freed */
 	/* At most every cluster once: a longer chain loops. */
 	for (u32 n = 0; n < fs->clusters; n++) {
 		u32 next;
@@ -427,8 +499,11 @@ long fat32_free_chain(struct fat32 *fs, u32 first)
 		if (fat_get(fs, c, &next) != 0 || next == FAT_FREE || fat_set(fs, c, FAT_FREE) != 0)
 			return -1;
 		freed++;
-		if (next >= FAT_EOC_MIN)
+		if (next >= FAT_EOC_MIN) {
+			if (known != FAT32_FREE_UNKNOWN && known + (u32)freed <= fs->clusters)
+				fs->free_count = known + (u32)freed;
 			return freed;
+		}
 		if (!cluster_valid(fs, next))
 			return -1;
 		c = next;
@@ -624,6 +699,7 @@ int fat32_create(struct fat32 *fs, const char *name, const void *data, u32 len,
 		goto undo;
 	if (out)
 		entry_file(e, out);
+	(void)fat32_sync(fs); /* a failure leaves the count unknown: still correct */
 	return 0;
 undo:
 	if (first)
@@ -736,6 +812,7 @@ int fat32_write(struct fat32 *fs, const char *name, u32 offset, const void *data
 done:
 	if (out)
 		*out = f;
+	(void)fat32_sync(fs);
 	return 0;
 undo:
 	if (first_new)
@@ -826,6 +903,7 @@ static int remove_entry(struct fat32 *fs, const char *name, bool directory)
 		return -1;
 	if (f.first_cluster && fat32_free_chain(fs, f.first_cluster) < 0)
 		return -1;
+	(void)fat32_sync(fs);
 	return 0;
 }
 
@@ -875,6 +953,7 @@ int fat32_mkdir(struct fat32 *fs, const char *name, struct fat32_file *out)
 		goto undo;
 	if (out)
 		entry_file(e, out);
+	(void)fat32_sync(fs);
 	return 0;
 undo:
 	(void)fat32_free_chain(fs, c);

@@ -180,7 +180,7 @@ a time.
 - [x] FAT32 writing, part 2b: change or extend an existing file (new clusters filled and linked past the file's size before the size grows); host-tested, with writes cut off at every point
 - [x] FAT32 writing, part 3a: delete files (the directory entry, with its long-name parts, before the chain); host-tested, with writes cut off at every point
 - [x] FAT32 writing, part 3b: create and remove directories (a new directory's `.` and `..` entries written before its entry in the parent; only empty directories removed; in the root directory for now); host-tested, with writes cut off at every point
-- [ ] FAT32 writing, part 3c: keep the FSInfo free count and next-free hint, trusted only as hints; host-tested
+- [x] FAT32 writing, part 3c: keep the FSInfo free count and next-free hint, trusted only as hints (the count on the disk set to unknown before the FAT changes); host-tested, with writes cut off at every point
 - [ ] File system calls for programs: open, read, write, close and list a directory, each checked against the program's permissions
 - [ ] Larger programs: more code and data pages, a heap that grows on request, and arguments from the shell
 - [ ] Shell commands for files: `ls`, `cat`, `cp`, `mv`, `rm`, `mkdir`
