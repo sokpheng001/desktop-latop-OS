@@ -49,6 +49,13 @@ struct wm {
 	u8 order[WM_MAX_WINDOWS]; /* slot numbers, bottom first */
 	u32 count;		  /* windows open: order[0..count) */
 	u32 next_id;
+	/* The mouse (wm_pointer): buttons held at the last report, the window being dragged
+	 * and where in its frame it was taken, and the window whose close button was
+	 * pressed. */
+	u32 buttons;
+	u32 drag_id;
+	s32 drag_dx, drag_dy;
+	u32 close_id;
 	/* Told of every rectangle of the surface that must be drawn again (NULL: nobody). */
 	void (*damage)(void *ctx, struct gfx_rect r);
 	void *damage_ctx;
@@ -85,6 +92,23 @@ u32 wm_window_at(const struct wm *wm, s32 x, s32 y);
 
 /* True if pixel x, y lies inside frame with its corners rounded by radius. */
 bool wm_frame_holds(struct gfx_rect frame, s32 radius, s32 x, s32 y);
+
+/* Visible at least this much of a window's title bar when it is dragged, so it can
+ * always be taken again. */
+#define WM_KEEP_VISIBLE 48
+
+/*
+ * The mouse is at x, y holding buttons (POINTER_* bits of include/pointer.h). Pressing
+ * the left button on a window focuses it and brings it to the top; on its title bar it
+ * starts dragging the window until the button is let go (the title bar stays on the
+ * surface); on its close button it arms closing, done when the button is let go on the
+ * same button. Returns the id of a window whose close button was clicked (the caller
+ * decides whether it closes), else 0.
+ */
+u32 wm_pointer(struct wm *wm, s32 x, s32 y, u32 buttons);
+
+/* The focused window (the top one), which gets the keyboard; 0 if none. */
+u32 wm_focused(const struct wm *wm);
 
 /* Draw everything inside area of the surface: the desktop, then the windows from the
  * bottom up. */

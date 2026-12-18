@@ -19,7 +19,7 @@
 
 static u64 state;
 static u32 max_x, max_y;
-static void (*listener)(u32 x, u32 y);
+static void (*listener)(u32 x, u32 y, u32 buttons);
 
 static u64 pack(u32 x, u32 y, u32 buttons, u32 presses)
 {
@@ -53,10 +53,10 @@ static void store(u64 w, u32 x, u32 y, u32 buttons)
 		presses++; /* one per button newly held */
 	__atomic_store_n(&state, pack(x, y, buttons, presses), __ATOMIC_RELEASE);
 
-	void (*fn)(u32, u32) = __atomic_load_n(&listener, __ATOMIC_ACQUIRE);
+	void (*fn)(u32, u32, u32) = __atomic_load_n(&listener, __ATOMIC_ACQUIRE);
 
 	if (fn)
-		fn(x, y);
+		fn(x, y, buttons);
 }
 
 void pointer_event(s32 dx, s32 dy, u32 buttons)
@@ -83,7 +83,7 @@ void pointer_absolute(u32 x, u32 x_range, u32 y, u32 y_range, u32 buttons)
 	store(w, scale(x, x_range, max_x), scale(y, y_range, max_y), buttons);
 }
 
-void pointer_set_listener(void (*fn)(u32 x, u32 y))
+void pointer_set_listener(void (*fn)(u32 x, u32 y, u32 buttons))
 {
 	__atomic_store_n(&listener, fn, __ATOMIC_RELEASE);
 }

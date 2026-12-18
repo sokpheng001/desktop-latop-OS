@@ -9,6 +9,7 @@
  * content area, and only window chrome (never the desktop or any content) elsewhere.
  */
 
+#include "pointer.h"
 #include "wm.h"
 
 int puts(const char *s);
@@ -296,10 +297,116 @@ static void test_windows(void)
 	check(matches_model(&wm), "windows: wrong with every slot used");
 }
 
+#define L POINTER_LEFT
+
+static void test_pointer(void)
+{
+	struct wm wm;
+	struct gfx_rect whole = {0, 0, SW, SH};
+	struct gfx_rect fa = {20, 15, 150, 110}, fb = {58, 60, 200, 105};
+
+	reset_surface();
+	wm_init(&wm, &surf, DESK);
+	wm.damage = on_damage;
+	check(wm_focused(&wm) == 0 && wm_pointer(&wm, 10, 10, L) == 0 &&
+		  wm_pointer(&wm, 10, 10, 0) == 0,
+	      "pointer: something happened without windows");
+	fill_content(0, fa);
+	fill_content(1, fb);
+	u32 a = wm_open(&wm, fa, "A", content[0]);
+	u32 b = wm_open(&wm, fb, "B", content[1]);
+
+	check(wm_focused(&wm) == b, "focus: not the newest window");
+	wm_draw(&wm, whole);
+	forget_damage();
+
+	/* A press in a's content (not covered by b) focuses and raises a, no drag. */
+	wm_pointer(&wm, 30, 80, 0);
+	wm_pointer(&wm, 30, 80, L);
+	check(wm_focused(&wm) == a && covers(damage_all, fa), "click: a not raised");
+	wm_pointer(&wm, 60, 100, L);
+	check(wm_find(&wm, a)->frame.x == 20 && wm_find(&wm, a)->frame.y == 15,
+	      "click: the content dragged the window");
+	wm_pointer(&wm, 60, 100, 0);
+	redraw_damage(&wm);
+	check(matches_model(&wm), "click: drawn wrong");
+
+	/* Drag b by its title bar: it comes to the top and follows by the same amount. */
+	wm_pointer(&wm, 200, 70, L);
+	check(wm_focused(&wm) == b, "drag: b not raised");
+	wm_pointer(&wm, 190, 80, L);
+	wm_pointer(&wm, 170, 90, L);
+	check(wm_find(&wm, b)->frame.x == 28 && wm_find(&wm, b)->frame.y == 80,
+	      "drag: b not moved by the pointer's movement");
+	wm_pointer(&wm, 170, 90, 0);
+	wm_pointer(&wm, 100, 120, 0);
+	check(wm_find(&wm, b)->frame.x == 28 && wm_find(&wm, b)->frame.y == 80,
+	      "drag: b still moving after the button was let go");
+	redraw_damage(&wm);
+	check(matches_model(&wm), "drag: drawn wrong");
+
+	/* Dragged far away: its title bar stays on the surface. */
+	struct gfx_rect t;
+
+	wm_pointer(&wm, 150, 85, L);
+	wm_pointer(&wm, -5000, -5000, L);
+	t = wm_find(&wm, b)->frame;
+	check(t.y == 0 && t.x + t.w == WM_KEEP_VISIBLE, "drag: lost past the top left");
+	wm_pointer(&wm, 30000, 30000, L);
+	t = wm_find(&wm, b)->frame;
+	check(t.y == SH - WM_TITLE_H && t.x == SW - WM_KEEP_VISIBLE,
+	      "drag: lost past the bottom right");
+	wm_pointer(&wm, 30000, 30000, 0);
+	redraw_damage(&wm);
+	check(matches_model(&wm), "drag: drawn wrong at the edges");
+	check(wm_move(&wm, b, 58, 60), "drag: move back refused");
+
+	/* The close button: a click on it is reported; let go elsewhere, nothing. */
+	s32 cx = 58 + 12 + WM_BUTTON_D / 2, cy = 60 + WM_TITLE_H / 2;
+
+	wm_pointer(&wm, cx, cy, L);
+	check(wm_pointer(&wm, cx + 1, cy, 0) == b, "close: a click not reported");
+	check(wm_find(&wm, b) != NULL, "close: closed without the caller deciding");
+	wm_pointer(&wm, cx, cy, L);
+	wm_pointer(&wm, cx + 40, cy + 40, L);
+	check(wm_pointer(&wm, cx + 40, cy + 40, 0) == 0, "close: let go elsewhere still clicked");
+	check(wm_find(&wm, b)->frame.x == 58, "close: pressing the button dragged the window");
+	/* Pressed elsewhere, let go on the button: no click. */
+	wm_pointer(&wm, cx + 60, cy, L);
+	wm_pointer(&wm, 58 + 60, 60 + 20, L);
+	wm_pointer(&wm, cx, cy, L);
+	check(wm_pointer(&wm, cx, cy, 0) == 0, "close: a drag ending on the button clicked");
+	wm_move(&wm, b, 58, 60);
+
+	/* Other buttons, and a press on the desktop dragged over a window, do nothing. */
+	u32 top = wm_focused(&wm);
+
+	wm_pointer(&wm, 30, 30, POINTER_RIGHT);
+	wm_pointer(&wm, 90, 40, POINTER_RIGHT);
+	check(wm_find(&wm, a)->frame.x == 20 && wm_focused(&wm) == top,
+	      "pointer: the right button acted");
+	wm_pointer(&wm, 30, 30, 0);
+	wm_pointer(&wm, 5, 170, L);
+	wm_pointer(&wm, 30, 20, L);
+	check(wm_find(&wm, a)->frame.x == 20 && wm_focused(&wm) == top,
+	      "pointer: a press on the desktop acted on a window");
+	wm_pointer(&wm, 30, 20, 0);
+
+	/* A window closed while dragged: the drag ends quietly. */
+	wm_pointer(&wm, 100, 20, L);
+	check(wm_focused(&wm) == a, "drag: a not taken");
+	wm_close(&wm, a);
+	wm_pointer(&wm, 120, 40, L);
+	wm_pointer(&wm, 120, 40, 0);
+	redraw_damage(&wm);
+	check(matches_model(&wm), "drag: wrong after closing the dragged window");
+}
+
 int main(void)
 {
 	test_holds();
 	test_windows();
+	test_pointer();
 	if (failures) {
 		printf("wm_test: %d failure(s)\n", failures);
 		return 1;

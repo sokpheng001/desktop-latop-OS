@@ -187,7 +187,9 @@ Each step is checked by boot runs with screen dumps.
 - [x] Screen mode: the loader picks the display's own size (its EDID's preferred timing) from the modes the firmware offers (GOP), up to 3840x2160, instead of the default; a boot run on a 1920x1080 display
 - [x] Windows, part 1a: a window manager in memory: windows with a title bar (buttons on the left, the title centred) and rounded corners in the approved look, a stacking order (open, raise, move, close), drawing clipped to each window, and only changed parts redrawn; host-tested against a pixel model
 - [x] Windows, part 1b: the windows on the screen: the shell command `desktop` draws the desktop through the back buffer with the pointer above it and moves the text console into a window; boot runs with a screen dump
-- [ ] Windows, part 2: click to focus and raise, drag by the title bar, a close button; the keyboard goes only to the focused window
+- [x] Windows, part 2a: the mouse on the desktop: a press focuses and raises a window, the title bar drags it (kept on the screen), and a click on the close button is reported to the window's owner; host-tested
+- [ ] Windows, part 2b: the keyboard goes only to the focused window, a second window to try it with, and a boot run that drags and focuses windows with the tablet, checked by a screen dump
+- [ ] Windows, part 2c: dragging redraws less: the window's pixels are moved on the screen and only the uncovered strip is drawn, so dragging stays smooth on a Raspberry Pi 4
 - [ ] Windows, part 3: window system calls for programs (create a window, draw into its own surface, receive its own input), with a new permission; a program can never read or draw outside its own windows; checked by the user-mode boot runs
 - [ ] Appearance settings: light and dark mode (and by time of day), the accent colour and the corner style, applied to every window, bar and button
 - [ ] Glass, part 1: see-through panels over a wallpaper blurred once when it is set (a box blur run three times, close to a Gaussian), with the bright edge and top highlight of docs/DESIGN.md; host-tested

@@ -71,13 +71,17 @@ static void show(void)
 }
 
 /*
- * The mouse moved: the arrow follows it. It first appears with the first movement or
- * button report, so a machine without a mouse shows none.
+ * The mouse moved: the arrow follows it, and on the desktop the windows answer it
+ * (focus, drag). The arrow first appears with the first movement or button report, so
+ * a machine without a mouse shows none. The console's own window cannot be closed: it
+ * is the only way to type commands.
  */
-static void pointer_moved(u32 x, u32 y)
+static void pointer_moved(u32 x, u32 y, u32 buttons)
 {
 	unsigned long flags = arch_irq_save();
 
+	if (desktop_on)
+		(void)wm_pointer(&wm, (s32)x, (s32)y, buttons);
 	backbuf_move_overlay(&back, (s32)x, (s32)y);
 	show();
 	arch_irq_restore(flags);

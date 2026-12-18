@@ -11,6 +11,7 @@
  */
 
 #include "wm.h"
+#include "pointer.h"
 
 #define TEXT_SCALE   2
 #define BUTTON_LEFT  12 /* the first button's left edge, from the frame's */
@@ -31,6 +32,9 @@ void wm_init(struct wm *wm, struct gfx_surface *surface, u32 desktop)
 	wm->next_id = 1;
 	wm->damage = NULL;
 	wm->damage_ctx = NULL;
+	wm->buttons = 0;
+	wm->drag_id = 0;
+	wm->close_id = 0;
 	for (u32 i = 0; i < WM_MAX_WINDOWS; i++)
 		wm->slots[i].id = 0;
 }
@@ -99,15 +103,34 @@ static void fill_round(struct gfx_surface *s, struct gfx_rect clip, struct gfx_r
 	}
 }
 
+/* Whether pixel (dx, dy) of a button's square is inside the round button. */
+static bool in_button(s64 dx, s64 dy)
+{
+	s64 ex = 2 * dx + 1 - WM_BUTTON_D, ey = 2 * dy + 1 - WM_BUTTON_D;
+
+	return dx >= 0 && dy >= 0 && dx < WM_BUTTON_D && dy < WM_BUTTON_D &&
+	       ex * ex + ey * ey <= WM_BUTTON_D * WM_BUTTON_D;
+}
+
+/* Top-left of a window's close button. */
+static s64 close_x(struct gfx_rect f)
+{
+	return (s64)f.x + BUTTON_LEFT;
+}
+
+static s64 button_y(struct gfx_rect f)
+{
+	return (s64)f.y + (WM_TITLE_H - WM_BUTTON_D) / 2;
+}
+
 /* A round button of diameter WM_BUTTON_D with its top-left at x, y. */
 static void button(struct gfx_surface *s, struct gfx_rect clip, s32 x, s32 y, u32 color)
 {
 	for (s32 dy = 0; dy < WM_BUTTON_D; dy++)
 		for (s32 dx = 0; dx < WM_BUTTON_D; dx++) {
-			s32 ex = 2 * dx + 1 - WM_BUTTON_D, ey = 2 * dy + 1 - WM_BUTTON_D;
 			struct gfx_rect px = {x + dx, y + dy, 1, 1};
 
-			if (ex * ex + ey * ey <= WM_BUTTON_D * WM_BUTTON_D)
+			if (in_button(dx, dy))
 				gfx_fill_rect(s, clip, px, color);
 		}
 }
@@ -131,10 +154,10 @@ static void draw_window(struct wm *wm, const struct wm_window *w, struct gfx_rec
 
 	/* The buttons on the left: close, minimise, maximise. */
 	static const u32 colors[3] = {WM_CLOSE, WM_MINIMISE, WM_MAXIMISE};
-	s32 by = f.y + (WM_TITLE_H - WM_BUTTON_D) / 2;
+	s32 by = (s32)button_y(f);
 
 	for (s32 i = 0; i < 3; i++)
-		button(s, clip, f.x + BUTTON_LEFT + i * BUTTON_STEP, by, colors[i]);
+		button(s, clip, (s32)close_x(f) + i * BUTTON_STEP, by, colors[i]);
 
 	/* The title, centred, cut to fit between the margins. */
 	usize len = 0;
@@ -304,4 +327,67 @@ u32 wm_window_at(const struct wm *wm, s32 x, s32 y)
 			return w->id;
 	}
 	return 0;
+}
+
+u32 wm_focused(const struct wm *wm)
+{
+	return wm->count ? wm->slots[wm->order[wm->count - 1]].id : 0;
+}
+
+/* v kept within lo..hi. */
+static s32 keep(s64 v, s64 lo, s64 hi)
+{
+	return (s32)(v < lo ? lo : v > hi ? hi : v);
+}
+
+u32 wm_pointer(struct wm *wm, s32 x, s32 y, u32 buttons)
+{
+	bool was = wm->buttons & POINTER_LEFT, now = buttons & POINTER_LEFT;
+	u32 clicked = 0;
+
+	wm->buttons = buttons;
+	if (now && !was) {
+		/* Pressed: the window under the pointer comes to the top. */
+		u32 id = wm_window_at(wm, x, y);
+		struct wm_window *w = wm_find(wm, id);
+
+		if (!w)
+			return 0;
+		wm_raise(wm, id);
+		struct gfx_rect f = w->frame;
+
+		if (in_button((s64)x - close_x(f), (s64)y - button_y(f))) {
+			wm->close_id = id;
+		} else if ((s64)y < (s64)f.y + WM_TITLE_H) {
+			wm->drag_id = id;
+			wm->drag_dx = (s32)((s64)x - f.x);
+			wm->drag_dy = (s32)((s64)y - f.y);
+		}
+		return 0;
+	}
+	if (now) {
+		/* Held: a dragged window follows, its title bar kept on the surface. */
+		struct wm_window *w = wm_find(wm, wm->drag_id);
+
+		if (w) {
+			s64 sw = wm->surface->width, sh = wm->surface->height;
+			s32 nx = keep((s64)x - wm->drag_dx, WM_KEEP_VISIBLE - (s64)w->frame.w,
+				      sw - WM_KEEP_VISIBLE);
+			s32 ny = keep((s64)y - wm->drag_dy, 0, sh - WM_TITLE_H);
+
+			if (nx != w->frame.x || ny != w->frame.y)
+				wm_move(wm, wm->drag_id, nx, ny);
+		}
+		return 0;
+	}
+	if (was) {
+		/* Let go: a close button pressed and let go on is a click. */
+		struct wm_window *w = wm_find(wm, wm->close_id);
+
+		if (w && in_button((s64)x - close_x(w->frame), (s64)y - button_y(w->frame)))
+			clicked = w->id;
+	}
+	wm->drag_id = 0;
+	wm->close_id = 0;
+	return clicked;
 }
