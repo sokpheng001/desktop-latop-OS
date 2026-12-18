@@ -17,6 +17,7 @@ Our own kernel, written from scratch. Raspberry Pi first, then x86_64 PCs, and V
 - [Changelog](CHANGELOG.md): history of changes
 - [Desktop design](docs/DESIGN.md): the approved look of the desktop
 - [Research](docs/RESEARCH.md): papers behind the design
+- [Developer guide](docs/DEVELOPERS.md): how the source code is organised, how it boots, how to add things
 - [Contributing](CONTRIBUTING.md): code, build and originality rules
 - [Daily progress](docs/progress/): what was done each working day
 
