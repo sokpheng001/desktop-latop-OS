@@ -9,6 +9,7 @@
 
 #include "console.h"
 #include "arch.h"
+#include "backbuf.h"
 #include "fbcon.h"
 #include "hal.h"
 #include "heap.h"
@@ -20,6 +21,21 @@ static usize early_len; /* bytes ever written to the ring */
 
 static struct fbcon screen;
 static bool on_screen;
+/* The console draws into this buffer in memory; only changed parts reach the screen. */
+static struct backbuf back;
+static bool use_back;
+
+static void back_damage(void *ctx, u32 x, u32 y, u32 w, u32 h)
+{
+	backbuf_damage(ctx, x, y, w, h);
+}
+
+/* Bring the screen up to date with the back buffer. */
+static void show(void)
+{
+	if (use_back)
+		(void)backbuf_present(&back);
+}
 
 /* Serial terminals need CR+LF to start a new line; kernel code just writes '\n'. */
 static void console_sink(char c, void *ctx)
@@ -32,9 +48,10 @@ static void console_sink(char c, void *ctx)
 	/* Any thread or interrupt handler may print: one character at a time. */
 	unsigned long flags = arch_irq_save();
 
-	if (on_screen)
+	if (on_screen) {
 		fbcon_putc(&screen, c);
-	else
+		show();
+	} else
 		early[early_len++ % CONSOLE_EARLY_LOG] = c;
 	arch_irq_restore(flags);
 }
@@ -43,10 +60,23 @@ bool console_attach_screen(const struct fb *fb)
 {
 	usize ncells = fbcon_cells_needed(fb);
 	char *cells = ncells ? kmalloc(ncells) : NULL;
+	/* The back buffer; without memory for it, the console draws on the screen directly. */
+	u32 *pixels = kmalloc((usize)fb->width * fb->height * FB_BYTES_PER_PIXEL);
 
-	if (!cells || !fbcon_init(&screen, fb, cells, ncells)) {
+	use_back = pixels && backbuf_init(&back, fb, pixels);
+	if (!use_back) {
+		kfree(pixels);
+		pixels = NULL;
+	}
+	if (!cells || !fbcon_init(&screen, use_back ? &back.back : fb, cells, ncells)) {
 		kfree(cells);
+		kfree(pixels);
+		use_back = false;
 		return false;
+	}
+	if (use_back) {
+		fbcon_set_damage(&screen, back_damage, &back);
+		backbuf_damage(&back, 0, 0, fb->width, fb->height);
 	}
 
 	unsigned long flags = arch_irq_save();
@@ -54,6 +84,7 @@ bool console_attach_screen(const struct fb *fb)
 
 	for (usize i = start; i < early_len; i++)
 		fbcon_putc(&screen, early[i % CONSOLE_EARLY_LOG]);
+	show();
 	on_screen = true;
 	arch_irq_restore(flags);
 	return true;
@@ -85,8 +116,10 @@ void console_clear(void)
 
 	unsigned long flags = arch_irq_save();
 
-	if (on_screen)
+	if (on_screen) {
 		fbcon_clear(&screen);
+		show();
+	}
 	arch_irq_restore(flags);
 }
 

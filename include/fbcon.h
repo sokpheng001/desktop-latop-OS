@@ -34,6 +34,9 @@ struct fbcon {
 	char *cells; /* cols * rows characters, row by row */
 	u32 cols, rows;
 	u32 cx, cy; /* cursor: where the next character goes */
+	/* Told of every pixel rectangle the console changes (NULL: nobody to tell). */
+	void (*damage)(void *ctx, u32 x, u32 y, u32 w, u32 h);
+	void *damage_ctx;
 };
 
 /* Character cells a console on fb needs (cols * rows). */
@@ -52,6 +55,11 @@ bool fbcon_init(struct fbcon *con, const struct fb *fb, char *cells, usize ncell
  * (without a glyph: a box). A full line wraps; past the last line the text scrolls up.
  */
 void fbcon_putc(struct fbcon *con, char c);
+
+/* Call damage(ctx, x, y, w, h) for every rectangle of pixels the console changes from
+ * now on, as a back buffer needs to know what to copy to the screen. */
+void fbcon_set_damage(struct fbcon *con, void (*damage)(void *ctx, u32 x, u32 y, u32 w, u32 h),
+		      void *ctx);
 
 /* Empty every cell, paint the whole screen in the background color and put the cursor
  * at the top left. */

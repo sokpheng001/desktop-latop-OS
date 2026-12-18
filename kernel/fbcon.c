@@ -10,6 +10,20 @@
 
 #include "fbcon.h"
 
+/* Tell whoever asked which pixels changed. */
+static void changed(const struct fbcon *con, u32 x, u32 y, u32 w, u32 h)
+{
+	if (con->damage)
+		con->damage(con->damage_ctx, x, y, w, h);
+}
+
+void fbcon_set_damage(struct fbcon *con, void (*damage)(void *ctx, u32 x, u32 y, u32 w, u32 h),
+		      void *ctx)
+{
+	con->damage = damage;
+	con->damage_ctx = ctx;
+}
+
 usize fbcon_cells_needed(const struct fb *fb)
 {
 	return (usize)(fb->width / FBCON_CELL_W) * (fb->height / FBCON_CELL_H);
@@ -34,6 +48,7 @@ static void draw_cell(const struct fbcon *con, u32 col, u32 row, char c)
 			p[x] = on ? FBCON_FG : FBCON_BG;
 		}
 	}
+	changed(con, col * FBCON_CELL_W, row * FBCON_CELL_H, FBCON_CELL_W, FBCON_CELL_H);
 }
 
 static void redraw(const struct fbcon *con)
@@ -50,6 +65,8 @@ bool fbcon_init(struct fbcon *con, const struct fb *fb, char *cells, usize ncell
 	if (need == 0 || ncells < need)
 		return false;
 	con->fb = fb;
+	con->damage = NULL;
+	con->damage_ctx = NULL;
 	con->cells = cells;
 	con->cols = fb->width / FBCON_CELL_W;
 	con->rows = fb->height / FBCON_CELL_H;
@@ -67,6 +84,7 @@ void fbcon_clear(struct fbcon *con)
 	con->cy = 0;
 	/* Also the strips right of and below the last whole cells. */
 	fb_fill_rect(con->fb, 0, 0, con->fb->width, con->fb->height, FBCON_BG);
+	changed(con, 0, 0, con->fb->width, con->fb->height);
 }
 
 /* Move every line up by one and clear the last. */
