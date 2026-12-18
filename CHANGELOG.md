@@ -14,6 +14,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Changed
+- Roadmap: two new tracks after Phase 9, before "Writing code on OS-001": Desktop (a back buffer, the mouse pointer, a better screen mode, windows with focus and their own permission for programs, a terminal window, a desktop bar and a file browser) and Network (virtio-net and Intel e1000 drivers, IPv4, DHCP, DNS, TCP, socket calls behind a permission, TLS 1.3 with ML-KEM, USB Ethernet adapters, then Wi-Fi research); networking leaves Phase 10
 - Roadmap: a new track, "Writing code on OS-001", after Phase 9: writing files, file system calls, larger programs, file commands, a text editor, a compiler (own or ported: the owner's decision), and editing, building and running a program on OS-001 itself
 - The block layer holds up to 8 devices (disks and their partitions), and the `pc` kernel keeps one list of disks from every driver
 - Roadmap: a new Phase 8 (v0.8.0) makes the `pc` image boot on most x86_64 PCs and PC virtual machines (NVMe, USB keyboards, mice and sticks, virtio, ACPI power off, VirtualBox and Hyper-V, a tested hardware list); ARM PCs and Apple Silicon virtual machines become Phase 9, and SMP and later work Phase 10. ML-DSA-87 is split into key generation, signing and verification, and the remaining post-quantum items follow Phase 8

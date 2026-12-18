@@ -172,7 +172,38 @@ machines on Apple Silicon Macs have, finding its hardware through ACPI.
   Note: only inside the board's device window, polled, and only with cache-coherent DMA (`_CCA` 1); a controller without it is not used, as the kernel has no cache maintenance for DMA
 - [ ] ARM laptops, part 3: checked on a real ARM laptop (for example Snapdragon X); results in docs/HARDWARE.md
 
-## Writing code on OS-001 (after Phase 9)
+## Desktop (after Phase 9)
+Goal: a graphical desktop that can be booted and used with a mouse and keyboard in VMware,
+VirtualBox, UTM and Parallels: a pointer, windows, a terminal window and first apps. Each
+step is checked by boot runs with screen dumps.
+- [ ] Shell command `clear`: empty the text console and put the prompt at the top
+- [ ] Drawing, part 1: a back buffer in memory, with only the changed rectangles copied to the screen; rectangles, lines and bitmaps clipped to a rectangle; host-tested
+- [ ] Drawing, part 2: the mouse pointer drawn on the screen and moved by the mouse or tablet, with what lies under it restored; a boot run with a screen dump
+- [ ] Drawing, part 3: text in any colour at any position, and a larger font for high-resolution screens
+- [ ] Screen mode: the loader picks the best mode the firmware offers (GOP) instead of the default
+- [ ] Windows, part 1: a window manager: windows with a title bar, a stacking order, and drawing clipped to each window; a boot run with a screen dump
+- [ ] Windows, part 2: click to focus and raise, drag by the title bar, a close button; the keyboard goes only to the focused window
+- [ ] Windows, part 3: window system calls for programs (create a window, draw into its own surface, receive its own input), with a new permission; a program can never read or draw outside its own windows; checked by the user-mode boot runs
+- [ ] Terminal window: the shell runs in a window, several at once
+- [ ] Desktop: a background, a bar with the clock, and a menu that starts programs
+- [ ] File browser: list the boot volume and open text files in a viewer window
+- [ ] Desktop checked in VMware, VirtualBox, UTM and Parallels by the owner; results and screenshots in docs/HARDWARE.md
+
+## Network (after the desktop)
+Goal: wired networking in virtual machines, closed by default, with encrypted connections.
+- [ ] Network card drivers, part 1: virtio-net (QEMU, UTM)
+- [ ] Network card drivers, part 2: Intel e1000 and e1000e (VMware, VirtualBox)
+- [ ] Ethernet, ARP, IPv4 and ICMP (`ping`), with a boot run on QEMU's user network
+- [ ] UDP and DHCP: an address from the network at boot
+- [ ] DNS: names to addresses
+- [ ] TCP
+- [ ] Socket system calls for programs, only with a new network permission; nothing listens unless asked
+- [ ] Encrypted connections: TLS 1.3 with a post-quantum key exchange (ML-KEM) and 256-bit ciphers, following docs/SECURITY.md
+- [ ] Shell commands: `ping`, `ip`, and fetching a web page over HTTPS
+- [ ] USB Ethernet adapters (CDC-ECM/NCM), to get real laptops online without Wi-Fi
+- [ ] Wi-Fi: research first (laptop chips need closed firmware), then split into steps
+
+## Writing code on OS-001 (after the network)
 Goal: OS-001 can be used to write, build and run programs on itself, one small step at
 a time.
 - [x] FAT32 writing, part 1: allocate and free cluster chains in every FAT copy, in an order that leaves at most lost space if the power fails part-way; host-tested on disk images, with writes cut off at every point
@@ -195,4 +226,4 @@ a time.
 ## Phase 10 and beyond
 - [ ] SMP: use all CPU cores
 - [ ] Semantic file index and local AI service (see VISION.md)
-- [ ] Networking, audio, laptop power management (sleep, battery)
+- [ ] Audio, laptop power management (sleep, battery)
