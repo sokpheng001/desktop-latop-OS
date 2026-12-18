@@ -177,7 +177,8 @@ Goal: a graphical desktop that can be booted and used with a mouse and keyboard 
 VirtualBox, UTM and Parallels: a pointer, windows, a terminal window and first apps. Each
 step is checked by boot runs with screen dumps.
 - [x] Shell command `clear`: empty the text console and put the prompt at the top
-- [ ] Drawing, part 1: a back buffer in memory, with only the changed rectangles copied to the screen; rectangles, lines and bitmaps clipped to a rectangle; host-tested
+- [x] Drawing, part 1a: a drawing library on surfaces in memory: rectangles, lines and copies of other surfaces (with a transparent color), each clipped to a rectangle and the surface; host-tested against a model, with guard pixels around every surface
+- [ ] Drawing, part 1b: a back buffer in memory for the screen, with only the changed rectangles copied to the screen, and the text console drawing through it
 - [ ] Drawing, part 2: the mouse pointer drawn on the screen and moved by the mouse or tablet, with what lies under it restored; a boot run with a screen dump
 - [ ] Drawing, part 3: text in any colour at any position, and a larger font for high-resolution screens
 - [ ] Screen mode: the loader picks the best mode the firmware offers (GOP) instead of the default
