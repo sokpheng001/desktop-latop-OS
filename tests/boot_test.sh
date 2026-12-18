@@ -86,6 +86,9 @@
 #   basecpu (pc only) the normal kernel on QEMU's basic CPU, with the hypervisor bit
 #          cleared (no hypervisor may be named): the newer protections must
 #          be reported unsupported (the other pc runs use -cpu max, where they are on)
+#   fullhd (pc only) a 1920x1080 display: the console draws at scale 3, 106x36
+#          characters, matching the host's rendering; the disks still work (the
+#          screen's mapping must not reach other devices' registers)
 #   pci    pc: the normal kernel with a device behind a PCI Express root port: the
 #          scan must follow the bridge and find the device on its secondary bus.
 #          virt: the normal kernel, started without firmware, with only PCI devices,
@@ -143,7 +146,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -347,23 +350,26 @@ check_screen() {
         screen_bad=$($PYTHON tests/screen_check.py "$qmp" "$LOG_DIR/screen-$run.ppm" \
             $sw $sh_ $screen_pixels 2>&1) || screen_bad=${screen_bad:-"screen check failed"}
     elif [ -z "$variant" ] || [ "$variant" = el2 ] || [ "$run" = virt-uefidt ] ||
-        [ "$run" = virt-uefi ]; then
+        [ "$run" = virt-uefi ] || [ "$run" = pc-fullhd ]; then
         ref="$LOG_DIR/screen-ref-$run.ppm"
         # pc: the screen mode OVMF picks in QEMU (1280x800); virt-uefidt: the one edk2
         # gives its ramfb screen (800x600), which the kernel keeps; the others: board.h.
         sw=$SCREEN_W sh_=$SCREEN_H
         [ "$board" = pc ] && sw=1280 sh_=800
         [ "$board" = virt ] && [ -n "$uefi_aa64" ] && sw=800 sh_=600
+        # pc-fullhd: a 1920x1080 display, where the console draws at scale 3
+        cw=$CELL_W ch=$CELL_H
+        [ "$run" = pc-fullhd ] && sw=1920 sh_=1080 cw=18 ch=30
         top1="" top2="$BANNER" top3="Board:  $(board_name "$board")"
         # the screen rows the kernel has used: its lines from the empty one before the
         # banner (a line longer than the screen is wide takes several rows), the last
         # one the row the cursor is on
-        kernel_text=$(tr -d '\r' < "$log" | awk -v b="$BANNER" -v cols=$((sw / CELL_W)) \
+        kernel_text=$(tr -d '\r' < "$log" | awk -v b="$BANNER" -v cols=$((sw / cw)) \
             '$0 == b && !f { f = 1; print "" }
              f { if ($0 == "") print ""
                  for (i = 1; i <= length($0); i += cols) print substr($0, i, cols) }')
         rows=$(($(printf '%s\n' "$kernel_text" | wc -l) + 0))
-        scrolled=$((rows - sh_ / CELL_H))
+        scrolled=$((rows - sh_ / ch))
         if [ "$scrolled" -gt 0 ]; then
             top1=$(printf '%s\n' "$kernel_text" | sed -n "$((scrolled + 1))p")
             top2=$(printf '%s\n' "$kernel_text" | sed -n "$((scrolled + 2))p")
@@ -371,7 +377,7 @@ check_screen() {
         fi
         if build/host/fbcon_test render "$ref" $sw $sh_ "$top1" "$top2" "$top3"; then
             screen_bad=$($PYTHON tests/screen_check.py "$qmp" "$LOG_DIR/screen-$run.ppm" \
-                $sw $sh_ --ref "$ref" 0 $((3 * CELL_H)) \
+                $sw $sh_ --ref "$ref" 0 $((3 * ch)) \
                 "$((sw - 1)),$((sh_ - 1))=$CONSOLE_BG" 2>&1) ||
                 screen_bad=${screen_bad:-"screen check failed"}
         else
@@ -1044,6 +1050,16 @@ for run in $RUNS; do
         expect=$(printf '%s\n' \
             "$(sed -n 's/^#define WYRM_NAME *"\(.*\)"/\1/p' include/version.h) UEFI loader" \
             "UEFI:   2." "$why")
+        ;;
+    fullhd)
+        # pc only: a display whose own size is 1920x1080 (QEMU's VGA with that preferred
+        # mode in its EDID), which OVMF starts in: the console must draw its text at
+        # scale 3 (106x36 characters), and the screen check compares it with the host's
+        # rendering at that size.
+        pc_extra="-vga none -device VGA,xres=1920,yres=1080"
+        expect=$(printf '%s\n' "$expect" | grep -vF "Console: 106x40 characters")
+        expect=$(printf '%s\n' "$expect" "Screen: 1920x1080, 32-bit XRGB pixels at 0x" \
+            "Console: 106x36 characters on the screen" "$(first_program_expect pc)")
         ;;
     basecpu)
         # pc only: QEMU's basic x86_64 CPU has NX but none of the newer protections.

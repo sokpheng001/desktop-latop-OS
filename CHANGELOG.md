@@ -13,6 +13,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- The `pc` kernel mapped four times the framebuffer (the row length, already in bytes, was multiplied by 4 again), so the mapping reached past the screen into other devices' registers. On a 1920x1080 screen it covered the AHCI controller's registers, whose driver then could not map them, and the disk was lost. Only the framebuffer is mapped now; the new `pc-fullhd` boot run found it and checks it (with the old mapping it fails)
+
 ### Changed
 - The desktop's look is decided (docs/DESIGN.md, approved by the owner): clear glass in light and dark mode, corners and glass the user can adjust, an accent colour, our own icon set, a top bar with the on-device AI badge, a customizable dock with the ask field, permission requests as their own window, and photo, living and (later) video wallpapers. The roadmap's Desktop track gains the steps for these and no longer waits on the choice; a new track, "Running other software", follows "Writing code on Wyrm OS" (an app kit, our own C library, a POSIX layer, WebAssembly apps, and later Linux programs); graphics card drivers, live blur and video wallpapers join Phase 10
 - The boot tests' key sender (`tests/send_keys.py`) waits briefly after each key, as QEMU drops keys once its input queue is full and the end of a long text went missing; the shell runs get 10 more seconds for the longer input

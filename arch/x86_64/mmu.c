@@ -248,9 +248,10 @@ void x86_mmu_init(const struct boot_info *bi)
 		if (mapped)
 			map_ram(r->base, r->base + r->size, perm);
 	}
+	/* The framebuffer and nothing past it (stride is already in bytes): a larger mapping
+	 * would reach other devices' registers, which their drivers then cannot map. */
 	if (bi->fb.format != BOOT_FB_NONE)
-		map_range(bi->fb.base, bi->fb.base + (u64)bi->fb.stride * bi->fb.height * 4,
-			  MAP_RW);
+		map_range(bi->fb.base, bi->fb.base + (u64)bi->fb.stride * bi->fb.height, MAP_RW);
 	if (out_of_pages)
 		halt("out of pages for the page tables");
 	if (overlap)
