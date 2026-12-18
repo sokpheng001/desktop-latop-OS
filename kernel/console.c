@@ -16,6 +16,7 @@
 #include "lib/cursor.h"
 #include "lib/kprintf.h"
 #include "pointer.h"
+#include "wm.h"
 
 /* Output before a screen is attached, kept for it: a ring of the latest bytes. */
 static char early[CONSOLE_EARLY_LOG];
@@ -30,6 +31,36 @@ static bool use_back;
 static void back_damage(void *ctx, u32 x, u32 y, u32 w, u32 h)
 {
 	backbuf_damage(ctx, x, y, w, h);
+}
+
+/* The desktop (console_desktop): a window manager drawing into the back buffer, and the
+ * console in one of its windows. */
+#define DESKTOP_COLOR  0x5b7fa6u /* until wallpapers come */
+#define DESKTOP_MARGIN 20	 /* free space around the console's window */
+#define DESKTOP_TOP    40	 /* above it: room for the top bar */
+
+static struct wm wm;
+static struct gfx_surface desk;
+static struct fb win_fb; /* the console window's content */
+static u32 win_id;
+static bool desktop_on;
+
+/* The window manager changed r: draw it into the back buffer and note it for the screen. */
+static void wm_damaged(void *ctx, struct gfx_rect r)
+{
+	(void)ctx;
+	r = gfx_rect_intersect(r, gfx_surface_rect(&desk));
+	if (gfx_rect_empty(r))
+		return;
+	wm_draw(&wm, r);
+	backbuf_damage(&back, (u32)r.x, (u32)r.y, (u32)r.w, (u32)r.h);
+}
+
+/* The console changed part of its window's content. */
+static void win_damage(void *ctx, u32 x, u32 y, u32 w, u32 h)
+{
+	(void)ctx;
+	wm_content_changed(&wm, win_id, (struct gfx_rect){(s32)x, (s32)y, (s32)w, (s32)h});
 }
 
 /* Bring the screen up to date with the back buffer. */
@@ -140,6 +171,85 @@ void console_clear(void)
 		show();
 	}
 	arch_irq_restore(flags);
+}
+
+/* Write the text of old's rows that fit into con, the last ones first kept (trailing
+ * spaces dropped, each row cut to con's width so none wraps). */
+static void copy_text(struct fbcon *con, const struct fbcon *old)
+{
+	u32 used = old->cy + 1, first = used > con->rows ? used - con->rows : 0;
+
+	for (u32 r = first; r < used; r++) {
+		const char *row = old->cells + (usize)r * old->cols;
+		u32 len = r == old->cy ? old->cx : old->cols;
+
+		while (len > 0 && row[len - 1] == ' ')
+			len--;
+		if (len > con->cols)
+			len = con->cols;
+		if (r > first)
+			fbcon_putc(con, '\n');
+		for (u32 i = 0; i < len; i++)
+			fbcon_putc(con, row[i]);
+	}
+}
+
+bool console_desktop(void)
+{
+	if (desktop_on)
+		return true;
+	if (!on_screen || !use_back)
+		return false;
+
+	const struct fb *scr = back.screen;
+	struct gfx_rect frame = {DESKTOP_MARGIN, DESKTOP_TOP, (s32)scr->width - 2 * DESKTOP_MARGIN,
+				 (s32)scr->height - DESKTOP_TOP - DESKTOP_MARGIN};
+
+	if (frame.w < WM_MIN_W || frame.h < WM_MIN_H)
+		return false;
+
+	struct gfx_rect c = wm_content_rect(frame);
+	struct fb wfb = {
+	    .width = (u32)c.w, .height = (u32)c.h, .stride = (u32)c.w * FB_BYTES_PER_PIXEL};
+	u32 *pixels = kmalloc((usize)c.w * c.h * FB_BYTES_PER_PIXEL);
+	usize ncells;
+	char *cells;
+
+	wfb.base = (uptr)pixels;
+	ncells = fbcon_cells_needed(&wfb);
+	cells = ncells ? kmalloc(ncells) : NULL;
+	if (!pixels || !cells) {
+		kfree(pixels);
+		kfree(cells);
+		return false;
+	}
+
+	unsigned long flags = arch_irq_save();
+	struct fbcon old = screen;
+
+	win_fb = wfb;
+	desk = (struct gfx_surface){(u32 *)back.back.base, back.back.width, back.back.height,
+				    back.back.stride / FB_BYTES_PER_PIXEL};
+	wm_init(&wm, &desk, DESKTOP_COLOR);
+	if (!fbcon_init(&screen, &win_fb, cells, ncells) ||
+	    !(win_id = wm_open(&wm, frame, "Console", pixels))) {
+		screen = old;
+		arch_irq_restore(flags);
+		kfree(pixels);
+		kfree(cells);
+		return false;
+	}
+	copy_text(&screen, &old);
+	fbcon_set_damage(&screen, win_damage, NULL);
+	wm.damage = wm_damaged;
+	wm_damaged(NULL, gfx_surface_rect(&desk)); /* the whole desktop, once */
+	desktop_on = true;
+	show();
+	arch_irq_restore(flags);
+	kfree(old.cells);
+	kprintf("Desktop: the console is in a window, %ux%u characters\n", screen.cols,
+		screen.rows);
+	return true;
 }
 
 void console_init(void)

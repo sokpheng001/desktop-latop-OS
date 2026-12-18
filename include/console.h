@@ -44,6 +44,14 @@ void console_clear(void);
  */
 bool console_attach_screen(const struct fb *fb);
 
+/*
+ * Switch the screen to the desktop: the text console moves into a window (its latest
+ * lines kept) over the desktop, drawn by the window manager through the back buffer.
+ * True if the desktop is shown (also when it already was); false without a screen
+ * with a back buffer, or out of memory, and the console stays as it was.
+ */
+bool console_desktop(void);
+
 /* Bytes of output kept until a screen is attached. */
 #define CONSOLE_EARLY_LOG 4096u
 

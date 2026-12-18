@@ -138,6 +138,7 @@ static void cmd_help(void)
 		"  mem              free memory\n"
 		"  echo TEXT        print TEXT\n"
 		"  clear            empty the screen\n"
+		"  desktop          show the desktop, with this console in a window\n"
 		"  ls               files on the disk\n"
 		"  cat FILE         print a file\n"
 		"  run PROGRAM [N]  run a program from the disk with argument N\n"
@@ -240,6 +241,9 @@ static void run_command(char *line)
 		kprintf("\n");
 	} else if (equal(argv[0], "clear") && argc == 1) {
 		console_clear();
+	} else if (equal(argv[0], "desktop") && argc == 1) {
+		if (!console_desktop())
+			kprintf("desktop: needs a screen with a back buffer\n");
 	} else if (equal(argv[0], "poweroff") && argc == 1) {
 		kprintf("Switching off\n");
 		hal_poweroff();

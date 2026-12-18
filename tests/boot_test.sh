@@ -121,6 +121,9 @@
 #          in a double fault reported from the double fault's own stack (TSS IST)
 #   shell  the normal kernel (virt): commands typed at its shell through QMP must give
 #          the right answers (version, ls, cat, run with an argument, echo, unknown)
+#   desktop the normal kernel (virt, pc): the shell command desktop must move the
+#          console into a window over the desktop; a screen dump must show the desktop,
+#          the window's frame, buttons and title bar, and the console's background inside
 #   keyboard self-test kernel (make KERNEL_TEST=keyboard; virt, and pc with the PS/2
 #          keyboard through the I/O APIC): once it is
 #          ready, a line typed through QMP (tests/send_keys.py) must come back exactly
@@ -146,7 +149,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-desktop virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -1284,6 +1287,28 @@ for run in $RUNS; do
         screen_lines="${SHELL_PROMPT}echo screen  cleared|screen cleared"
         # typing takes a moment per key (tests/send_keys.py): more time for the input
         timeout=$((timeout + 10))
+        ;;
+    desktop)
+        # desktop at the shell: the console moves into a window (frame at 20,40, 20
+        # pixels from the sides and bottom), its text still answering; the screen dump
+        # must show the desktop above, beside and below it, the frame line, the close
+        # button, the title bar and the console's background in the content area. After
+        # clear the window's first rows are known: "wyrm> echo in a window", then "in a
+        # window": a set and an unset pixel of the first glyph of each (content at 21,72,
+        # cells 12x20, glyph pixels 2x2 from the cell's third row) must be there, so
+        # text typed after the switch is drawn in the window.
+        type_when="$SHELL_PROMPT"
+        type_text='desktop\nclear\necho in a window\n'
+        sw=$SCREEN_W sh_=$SCREEN_H chars=81x33
+        [ "$board" = pc ] && sw=1280 sh_=800 chars=103x35
+        expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")" \
+            "${SHELL_PROMPT}desktop" "Desktop: the console is in a window, $chars characters" \
+            "${SHELL_PROMPT}echo in a window" "in a window")
+        screen_pixels="5,5=5b7fa6 $((sw / 2)),$((sh_ - 8))=5b7fa6 $((sw - 6)),400=5b7fa6
+            $((sw / 2)),40=c4c4ce 38,56=e5484d 150,50=f4f4f7
+            $((sw / 2)),$((sh_ - 28))=$CONSOLE_BG 21,78=d0d0d0 23,78=$CONSOLE_BG
+            25,94=d0d0d0 21,94=$CONSOLE_BG"
+        timeout=$((timeout + 5))
         ;;
     poweroff)
         # pc only: poweroff at the shell must switch the machine off through ACPI (the
