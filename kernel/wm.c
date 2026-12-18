@@ -294,9 +294,13 @@ bool wm_move(struct wm *wm, u32 id, s32 x, s32 y)
 		return false;
 	x = x < -GFX_COORD_MAX ? -GFX_COORD_MAX : x > GFX_COORD_MAX ? GFX_COORD_MAX : x;
 	y = y < -GFX_COORD_MAX ? -GFX_COORD_MAX : y > GFX_COORD_MAX ? GFX_COORD_MAX : y;
-	tell(wm, w->frame);
+	/* The new place first: whoever is told may draw at once, and the old place must
+	 * then show what is under the window, not the window again. */
+	struct gfx_rect old = w->frame;
+
 	w->frame.x = x;
 	w->frame.y = y;
+	tell(wm, old);
 	tell(wm, w->frame);
 	return true;
 }

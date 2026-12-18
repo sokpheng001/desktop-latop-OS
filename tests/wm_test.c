@@ -143,9 +143,12 @@ static void test_holds(void)
 static struct gfx_rect damage_all;
 static int damage_calls;
 
+/* Each change is drawn at once, inside the call, as the kernel's console does: a
+ * change reported before the window manager's state is updated shows up as a wrong
+ * picture. The union of the rectangles is kept for the checks. */
 static void on_damage(void *ctx, struct gfx_rect r)
 {
-	(void)ctx;
+	wm_draw(ctx, r);
 	damage_calls++;
 	if (gfx_rect_empty(damage_all)) {
 		damage_all = r;
@@ -175,9 +178,10 @@ static bool covers(struct gfx_rect outer, struct gfx_rect r)
 	       r.y + r.h <= outer.y + outer.h;
 }
 
+/* The changes were drawn as they were reported; start counting afresh. */
 static void redraw_damage(struct wm *wm)
 {
-	wm_draw(wm, damage_all);
+	(void)wm;
 	forget_damage();
 }
 
@@ -190,6 +194,7 @@ static void test_windows(void)
 	reset_surface();
 	wm_init(&wm, &surf, DESK);
 	wm.damage = on_damage;
+	wm.damage_ctx = &wm;
 	wm_draw(&wm, whole);
 	check(matches_model(&wm), "windows: the empty desktop is wrong");
 
@@ -277,12 +282,14 @@ static void test_windows(void)
 	/* A long title is cut; a narrow window draws no title text past its margins. */
 	static const char long_title[] = "A title much longer than any window could ever show";
 
-	u32 c = wm_open(&wm, (struct gfx_rect){5, 5, WM_MIN_W, 60}, long_title, content[2]);
+	struct gfx_rect fc = {5, 5, WM_MIN_W, 60};
+
+	fill_content(2, fc); /* before it opens: it is drawn at once */
+	u32 c = wm_open(&wm, fc, long_title, content[2]);
 
 	check(c && wm_find(&wm, c)->title[WM_TITLE_MAX] == '\0' &&
 		  wm_find(&wm, c)->title[WM_TITLE_MAX - 1] == long_title[WM_TITLE_MAX - 1],
 	      "open: a long title not cut");
-	fill_content(2, wm_find(&wm, c)->frame);
 	redraw_damage(&wm);
 	check(matches_model(&wm), "open: a narrow window drawn wrong");
 
@@ -308,6 +315,7 @@ static void test_pointer(void)
 	reset_surface();
 	wm_init(&wm, &surf, DESK);
 	wm.damage = on_damage;
+	wm.damage_ctx = &wm;
 	check(wm_focused(&wm) == 0 && wm_pointer(&wm, 10, 10, L) == 0 &&
 		  wm_pointer(&wm, 10, 10, 0) == 0,
 	      "pointer: something happened without windows");
