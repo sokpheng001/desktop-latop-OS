@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-03
  * Authors: kwan, oda, sokpheng001
  *
@@ -413,7 +413,7 @@ vault_fail:
 	sys	SYS_EXIT
 	ud2
 
-vault_data:	.ascii "Kept secret by the OS-001 kernel"
+vault_data:	.ascii "Kept secret by the Wyrm OS kernel"
 vault_weak_msg:	.ascii "[user] no keys yet: the random generator is not strong\n"
 	.equ	vault_weak_len, . - vault_weak_msg
 vault_ok_msg:	.ascii "[user] key sealed and opened its data\n"
@@ -606,7 +606,7 @@ files_name:	.ascii "hello.txt"
 	.equ	files_name_len, . - files_name
 files_missing:	.ascii "MISSING.TXTXX"	/* 11 bytes, then more for the long name */
 	.equ	files_missing_len, 11
-files_head:	.ascii "Project: OS-001"
+files_head:	.ascii "Project: Wyrm OS"
 	.equ	files_head_len, . - files_head
 files_hello:	.ascii "HELLO.TXT"
 	.equ	files_hello_len, . - files_hello

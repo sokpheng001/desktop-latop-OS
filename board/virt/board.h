@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-25
  * Authors: kwan, oda, sokpheng001
  *
@@ -7,8 +7,8 @@
  * for the virt machine (node /pl011@9000000).
  */
 
-#ifndef OS001_BOARD_H
-#define OS001_BOARD_H
+#ifndef WYRM_BOARD_H
+#define WYRM_BOARD_H
 
 #define BOARD_NAME "qemu-virt"
 
@@ -55,4 +55,4 @@
 #define BOARD_GIC_FIRST_SPI 32u
 #define BOARD_GIC_FIRST_PPI 16u
 
-#endif /* OS001_BOARD_H */
+#endif /* WYRM_BOARD_H */

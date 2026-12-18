@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-02
  * Authors: kwan, oda, sokpheng001
  *
@@ -8,8 +8,8 @@
  * switch the machine off and restart it from the FADT and the DSDT.
  */
 
-#ifndef OS001_ARCH_X86_64_ACPI_H
-#define OS001_ARCH_X86_64_ACPI_H
+#ifndef WYRM_ARCH_X86_64_ACPI_H
+#define WYRM_ARCH_X86_64_ACPI_H
 
 #include "types.h"
 
@@ -87,4 +87,4 @@ void acpi_reset(const struct acpi_power *pw);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_ARCH_X86_64_ACPI_H */
+#endif /* WYRM_ARCH_X86_64_ACPI_H */

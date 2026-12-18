@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-03
  * Authors: kwan, oda, sokpheng001
  *
@@ -7,8 +7,8 @@
  * the stack canary that -fstack-protector-strong checks before a function returns.
  */
 
-#ifndef OS001_HARDENING_H
-#define OS001_HARDENING_H
+#ifndef WYRM_HARDENING_H
+#define WYRM_HARDENING_H
 
 #include "types.h"
 
@@ -23,4 +23,4 @@ const char *hardening_init(void);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_HARDENING_H */
+#endif /* WYRM_HARDENING_H */

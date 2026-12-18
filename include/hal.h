@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-25
  * Authors: kwan, oda, sokpheng001
  *
@@ -7,8 +7,8 @@
  * functions; each board implements them in board/<board>/.
  */
 
-#ifndef OS001_HAL_H
-#define OS001_HAL_H
+#ifndef WYRM_HAL_H
+#define WYRM_HAL_H
 
 #include "types.h"
 
@@ -105,4 +105,4 @@ const char *hal_board_name(void);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_HAL_H */
+#endif /* WYRM_HAL_H */

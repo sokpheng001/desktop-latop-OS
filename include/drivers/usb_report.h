@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-15
  * Authors: kwan, oda, sokpheng001
  *
@@ -9,8 +9,8 @@
  * is tested on the host (tests/usbhid_test.c).
  */
 
-#ifndef OS001_DRIVERS_USB_REPORT_H
-#define OS001_DRIVERS_USB_REPORT_H
+#ifndef WYRM_DRIVERS_USB_REPORT_H
+#define WYRM_DRIVERS_USB_REPORT_H
 
 #include "types.h"
 
@@ -66,4 +66,4 @@ bool usb_tablet_report(const struct usb_tablet *t, const u8 *report, u32 len,
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_DRIVERS_USB_REPORT_H */
+#endif /* WYRM_DRIVERS_USB_REPORT_H */

@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-11
  * Authors: kwan, oda, sokpheng001
  *
@@ -7,8 +7,8 @@
  * the system-register CPU interface, as ARM laptops and servers have.
  */
 
-#ifndef OS001_DRIVERS_GICV3_H
-#define OS001_DRIVERS_GICV3_H
+#ifndef WYRM_DRIVERS_GICV3_H
+#define WYRM_DRIVERS_GICV3_H
 
 #include "types.h"
 
@@ -49,4 +49,4 @@ void gicv3_send_sgi_self(u32 sgi);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_DRIVERS_GICV3_H */
+#endif /* WYRM_DRIVERS_GICV3_H */

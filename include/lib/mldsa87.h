@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-07
  * Authors: kwan, oda, sokpheng001
  *
@@ -13,8 +13,8 @@
  * which should only be used where no random source exists.
  */
 
-#ifndef OS001_LIB_MLDSA87_H
-#define OS001_LIB_MLDSA87_H
+#ifndef WYRM_LIB_MLDSA87_H
+#define WYRM_LIB_MLDSA87_H
 
 #include "types.h"
 
@@ -33,7 +33,7 @@ void mldsa87_keygen(u8 pk[MLDSA87_PK_BYTES], u8 sk[MLDSA87_SK_BYTES],
 
 /*
  * ML-DSA.Sign (Algorithm 2): signs msg with the context string ctx (at most 255 bytes,
- * may be empty; it separates uses of one key, e.g. "OS-001 kernel"). Returns -1 if ctx
+ * may be empty; it separates uses of one key, e.g. "Wyrm OS kernel"). Returns -1 if ctx
  * is too long or (with negligible probability) no signature was found within the
  * iteration limit, else 0.
  */
@@ -58,4 +58,4 @@ bool mldsa87_verify_internal(const u8 pk[MLDSA87_PK_BYTES], const u8 *m_prime, u
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_LIB_MLDSA87_H */
+#endif /* WYRM_LIB_MLDSA87_H */

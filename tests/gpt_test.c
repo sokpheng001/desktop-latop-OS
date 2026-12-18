@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-03
  * Authors: kwan, oda, sokpheng001
  *
@@ -205,7 +205,7 @@ static void test_valid(void)
 	struct fat32 fs;
 	struct fat32_file f;
 
-	check(fat32_mount(&fs, &parts[0].blk) == 0 && str_equal(fs.label, "OS-001 BOOT") &&
+	check(fat32_mount(&fs, &parts[0].blk) == 0 && str_equal(fs.label, "WYRM OS") &&
 		  fat32_find(&fs, "HELLO.TXT", &f) == 0,
 	      "the FAT32 volume in the partition cannot be mounted or read");
 

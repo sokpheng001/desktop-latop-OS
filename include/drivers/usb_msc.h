@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-08
  * Authors: kwan, oda, sokpheng001
  *
@@ -8,8 +8,8 @@
  * controller, so it is tested on the host (tests/usbmsc_test.c).
  */
 
-#ifndef OS001_DRIVERS_USB_MSC_H
-#define OS001_DRIVERS_USB_MSC_H
+#ifndef WYRM_DRIVERS_USB_MSC_H
+#define WYRM_DRIVERS_USB_MSC_H
 
 #include "types.h"
 
@@ -73,4 +73,4 @@ bool usb_msc_capacity(const u8 *data, u32 len, u64 *blocks, u32 *block_size);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_DRIVERS_USB_MSC_H */
+#endif /* WYRM_DRIVERS_USB_MSC_H */

@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-10
  * Authors: kwan, oda, sokpheng001
  *
@@ -8,8 +8,8 @@
  * key, the data or a tag.
  */
 
-#ifndef OS001_LIB_CHACHA20POLY1305_H
-#define OS001_LIB_CHACHA20POLY1305_H
+#ifndef WYRM_LIB_CHACHA20POLY1305_H
+#define WYRM_LIB_CHACHA20POLY1305_H
 
 #include "types.h"
 
@@ -78,4 +78,4 @@ int chacha20poly1305_open(u8 *pt, const u8 *ct, usize len, const u8 tag[POLY1305
 			  const u8 *aad, usize aad_len, const u8 key[CHACHA20_KEY_BYTES],
 			  const u8 nonce[CHACHA20_NONCE_BYTES]);
 
-#endif /* OS001_LIB_CHACHA20POLY1305_H */
+#endif /* WYRM_LIB_CHACHA20POLY1305_H */

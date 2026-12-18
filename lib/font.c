@@ -1,9 +1,9 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-01
  * Authors: kwan, oda, sokpheng001
  *
- * The OS-001 bitmap font, designed for this project. Each glyph is drawn as text, one
+ * The Wyrm OS bitmap font, designed for this project. Each glyph is drawn as text, one
  * string per pixel row, '#' for a set pixel, so the font can be read and edited here.
  */
 

@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-04
  * Authors: kwan, oda, sokpheng001
  *
@@ -8,15 +8,15 @@
  * takes it from here; keys only once the generator has a strong seed.
  */
 
-#ifndef OS001_RANDOM_H
-#define OS001_RANDOM_H
+#ifndef WYRM_RANDOM_H
+#define WYRM_RANDOM_H
 
 #include "types.h"
 
 #ifndef __ASSEMBLY__
 
 /* Entropy the generator needs before it gives out key material: 256 bits, the
- * security level of the post-quantum algorithms OS-001 uses (docs/SECURITY.md §7). */
+ * security level of the post-quantum algorithms Wyrm OS uses (docs/SECURITY.md §7). */
 #define RANDOM_STRONG_BITS 256u
 
 /* Most bytes one request may ask for (larger requests are made in pieces). */
@@ -57,4 +57,4 @@ void random_init(void *dtb, const char *canary);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_RANDOM_H */
+#endif /* WYRM_RANDOM_H */

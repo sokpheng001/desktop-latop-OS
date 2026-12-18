@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-17
  * Authors: kwan, oda, sokpheng001
  *
@@ -8,8 +8,8 @@
  * to and from the program's memory; this module works on kernel buffers only.
  */
 
-#ifndef OS001_FILE_H
-#define OS001_FILE_H
+#ifndef WYRM_FILE_H
+#define WYRM_FILE_H
 
 #include "fs/fat32.h"
 #include "types.h"
@@ -54,4 +54,4 @@ long file_close(struct file_slot table[FILE_MAX_OPEN], u64 fd);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_FILE_H */
+#endif /* WYRM_FILE_H */

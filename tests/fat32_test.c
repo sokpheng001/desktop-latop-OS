@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-30
  * Authors: kwan, oda, sokpheng001
  *
@@ -256,7 +256,7 @@ static void test_names(void)
 	for (usize i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
 		check(fat32_find(&fs, bad[i], &f) != 0, "find: an invalid 8.3 name was accepted");
 	check(fat32_find(&fs, "MISSING.TXT", &f) != 0, "find: a missing file was found");
-	check(fat32_find(&fs, "OS-001", &f) != 0, "find: the volume label was found as a file");
+	check(fat32_find(&fs, "WYRMOS", &f) != 0, "find: the volume label was found as a file");
 	fail_reads = true;
 	fs.cached = FAT32_NO_SECTOR;
 	check(fat32_find(&fs, "HELLO.TXT", &f) != 0, "find: succeeded although the disk failed");
@@ -1197,7 +1197,7 @@ int main(int argc, char **argv)
 	if (failures)
 		return 1;
 	check(strlen(fs.label) == 11 &&
-		  bytes_equal((const u8 *)fs.label, (const u8 *)"OS-001 TEST", 11),
+		  bytes_equal((const u8 *)fs.label, (const u8 *)"WYRMOS TEST", 11),
 	      "mount: wrong volume label");
 	test_files(argv[2]);
 	test_readdir();

@@ -1,13 +1,13 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-25
  * Authors: kwan, oda, sokpheng001
  *
  * Freestanding memory and string helpers (no libc).
  */
 
-#ifndef OS001_LIB_STRING_H
-#define OS001_LIB_STRING_H
+#ifndef WYRM_LIB_STRING_H
+#define WYRM_LIB_STRING_H
 
 #include "types.h"
 
@@ -23,4 +23,4 @@ usize strlen(const char *s);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_LIB_STRING_H */
+#endif /* WYRM_LIB_STRING_H */

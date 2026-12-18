@@ -1,5 +1,5 @@
 #!/bin/sh
-# Project: OS-001
+# Project: Wyrm OS
 # Date: 2026-12-04
 # Authors: kwan, oda, sokpheng001
 #
@@ -28,12 +28,12 @@ counter = 0
 
 def add(data):
     global key
-    key = hashlib.shake_256(b"OS-001 random add" + key + len(data).to_bytes(8, "little")
+    key = hashlib.shake_256(b"Wyrm OS random add" + key + len(data).to_bytes(8, "little")
                             + data).digest(32)
 
 def out(n):
     global key, counter
-    s = hashlib.shake_256(b"OS-001 random out" + key + counter.to_bytes(8, "little")).digest(32 + n)
+    s = hashlib.shake_256(b"Wyrm OS random out" + key + counter.to_bytes(8, "little")).digest(32 + n)
     counter += 1
     key = s[:32]
     return s[32:]

@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-01
  * Authors: kwan, oda, sokpheng001
  *
@@ -8,8 +8,8 @@
  * "Virtual I/O Device (VIRTIO) Version 1.2"; section numbers refer to it).
  */
 
-#ifndef OS001_DRIVERS_VIRTIO_MMIO_H
-#define OS001_DRIVERS_VIRTIO_MMIO_H
+#ifndef WYRM_DRIVERS_VIRTIO_MMIO_H
+#define WYRM_DRIVERS_VIRTIO_MMIO_H
 
 #include "drivers/virtio.h"
 #include "types.h"
@@ -131,4 +131,4 @@ bool virtio_input_fill_queue(struct virtio_input *in);
 /* Notify the device of the buffers, once the queue is set up and DRIVER_OK is set. */
 void virtio_input_start(struct virtio_input *in);
 
-#endif /* OS001_DRIVERS_VIRTIO_MMIO_H */
+#endif /* WYRM_DRIVERS_VIRTIO_MMIO_H */

@@ -1,13 +1,13 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-25
  * Authors: kwan, oda, sokpheng001
  *
  * Built-in kernel self-tests, selected at build time with make KERNEL_TEST=<name>.
  */
 
-#ifndef OS001_SELFTEST_H
-#define OS001_SELFTEST_H
+#ifndef WYRM_SELFTEST_H
+#define WYRM_SELFTEST_H
 
 #ifndef __ASSEMBLY__
 
@@ -35,4 +35,4 @@ void selftest_pointer(void);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_SELFTEST_H */
+#endif /* WYRM_SELFTEST_H */

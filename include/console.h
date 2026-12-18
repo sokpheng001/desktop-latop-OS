@@ -1,13 +1,13 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-25
  * Authors: kwan, oda, sokpheng001
  *
  * Kernel console: routes kprintf output to the board console through the HAL.
  */
 
-#ifndef OS001_CONSOLE_H
-#define OS001_CONSOLE_H
+#ifndef WYRM_CONSOLE_H
+#define WYRM_CONSOLE_H
 
 #include "fb.h"
 #include "types.h"
@@ -41,4 +41,4 @@ bool console_attach_screen(const struct fb *fb);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_CONSOLE_H */
+#endif /* WYRM_CONSOLE_H */

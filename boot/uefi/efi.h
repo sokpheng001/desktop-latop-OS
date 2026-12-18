@@ -1,9 +1,9 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-01
  * Authors: kwan, oda, sokpheng001
  *
- * The parts of UEFI the OS-001 loader uses, written from the "Unified Extensible
+ * The parts of UEFI the Wyrm OS loader uses, written from the "Unified Extensible
  * Firmware Interface (UEFI) Specification", version 2.10 (section numbers refer to it).
  * x86_64 UEFI code uses the Microsoft calling convention, which the loader's compiler
  * target (x86_64 Windows/COFF) makes the default; on AArch64 UEFI uses the standard
@@ -11,8 +11,8 @@
  * (16-bit).
  */
 
-#ifndef OS001_BOOT_EFI_H
-#define OS001_BOOT_EFI_H
+#ifndef WYRM_BOOT_EFI_H
+#define WYRM_BOOT_EFI_H
 
 #include "types.h"
 
@@ -239,4 +239,4 @@ struct efi_graphics_output {
 	struct efi_gop_mode *mode;
 };
 
-#endif /* OS001_BOOT_EFI_H */
+#endif /* WYRM_BOOT_EFI_H */

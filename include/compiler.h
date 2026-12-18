@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-25
  * Authors: kwan, oda, sokpheng001
  *
@@ -7,8 +7,8 @@
  * (__attribute__, __builtin_*) are allowed to appear directly (CONTRIBUTING.md §3).
  */
 
-#ifndef OS001_COMPILER_H
-#define OS001_COMPILER_H
+#ifndef WYRM_COMPILER_H
+#define WYRM_COMPILER_H
 
 #ifndef __ASSEMBLY__
 
@@ -53,4 +53,4 @@
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_COMPILER_H */
+#endif /* WYRM_COMPILER_H */

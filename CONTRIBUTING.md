@@ -1,16 +1,16 @@
 <!--
-  Project: OS-001
+  Project: Wyrm OS
   Date: 2026-11-25
   Authors: kwan, oda, sokpheng001
 -->
 
-# Contributing to OS-001
+# Contributing to Wyrm OS
 
 These rules apply to every change, by every contributor.
 
 ## 1. Originality: our own kernel, written from scratch
 
-- All kernel, driver, library and boot code is **written by us for OS-001**.
+- All kernel, driver, library and boot code is **written by us for Wyrm OS**.
 - **Do not copy or clone code** from other kernels or projects (Linux, BSD, xv6, seL4, Redox, SerenityOS, tutorials, Stack Overflow, etc.), not even "with small changes".
 - Reading public **specifications and manuals** is expected: ARM Architecture Reference Manual, BCM2711 peripherals, PL011 / GIC TRMs, Device Tree spec, virtio spec, UEFI/ACPI specs. Implement from the spec, in our own words and structure.
 - Reading **research papers** is encouraged (see [docs/RESEARCH.md](docs/RESEARCH.md)). Reuse ideas, never code. When a design follows a paper, cite it in a comment, e.g. `/* Design follows Liedtke, "On micro-kernel construction" (SOSP 1995). */`
@@ -22,7 +22,7 @@ Every file we write starts with this header, in that file's comment syntax:
 
 ```c
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: <YYYY-MM-DD, the day the file was first written>
  * Authors: kwan, oda, sokpheng001
  *
@@ -76,7 +76,7 @@ Every file we write starts with this header, in that file's comment syntax:
 
 ## 7. Security
 
-OS-001 is private by design, so every change must keep the system safe. The threat model,
+Wyrm OS is private by design, so every change must keep the system safe. The threat model,
 the protections in place and the known gaps are in [docs/SECURITY.md](docs/SECURITY.md).
 
 - Treat everything from outside the kernel as untrusted: system call arguments, user

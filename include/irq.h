@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-25
  * Authors: kwan, oda, sokpheng001
  *
@@ -7,8 +7,8 @@
  * the architecture code calls irq_dispatch() when an IRQ arrives.
  */
 
-#ifndef OS001_IRQ_H
-#define OS001_IRQ_H
+#ifndef WYRM_IRQ_H
+#define WYRM_IRQ_H
 
 #include "types.h"
 
@@ -28,4 +28,4 @@ u64 irq_unhandled_count(void);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_IRQ_H */
+#endif /* WYRM_IRQ_H */

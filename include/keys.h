@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-10
  * Authors: kwan, oda, sokpheng001
  *
@@ -10,8 +10,8 @@
  * their owner ends (keys_release_owner).
  */
 
-#ifndef OS001_KEYS_H
-#define OS001_KEYS_H
+#ifndef WYRM_KEYS_H
+#define WYRM_KEYS_H
 
 #include "lib/chacha20poly1305.h"
 #include "types.h"
@@ -73,4 +73,4 @@ bool keys_test_peek(u64 owner, u32 handle, u8 key[CHACHA20_KEY_BYTES]);
 bool keys_test_slot_clear(u32 slot);
 #endif
 
-#endif /* OS001_KEYS_H */
+#endif /* WYRM_KEYS_H */

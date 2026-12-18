@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-30
  * Authors: kwan, oda, sokpheng001
  *
@@ -7,8 +7,8 @@
  * root directory of a FAT32 volume (see user/README.md).
  */
 
-#ifndef OS001_EXEC_H
-#define OS001_EXEC_H
+#ifndef WYRM_EXEC_H
+#define WYRM_EXEC_H
 
 #include "fs/fat32.h"
 #include "pmm.h"
@@ -31,4 +31,4 @@ struct user_proc *exec_file(struct fat32 *fs, const char *name, u64 arg, u32 per
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_EXEC_H */
+#endif /* WYRM_EXEC_H */

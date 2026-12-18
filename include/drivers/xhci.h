@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-07
  * Authors: kwan, oda, sokpheng001
  *
@@ -9,8 +9,8 @@
  * (mass storage) identified and read.
  */
 
-#ifndef OS001_DRIVERS_XHCI_H
-#define OS001_DRIVERS_XHCI_H
+#ifndef WYRM_DRIVERS_XHCI_H
+#define WYRM_DRIVERS_XHCI_H
 
 #include "drivers/pci.h"
 #include "drivers/usb_msc.h"
@@ -144,4 +144,4 @@ enum xhci_speed xhci_port_speed(const struct xhci *x, u32 port);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_DRIVERS_XHCI_H */
+#endif /* WYRM_DRIVERS_XHCI_H */

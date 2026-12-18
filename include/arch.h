@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-25
  * Authors: kwan, oda, sokpheng001
  *
@@ -7,8 +7,8 @@
  * without knowing the architecture. Implemented in arch/<arch>/.
  */
 
-#ifndef OS001_ARCH_H
-#define OS001_ARCH_H
+#ifndef WYRM_ARCH_H
+#define WYRM_ARCH_H
 
 #ifndef __ASSEMBLY__
 
@@ -165,4 +165,4 @@ bool arch_random_strong(u64 *value, const char **source);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_ARCH_H */
+#endif /* WYRM_ARCH_H */

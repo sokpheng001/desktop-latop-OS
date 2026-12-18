@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-10
  * Authors: kwan, oda, sokpheng001
  *
@@ -9,17 +9,17 @@
  * functions below for its own machine.
  */
 
-#ifndef OS001_BOOT_KLOAD_H
-#define OS001_BOOT_KLOAD_H
+#ifndef WYRM_BOOT_KLOAD_H
+#define WYRM_BOOT_KLOAD_H
 
 #include "boot_info.h"
 #include "efi.h"
 
 /* Where the kernel is, on the disk the loader came from (UCS-2, '\' separated). */
-#define KERNEL_PATH	  u"\\OS001\\KERNEL.ELF"
-#define KERNEL_PATH_ASCII "\\OS001\\KERNEL.ELF"
-#define SIG_PATH	  u"\\OS001\\KERNEL.SIG"
-#define SIG_PATH_ASCII	  "\\OS001\\KERNEL.SIG"
+#define KERNEL_PATH	  u"\\WYRM\\KERNEL.ELF"
+#define KERNEL_PATH_ASCII "\\WYRM\\KERNEL.ELF"
+#define SIG_PATH	  u"\\WYRM\\KERNEL.SIG"
+#define SIG_PATH_ASCII	  "\\WYRM\\KERNEL.SIG"
 
 /* ELF machine numbers (System V ABI): the kernel must be built for the loader's CPU. */
 #define ELF_MACHINE_X86_64  62u
@@ -39,7 +39,7 @@ void loader_put_hex(u64 v);
 void loader_fail(struct efi_system_table *st, const char *why) __attribute__((noreturn));
 
 /*
- * Read \OS001\KERNEL.ELF and \OS001\KERNEL.SIG from the loader's own disk and check the
+ * Read \WYRM\KERNEL.ELF and \WYRM\KERNEL.SIG from the loader's own disk and check the
  * signature over the whole file before any of it is parsed; stops on any failure.
  * Returns the file's size and its contents in *out.
  */
@@ -75,4 +75,4 @@ void kload_find_boot_partition(efi_handle image, struct efi_system_table *st, st
  */
 void kload_find_screen(struct efi_system_table *st, struct boot_info *bi);
 
-#endif /* OS001_BOOT_KLOAD_H */
+#endif /* WYRM_BOOT_KLOAD_H */

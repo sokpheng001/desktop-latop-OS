@@ -1,5 +1,5 @@
 #!/bin/sh
-# Project: OS-001
+# Project: Wyrm OS
 # Date: 2026-12-09
 # Authors: kwan, oda, sokpheng001
 #
@@ -19,7 +19,7 @@ mkdir -p "$OUT" "$WORK"
 
 $HOSTCC -std=c17 -O2 -Wall -Wextra -Werror tools/mkvhd.c -o "$OUT/mkvhd"
 
-# A 64 MiB disk (the size of os001-pc.img), one sector, and 10 MiB of other content.
+# A 64 MiB disk (the size of wyrm-pc.img), one sector, and 10 MiB of other content.
 $PYTHON -c 'import sys; open(sys.argv[1], "wb").write(bytes(range(256)) * (64 * 4096))' "$WORK/a.img"
 $PYTHON -c 'import sys; open(sys.argv[1], "wb").write(b"\x55" * 512)' "$WORK/b.img"
 $PYTHON -c 'import sys; open(sys.argv[1], "wb").write(bytes([7, 1, 2]) * (10 * 1024 * 1024 // 3) + b"\0" * 1)' "$WORK/c.img"

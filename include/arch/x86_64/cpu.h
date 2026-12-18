@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-02
  * Authors: kwan, oda, sokpheng001
  *
@@ -7,8 +7,8 @@
  * IDT, and the register frame the exception entry code saves (arch/x86_64/vectors.S).
  */
 
-#ifndef OS001_ARCH_X86_64_CPU_H
-#define OS001_ARCH_X86_64_CPU_H
+#ifndef WYRM_ARCH_X86_64_CPU_H
+#define WYRM_ARCH_X86_64_CPU_H
 
 /* GDT selectors (index * 8; arch/x86_64/gdt.c). User data comes before user code, the
  * order SYSRET expects (Intel SDM Vol. 2B, SYSRET). */
@@ -80,4 +80,4 @@ void x86_tss_set_rsp0(u64 top);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_ARCH_X86_64_CPU_H */
+#endif /* WYRM_ARCH_X86_64_CPU_H */

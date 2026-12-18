@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-01
  * Authors: kwan, oda, sokpheng001
  *
@@ -7,8 +7,8 @@
  * (QEMU ramfb on virt, the firmware's framebuffer on the Pi and on UEFI PCs later).
  */
 
-#ifndef OS001_FB_H
-#define OS001_FB_H
+#ifndef WYRM_FB_H
+#define WYRM_FB_H
 
 #include "types.h"
 
@@ -45,4 +45,4 @@ void fb_fill_rect(const struct fb *fb, u32 x, u32 y, u32 w, u32 h, u32 color);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_FB_H */
+#endif /* WYRM_FB_H */

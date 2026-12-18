@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-01
  * Authors: kwan, oda, sokpheng001
  *
@@ -222,7 +222,7 @@ static void run_command(char *line)
 	if (equal(argv[0], "help")) {
 		cmd_help();
 	} else if (equal(argv[0], "version")) {
-		kprintf("%s %s\n", OS001_NAME, OS001_VERSION);
+		kprintf("%s %s\n", WYRM_NAME, WYRM_VERSION);
 	} else if (equal(argv[0], "uptime")) {
 		u64 ms = time_uptime_ms();
 

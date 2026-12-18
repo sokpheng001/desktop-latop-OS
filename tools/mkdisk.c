@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-03
  * Authors: kwan, oda, sokpheng001
  *
@@ -286,7 +286,7 @@ static void boot_sector(uint8_t *b)
 	b[0] = 0xeb;
 	b[1] = 0x58;
 	b[2] = 0x90;
-	memcpy(b + 3, "OS-001  ", 8);
+	memcpy(b + 3, "WYRM OS ", 8);
 	put16(b + 11, SECTOR_SIZE);
 	b[13] = SEC_PER_CLUS;
 	put16(b + 14, RESERVED_SECTORS);
@@ -303,7 +303,7 @@ static void boot_sector(uint8_t *b)
 	b[64] = 0x80;
 	b[66] = 0x29;
 	put32(b + 67, 0x05001001u); /* volume serial number */
-	memcpy(b + 71, "OS-001 BOOT", 11);
+	memcpy(b + 71, "WYRM OS    ", 11);
 	memcpy(b + 82, "FAT32   ", 8);
 	b[510] = 0x55;
 	b[511] = 0xaa;
@@ -328,7 +328,7 @@ static int make_fat32(void)
 	set_fat(ROOT_CLUSTER, FAT_EOC);
 	dirs[0].cluster = ROOT_CLUSTER;
 	ndirs = 1;
-	fill_entry(dir_entry(&dirs[0]), (const uint8_t *)"OS-001 BOOT", ATTR_VOLUME_ID, 0, 0);
+	fill_entry(dir_entry(&dirs[0]), (const uint8_t *)"WYRM OS    ", ATTR_VOLUME_ID, 0, 0);
 	return 0;
 }
 

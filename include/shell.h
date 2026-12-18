@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-01
  * Authors: kwan, oda, sokpheng001
  *
@@ -7,8 +7,8 @@
  * runs a few built-in commands (type "help").
  */
 
-#ifndef OS001_SHELL_H
-#define OS001_SHELL_H
+#ifndef WYRM_SHELL_H
+#define WYRM_SHELL_H
 
 #include "compiler.h"
 #include "fs/fat32.h"
@@ -16,7 +16,7 @@
 #ifndef __ASSEMBLY__
 
 /* Prompt printed before each command line. */
-#define SHELL_PROMPT "os-001> "
+#define SHELL_PROMPT "wyrm> "
 
 /* Longest command line kept (longer input is ignored). */
 #define SHELL_LINE 128u
@@ -29,4 +29,4 @@ void shell_run(struct fat32 *fs) ATTR_NORETURN;
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_SHELL_H */
+#endif /* WYRM_SHELL_H */

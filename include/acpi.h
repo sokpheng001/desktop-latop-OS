@@ -1,14 +1,14 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-11
  * Authors: kwan, oda, sokpheng001
  *
  * The ACPI tables on 64-bit ARM machines with UEFI firmware (kernel/acpi.c), found
- * through the root pointer OS-001's UEFI loader hands over.
+ * through the root pointer Wyrm OS's UEFI loader hands over.
  */
 
-#ifndef OS001_ACPI_H
-#define OS001_ACPI_H
+#ifndef WYRM_ACPI_H
+#define WYRM_ACPI_H
 
 #include "types.h"
 
@@ -23,4 +23,4 @@ bool acpi_tables_init(void);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_ACPI_H */
+#endif /* WYRM_ACPI_H */

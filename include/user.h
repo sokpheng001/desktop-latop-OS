@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-26
  * Authors: kwan, oda, sokpheng001
  *
@@ -7,8 +7,8 @@
  * kernel only through system calls (syscall.h).
  */
 
-#ifndef OS001_USER_H
-#define OS001_USER_H
+#ifndef WYRM_USER_H
+#define WYRM_USER_H
 
 #include "compiler.h"
 #include "file.h"
@@ -87,4 +87,4 @@ void user_kill(const char *what, uptr pc, uptr addr) ATTR_NORETURN;
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_USER_H */
+#endif /* WYRM_USER_H */

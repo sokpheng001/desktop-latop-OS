@@ -1,13 +1,13 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-25
  * Authors: kwan, oda, sokpheng001
  *
  * Flattened Devicetree (DTB) reader: just what the kernel needs at boot.
  */
 
-#ifndef OS001_LIB_FDT_H
-#define OS001_LIB_FDT_H
+#ifndef WYRM_LIB_FDT_H
+#define WYRM_LIB_FDT_H
 
 #include "types.h"
 
@@ -94,4 +94,4 @@ u8 *fdt_chosen_property(void *blob, const char *name, u32 *len);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_LIB_FDT_H */
+#endif /* WYRM_LIB_FDT_H */

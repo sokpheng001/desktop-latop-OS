@@ -1,13 +1,13 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-25
  * Authors: kwan, oda, sokpheng001
  *
  * Arm PrimeCell PL011 UART driver interface.
  */
 
-#ifndef OS001_DRIVERS_PL011_H
-#define OS001_DRIVERS_PL011_H
+#ifndef WYRM_DRIVERS_PL011_H
+#define WYRM_DRIVERS_PL011_H
 
 #include "types.h"
 
@@ -24,4 +24,4 @@ int pl011_getc(const struct pl011 *uart);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_DRIVERS_PL011_H */
+#endif /* WYRM_DRIVERS_PL011_H */

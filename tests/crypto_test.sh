@@ -1,5 +1,5 @@
 #!/bin/sh
-# Project: OS-001
+# Project: Wyrm OS
 # Date: 2026-12-03
 # Authors: kwan, oda, sokpheng001
 #

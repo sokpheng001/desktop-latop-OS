@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-01
  * Authors: kwan, oda, sokpheng001
  *
@@ -7,8 +7,8 @@
  * the kernel turns them into characters (US layout) that programs read in order.
  */
 
-#ifndef OS001_KEYBOARD_H
-#define OS001_KEYBOARD_H
+#ifndef WYRM_KEYBOARD_H
+#define WYRM_KEYBOARD_H
 
 #include "types.h"
 
@@ -49,4 +49,4 @@ u64 keyboard_dropped(void);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_KEYBOARD_H */
+#endif /* WYRM_KEYBOARD_H */

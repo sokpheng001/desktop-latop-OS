@@ -1,13 +1,13 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-25
  * Authors: kwan, oda, sokpheng001
  *
  * AArch64 exception frame layout shared by vectors.S and the C handler.
  */
 
-#ifndef OS001_ARCH_AARCH64_EXCEPTION_H
-#define OS001_ARCH_AARCH64_EXCEPTION_H
+#ifndef WYRM_ARCH_AARCH64_EXCEPTION_H
+#define WYRM_ARCH_AARCH64_EXCEPTION_H
 
 /* Byte offsets into the frame vectors.S builds on the stack. */
 #define EXC_FRAME_X0   0 /* x0..x30, 8 bytes each */
@@ -60,4 +60,4 @@ void arch_exception_handler(struct exc_frame *frame, u64 kind);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_ARCH_AARCH64_EXCEPTION_H */
+#endif /* WYRM_ARCH_AARCH64_EXCEPTION_H */

@@ -1,13 +1,13 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-26
  * Authors: kwan, oda, sokpheng001
  *
  * Kernel heap: kmalloc / kfree for objects of any size.
  */
 
-#ifndef OS001_HEAP_H
-#define OS001_HEAP_H
+#ifndef WYRM_HEAP_H
+#define WYRM_HEAP_H
 
 #include "types.h"
 
@@ -39,4 +39,4 @@ usize heap_bad_frees(void);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_HEAP_H */
+#endif /* WYRM_HEAP_H */

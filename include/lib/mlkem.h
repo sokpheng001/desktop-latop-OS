@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-04
  * Authors: kwan, oda, sokpheng001
  *
@@ -8,8 +8,8 @@
  * encoding and sampling. The key encapsulation itself is built on these.
  */
 
-#ifndef OS001_LIB_MLKEM_H
-#define OS001_LIB_MLKEM_H
+#ifndef WYRM_LIB_MLKEM_H
+#define WYRM_LIB_MLKEM_H
 
 #include "types.h"
 
@@ -59,4 +59,4 @@ void mlkem_prf(u8 *out, u32 eta, const u8 s[32], u8 b);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_LIB_MLKEM_H */
+#endif /* WYRM_LIB_MLKEM_H */

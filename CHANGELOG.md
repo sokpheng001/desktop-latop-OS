@@ -1,12 +1,12 @@
 <!--
-  Project: OS-001
+  Project: Wyrm OS
   Date: 2026-11-25
   Authors: kwan, oda, sokpheng001
 -->
 
 # Changelog
 
-All notable changes to OS-001 are recorded in this file.
+All notable changes to Wyrm OS are recorded in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -14,6 +14,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Changed
+- The project is renamed from OS-001 to **Wyrm OS**: the boot banner and loaders say "Wyrm OS", the shell prompt is `wyrm> `, the images are `wyrm-pc.img`, `wyrm-pc.vmdk`, `wyrm-pc.vhd` and `wyrm-arm64.img`, the kernel lives in `\WYRM\KERNEL.ELF` and `\WYRM\KERNEL.SIG` on the boot disk, the boot volume is labelled `WYRM OS`, code names use `WYRM_`, and every file header says `Project: Wyrm OS` (each header's date is unchanged). The kernel signature context is now "Wyrm OS kernel" and the random generator's domain strings "Wyrm OS random add/out", so kernels signed before the rename are refused; the `boot_info` magic is now "WYRMBI01". The shell boot run now works out the `ls` sizes from the test disk instead of fixed numbers. Earlier entries below keep the old names
 - Roadmap: the first window step waits for the owner to choose the desktop's look from design samples
 - Roadmap: two new tracks after Phase 9, before "Writing code on OS-001": Desktop (a back buffer, the mouse pointer, a better screen mode, windows with focus and their own permission for programs, a terminal window, a desktop bar and a file browser) and Network (virtio-net and Intel e1000 drivers, IPv4, DHCP, DNS, TCP, socket calls behind a permission, TLS 1.3 with ML-KEM, USB Ethernet adapters, then Wi-Fi research); networking leaves Phase 10
 - Roadmap: a new track, "Writing code on OS-001", after Phase 9: writing files, file system calls, larger programs, file commands, a text editor, a compiler (own or ported: the owner's decision), and editing, building and running a program on OS-001 itself

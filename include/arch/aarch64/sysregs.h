@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-25
  * Authors: kwan, oda, sokpheng001
  *
@@ -8,8 +8,8 @@
  * Safe to include from assembly.
  */
 
-#ifndef OS001_ARCH_AARCH64_SYSREGS_H
-#define OS001_ARCH_AARCH64_SYSREGS_H
+#ifndef WYRM_ARCH_AARCH64_SYSREGS_H
+#define WYRM_ARCH_AARCH64_SYSREGS_H
 
 /* Unsigned long constants in C; the assembler does not accept the ul suffix. */
 #ifdef __ASSEMBLY__
@@ -91,4 +91,4 @@
 #define SPSR_DAIF_MASKED (UL(0xf) << 6)
 #define SPSR_EL2_TO_EL1	 (SPSR_DAIF_MASKED | SPSR_MODE_EL1H)
 
-#endif /* OS001_ARCH_AARCH64_SYSREGS_H */
+#endif /* WYRM_ARCH_AARCH64_SYSREGS_H */

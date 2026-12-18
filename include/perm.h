@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-27
  * Authors: kwan, oda, sokpheng001
  *
@@ -7,8 +7,8 @@
  * the kernel and user programs (safe to include from assembly).
  */
 
-#ifndef OS001_PERM_H
-#define OS001_PERM_H
+#ifndef WYRM_PERM_H
+#define WYRM_PERM_H
 
 /*
  * One bit per resource. A program holds a set of these, fixed by whoever starts it; the
@@ -42,4 +42,4 @@ const char *perm_name(u32 perm);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_PERM_H */
+#endif /* WYRM_PERM_H */

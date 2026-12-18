@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-25
  * Authors: kwan, oda, sokpheng001
  *
@@ -135,7 +135,7 @@ static void selftest_thread(void)
  * The test disk holds a FAT32 file system made by tests/mkfat32.c: sector 0 is its
  * boot sector, with this OEM name at offset 3 and the 0x55 0xaa signature at 510.
  */
-#define SELFTEST_DISK_OEM	"OS-001  "
+#define SELFTEST_DISK_OEM	"WYRM OS "
 #define SELFTEST_DISK_OEM_OFF	3u
 #define SELFTEST_DISK_BOOT_SIG0 510u
 /* Sectors written and read back at the end of the disk: the Makefile's DISK_TAIL, which

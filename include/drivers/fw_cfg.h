@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-01
  * Authors: kwan, oda, sokpheng001
  *
@@ -8,8 +8,8 @@
  * (docs/specs/fw_cfg.rst). Used to find and write named configuration files.
  */
 
-#ifndef OS001_DRIVERS_FW_CFG_H
-#define OS001_DRIVERS_FW_CFG_H
+#ifndef WYRM_DRIVERS_FW_CFG_H
+#define WYRM_DRIVERS_FW_CFG_H
 
 #include "types.h"
 
@@ -43,4 +43,4 @@ bool fw_cfg_write(struct fw_cfg *fw, u16 select, const void *buf, u32 len);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_DRIVERS_FW_CFG_H */
+#endif /* WYRM_DRIVERS_FW_CFG_H */

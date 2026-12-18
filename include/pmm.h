@@ -1,13 +1,13 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-26
  * Authors: kwan, oda, sokpheng001
  *
  * Physical page allocator: hands out 4 KB pages of RAM.
  */
 
-#ifndef OS001_PMM_H
-#define OS001_PMM_H
+#ifndef WYRM_PMM_H
+#define WYRM_PMM_H
 
 #include "types.h"
 
@@ -63,4 +63,4 @@ usize pmm_total_count(void);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_PMM_H */
+#endif /* WYRM_PMM_H */

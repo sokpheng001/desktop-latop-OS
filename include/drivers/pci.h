@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-03
  * Authors: kwan, oda, sokpheng001
  *
@@ -7,8 +7,8 @@
  * (ECAM) (drivers/pci/pci.c).
  */
 
-#ifndef OS001_DRIVERS_PCI_H
-#define OS001_DRIVERS_PCI_H
+#ifndef WYRM_DRIVERS_PCI_H
+#define WYRM_DRIVERS_PCI_H
 
 #include "types.h"
 
@@ -69,4 +69,4 @@ const char *pci_class_name(const struct pci_dev *d);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_DRIVERS_PCI_H */
+#endif /* WYRM_DRIVERS_PCI_H */

@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-07
  * Authors: kwan, oda, sokpheng001
  *
@@ -7,8 +7,8 @@
  * of each controller.
  */
 
-#ifndef OS001_DRIVERS_NVME_H
-#define OS001_DRIVERS_NVME_H
+#ifndef WYRM_DRIVERS_NVME_H
+#define WYRM_DRIVERS_NVME_H
 
 #include "block.h"
 #include "drivers/pci.h"
@@ -56,4 +56,4 @@ int nvme_probe(const struct pci_dev *pci, bool (*map)(u64 addr, u64 size), struc
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_DRIVERS_NVME_H */
+#endif /* WYRM_DRIVERS_NVME_H */

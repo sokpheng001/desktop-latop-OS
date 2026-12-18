@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-25
  * Authors: kwan, oda, sokpheng001
  *
@@ -190,7 +190,7 @@ void kernel_main(uptr dtb, uptr boot_info)
 	hal_init(dtb);
 	console_init();
 
-	kprintf("\n%s %s\n", OS001_NAME, OS001_VERSION);
+	kprintf("\n%s %s\n", WYRM_NAME, WYRM_VERSION);
 	kprintf("Board:  %s\n", hal_board_name());
 	kprintf("EL:     %u\n", arch_current_el());
 	kprintf("Kernel: %p - %p\n", (void *)kernel_start, (void *)kernel_end);
@@ -219,7 +219,7 @@ void kernel_main(uptr dtb, uptr boot_info)
 	}
 	mount_boot_disk();
 	file_set_volume(boot_fs_mounted ? &boot_fs : NULL);
-	kprintf("Hello from OS-001!\n");
+	kprintf("Hello from Wyrm OS!\n");
 
 	/* Each source is still disabled at the controller until a driver registers it. */
 	time_init();

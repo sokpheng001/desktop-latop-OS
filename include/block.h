@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-27
  * Authors: kwan, oda, sokpheng001
  *
@@ -7,8 +7,8 @@
  * driver is behind them (virtio on virt, the SD card on the Pi later).
  */
 
-#ifndef OS001_BLOCK_H
-#define OS001_BLOCK_H
+#ifndef WYRM_BLOCK_H
+#define WYRM_BLOCK_H
 
 #include "types.h"
 
@@ -46,4 +46,4 @@ int block_write(const struct block_dev *dev, u64 sector, const void *buf, u32 co
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_BLOCK_H */
+#endif /* WYRM_BLOCK_H */

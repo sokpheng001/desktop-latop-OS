@@ -1,12 +1,12 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-01
  * Authors: kwan, oda, sokpheng001
  *
- * The OS-001 UEFI loader for x86_64 PCs (\EFI\BOOT\BOOTX64.EFI). It reports itself on
+ * The Wyrm OS UEFI loader for x86_64 PCs (\EFI\BOOT\BOOTX64.EFI). It reports itself on
  * the first serial port (COM1) and the firmware's screen console, reads the kernel
- * \OS001\KERNEL.ELF from the disk it was started from, checks its signature
- * \OS001\KERNEL.SIG (SLH-DSA, FIPS 205) against the public key built into the loader and
+ * \WYRM\KERNEL.ELF from the disk it was started from, checks its signature
+ * \WYRM\KERNEL.SIG (SLH-DSA, FIPS 205) against the public key built into the loader and
  * refuses a kernel without a valid one, places the kernel's segments at the physical
  * addresses it was linked for (with kload.c, which all the loaders share), notes the
  * screen, leaves the firmware
@@ -65,7 +65,7 @@ static void puts_console(struct efi_system_table *st, const char *s)
 /* After loader_fail's line on COM1: the reason on the screen too, then stop. */
 void loader_halt(struct efi_system_table *st, const char *why)
 {
-	puts_console(st, "OS-001 loader: ");
+	puts_console(st, "Wyrm OS loader: ");
 	puts_console(st, why);
 	puts_console(st, "\n");
 	for (;;)
@@ -117,8 +117,8 @@ efi_status efi_main(efi_handle image, struct efi_system_table *st)
 	u8 *file;
 
 	uart16550_init(COM1);
-	puts_serial("\n" OS001_NAME " UEFI loader " OS001_VERSION "\n");
-	puts_console(st, OS001_NAME " UEFI loader " OS001_VERSION "\n");
+	puts_serial("\n" WYRM_NAME " UEFI loader " WYRM_VERSION "\n");
+	puts_console(st, WYRM_NAME " UEFI loader " WYRM_VERSION "\n");
 	puts_serial("UEFI:   ");
 	loader_put_dec(st->hdr.revision >> 16);
 	serial_putc('.');

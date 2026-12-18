@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-08
  * Authors: kwan, oda, sokpheng001
  *
@@ -7,8 +7,8 @@
  * kernel keeps one pointer position inside the screen, which programs read.
  */
 
-#ifndef OS001_POINTER_H
-#define OS001_POINTER_H
+#ifndef WYRM_POINTER_H
+#define WYRM_POINTER_H
 
 #include "types.h"
 
@@ -53,4 +53,4 @@ void pointer_get(struct pointer_state *s);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_POINTER_H */
+#endif /* WYRM_POINTER_H */

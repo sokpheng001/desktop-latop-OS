@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-09
  * Authors: kwan, oda, sokpheng001
  *
@@ -10,7 +10,7 @@
  *   slhsign keygen PUBLIC SECRET        new key pair from the host's random source
  *                                       (/dev/urandom); never overwrites a key, and the
  *                                       secret key file is readable by its owner only
- *   slhsign sign SECRET FILE SIG        sign FILE (pure SLH-DSA, context "OS-001 kernel")
+ *   slhsign sign SECRET FILE SIG        sign FILE (pure SLH-DSA, context "Wyrm OS kernel")
  *   slhsign verify PUBLIC FILE SIG      exit 0 if SIG is a valid signature of FILE
  *   slhsign pubkey-c PUBLIC OUT         write the public key as C source (the array
  *                                       kernel_sig_pubkey of include/kernel_sig.h), built

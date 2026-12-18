@@ -1,13 +1,13 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-25
  * Authors: kwan, oda, sokpheng001
  *
  * Kernel time: periodic tick and uptime.
  */
 
-#ifndef OS001_TIME_H
-#define OS001_TIME_H
+#ifndef WYRM_TIME_H
+#define WYRM_TIME_H
 
 #include "types.h"
 
@@ -31,4 +31,4 @@ u64 time_uptime_ms(void);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_TIME_H */
+#endif /* WYRM_TIME_H */

@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-11
  * Authors: kwan, oda, sokpheng001
  *
@@ -9,8 +9,8 @@
  * timer (GTDT).
  */
 
-#ifndef OS001_LIB_ACPI_H
-#define OS001_LIB_ACPI_H
+#ifndef WYRM_LIB_ACPI_H
+#define WYRM_LIB_ACPI_H
 
 #include "compiler.h"
 #include "types.h"
@@ -149,4 +149,4 @@ bool acpi_mcfg(const struct acpi_sdt_header *mcfg, struct acpi_mcfg *out);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_LIB_ACPI_H */
+#endif /* WYRM_LIB_ACPI_H */

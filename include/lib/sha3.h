@@ -1,15 +1,15 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-03
  * Authors: kwan, oda, sokpheng001
  *
  * SHA-3 hash functions and SHAKE extendable-output functions (FIPS 202) (lib/sha3.c):
- * the base of the post-quantum algorithms OS-001 uses (ML-KEM, ML-DSA, SLH-DSA;
+ * the base of the post-quantum algorithms Wyrm OS uses (ML-KEM, ML-DSA, SLH-DSA;
  * docs/SECURITY.md §7).
  */
 
-#ifndef OS001_LIB_SHA3_H
-#define OS001_LIB_SHA3_H
+#ifndef WYRM_LIB_SHA3_H
+#define WYRM_LIB_SHA3_H
 
 #include "types.h"
 
@@ -55,4 +55,4 @@ void keccak_f1600(u64 lanes[25]);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_LIB_SHA3_H */
+#endif /* WYRM_LIB_SHA3_H */

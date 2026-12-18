@@ -1,4 +1,4 @@
-# Project: OS-001
+# Project: Wyrm OS
 # Date: 2026-11-25
 # Authors: kwan, oda, sokpheng001
 #
@@ -173,7 +173,7 @@ SRCS := $(sort $(foreach d,$(SRC_DIRS),$(wildcard $(d)/*.c $(d)/*.S)))
 OBJS := $(patsubst %,$(BUILD_DIR)/%.o,$(SRCS))
 DEPS := $(OBJS:.o=.d)
 
-ELF  := $(BUILD_DIR)/os001.elf
+ELF  := $(BUILD_DIR)/wyrm.elf
 IMG  := $(BUILD_DIR)/kernel8.img
 
 # Boards QEMU cannot describe on its own ship a Device Tree source for QEMU runs.
@@ -274,8 +274,8 @@ UEFI_AA64_SRCS := $(sort $(wildcard boot/uefi-aarch64/*.c)) boot/uefi/kload.c \
 		  lib/sha3.c lib/string.c
 UEFI_KEY_SRC   := $(BUILD_DIR)/uefi/kernel_key.c
 UEFI_AA64_OBJS := $(patsubst %,$(BUILD_DIR)/uefi/%.o,$(UEFI_AA64_SRCS)) $(UEFI_KEY_SRC:.c=.o)
-UEFI_KERNEL    := $(UEFI_ESP)/OS001/KERNEL.ELF
-UEFI_KERNEL_SIG := $(UEFI_ESP)/OS001/KERNEL.SIG
+UEFI_KERNEL    := $(UEFI_ESP)/WYRM/KERNEL.ELF
+UEFI_KERNEL_SIG := $(UEFI_ESP)/WYRM/KERNEL.SIG
 # -mgeneral-regs-only: the loader must not depend on FP/SIMD state; -fshort-wchar: UEFI
 # strings are 16-bit.
 UEFI_AA64_CFLAGS := -target aarch64-unknown-windows -std=c17 -ffreestanding -fno-builtin \
@@ -340,14 +340,14 @@ uefi-run: uefi
 # Makefile changes, as the file list lives here.
 ifeq ($(BOARD),virt)
 IMAGE_MIB := 64
-IMAGE	  := $(BUILD_DIR)/os001-arm64.img
+IMAGE	  := $(BUILD_DIR)/wyrm-arm64.img
 
 image: $(IMAGE)
 
 $(IMAGE): $(MKDISK) $(UEFI_AA64) $(UEFI_KERNEL) $(UEFI_KERNEL_SIG) $(USER_BINS) Makefile
 	$(call echo_cmd,MKDISK,$@)
 	$(Q)$(MKDISK) $@ $(IMAGE_MIB) EFI/BOOT/BOOTAA64.EFI=$(UEFI_AA64) \
-		OS001/KERNEL.ELF=$(UEFI_KERNEL) OS001/KERNEL.SIG=$(UEFI_KERNEL_SIG) \
+		WYRM/KERNEL.ELF=$(UEFI_KERNEL) WYRM/KERNEL.SIG=$(UEFI_KERNEL_SIG) \
 		$(foreach b,$(USER_BINS),$(notdir $(b))=$(b))
 else
 image:
@@ -384,16 +384,16 @@ distclean:
 	$(Q)rm -rf build
 
 help:
-	@echo "OS-001 build"
+	@echo "Wyrm OS build"
 	@echo ""
 	@echo "Targets:"
-	@echo "  all           Build build/<board>/os001.elf, kernel8.img (and qemu.dtb if the board has one)"
+	@echo "  all           Build build/<board>/wyrm.elf, kernel8.img (and qemu.dtb if the board has one)"
 	@echo "  run           Build and boot in QEMU"
 	@echo "  uefi          BOARD=virt: the AArch64 UEFI loader (BOOTAA64.EFI); uefi-run boots it"
 	@echo "  debug         Boot in QEMU halted, waiting for GDB on :1234"
-	@echo "  image         BOARD=pc: bootable disk image build/pc/os001-pc.img (USB stick) and"
-	@echo "                os001-pc.vmdk (VMware); see board/pc/README.md"
-	@echo "                BOARD=virt: build/virt/os001-arm64.img, booted by AArch64 UEFI"
+	@echo "  image         BOARD=pc: bootable disk image build/pc/wyrm-pc.img (USB stick) and"
+	@echo "                wyrm-pc.vmdk (VMware); see board/pc/README.md"
+	@echo "                BOARD=virt: build/virt/wyrm-arm64.img, booted by AArch64 UEFI"
 	@echo "  test          Run every tests/*.sh"
 	@echo "  format        Format C sources and headers with clang-format"
 	@echo "  check-format  Fail if any C source or header is not formatted"

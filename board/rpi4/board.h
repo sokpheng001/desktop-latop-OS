@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-25
  * Authors: kwan, oda, sokpheng001
  *
@@ -7,8 +7,8 @@
  * the firmware uses by default (BCM2711 ARM Peripherals, chapter 1).
  */
 
-#ifndef OS001_BOARD_H
-#define OS001_BOARD_H
+#ifndef WYRM_BOARD_H
+#define WYRM_BOARD_H
 
 #define BOARD_NAME "raspberry-pi-4"
 
@@ -57,4 +57,4 @@
 #define BOARD_SCREEN_WIDTH  1024u
 #define BOARD_SCREEN_HEIGHT 768u
 
-#endif /* OS001_BOARD_H */
+#endif /* WYRM_BOARD_H */

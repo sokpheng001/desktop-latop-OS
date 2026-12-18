@@ -1,13 +1,13 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-02
  * Authors: kwan, oda, sokpheng001
  *
  * Physical memory setup on x86_64 PCs (arch/x86_64/mem.c).
  */
 
-#ifndef OS001_ARCH_X86_64_MEM_H
-#define OS001_ARCH_X86_64_MEM_H
+#ifndef WYRM_ARCH_X86_64_MEM_H
+#define WYRM_ARCH_X86_64_MEM_H
 
 #include "boot_info.h"
 
@@ -43,4 +43,4 @@ u64 x86_mmu_kernel_root(void);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_ARCH_X86_64_MEM_H */
+#endif /* WYRM_ARCH_X86_64_MEM_H */

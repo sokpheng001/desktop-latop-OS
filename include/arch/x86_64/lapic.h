@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-02
  * Authors: kwan, oda, sokpheng001
  *
@@ -7,8 +7,8 @@
  * sent to itself (arch/x86_64/lapic.c).
  */
 
-#ifndef OS001_ARCH_X86_64_LAPIC_H
-#define OS001_ARCH_X86_64_LAPIC_H
+#ifndef WYRM_ARCH_X86_64_LAPIC_H
+#define WYRM_ARCH_X86_64_LAPIC_H
 
 #include "types.h"
 
@@ -48,4 +48,4 @@ u32 lapic_version(void);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_ARCH_X86_64_LAPIC_H */
+#endif /* WYRM_ARCH_X86_64_LAPIC_H */

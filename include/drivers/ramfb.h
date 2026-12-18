@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-01
  * Authors: kwan, oda, sokpheng001
  *
@@ -7,8 +7,8 @@
  * its address and mode to the fw_cfg file "etc/ramfb" (QEMU -device ramfb).
  */
 
-#ifndef OS001_DRIVERS_RAMFB_H
-#define OS001_DRIVERS_RAMFB_H
+#ifndef WYRM_DRIVERS_RAMFB_H
+#define WYRM_DRIVERS_RAMFB_H
 
 #include "drivers/fw_cfg.h"
 #include "fb.h"
@@ -25,4 +25,4 @@ bool ramfb_init(struct fw_cfg *fw, u32 width, u32 height, struct fb *out);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_DRIVERS_RAMFB_H */
+#endif /* WYRM_DRIVERS_RAMFB_H */

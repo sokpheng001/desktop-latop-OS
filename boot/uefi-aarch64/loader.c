@@ -1,13 +1,13 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-10
  * Authors: kwan, oda, sokpheng001
  *
- * The OS-001 UEFI loader for AArch64 (\EFI\BOOT\BOOTAA64.EFI). It reports itself, the
+ * The Wyrm OS UEFI loader for AArch64 (\EFI\BOOT\BOOTAA64.EFI). It reports itself, the
  * UEFI version and firmware, the free memory in the firmware's memory map, and where the
  * firmware's ACPI and device tree tables are (UEFI 2.10, 4.6), on the firmware's text
  * console, which UEFI firmware for ARM machines sends to the serial port. Then it reads
- * \OS001\KERNEL.ELF, checks its signature \OS001\KERNEL.SIG and places its segments at
+ * \WYRM\KERNEL.ELF, checks its signature \WYRM\KERNEL.SIG and places its segments at
  * their physical addresses (kload.c, shared with the PC's loader). Given a device tree by
  * the firmware, it leaves the firmware (ExitBootServices), turns the MMU and caches off
  * and starts the kernel at the EL the firmware ran it in, as the arm64 boot protocol the
@@ -187,7 +187,7 @@ efi_status efi_main(efi_handle image, struct efi_system_table *st)
 	 * (7.5, SetWatchdogTimer). */
 	st->boot_services->set_watchdog_timer(0, 0, 0, NULL);
 
-	puts_console("\n" OS001_NAME " UEFI loader " OS001_VERSION " (AArch64)\n");
+	puts_console("\n" WYRM_NAME " UEFI loader " WYRM_VERSION " (AArch64)\n");
 	puts_console("UEFI:   ");
 	loader_put_dec(st->hdr.revision >> 16);
 	puts_console(".");

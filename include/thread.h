@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-26
  * Authors: kwan, oda, sokpheng001
  *
@@ -8,8 +8,8 @@
  * THREAD_SLICE_TICKS timer ticks runs out, then the next ready thread runs.
  */
 
-#ifndef OS001_THREAD_H
-#define OS001_THREAD_H
+#ifndef WYRM_THREAD_H
+#define WYRM_THREAD_H
 
 #include "compiler.h"
 #include "types.h"
@@ -95,4 +95,4 @@ usize thread_count(void);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_THREAD_H */
+#endif /* WYRM_THREAD_H */

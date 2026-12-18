@@ -1,12 +1,12 @@
 <!--
-  Project: OS-001
+  Project: Wyrm OS
   Date: 2026-11-25
   Authors: kwan, oda, sokpheng001
 -->
 
-# OS-001 — Hardware Targets
+# Wyrm OS — Hardware Targets
 
-OS-001 is a **desktop/laptop** OS (not mobile). One codebase builds a separate kernel per platform.
+Wyrm OS is a **desktop/laptop** OS (not mobile). One codebase builds a separate kernel per platform.
 
 ## Target platforms
 
@@ -23,7 +23,7 @@ No legacy BIOS. Pi firmware or UEFI only.
 
 ## Virtual machines on Apple Silicon Macs
 
-What each virtual machine gives an ARM guest, what OS-001 uses of it, and the boot run
+What each virtual machine gives an ARM guest, what Wyrm OS uses of it, and the boot run
 that stands in for it. None of these has been checked on a real Mac yet (roadmap
 Phase 9, part 6).
 
@@ -35,12 +35,12 @@ Phase 9, part 6).
 
 Notes:
 - Parallels gives Linux ARM guests a virtio GPU ([Parallels KB 128518](https://kb.parallels.com/en/128518)).
-  OS-001 draws on the firmware's screen (GOP) and needs no GPU driver.
+  Wyrm OS draws on the firmware's screen (GOP) and needs no GPU driver.
 - QEMU's AArch64 firmware (edk2) has no SATA driver, so `virt-uefisata` starts the loader
   from a second disk; the kernel then finds the image's GPT partition on the SATA disk.
   Parallels' own firmware is expected to boot from SATA directly.
 - A Parallels forum report says ARM guests see processor features in the ID registers
-  that the processor lacks (SVE2). OS-001 does not use SVE.
+  that the processor lacks (SVE2). Wyrm OS does not use SVE.
 
 ## Minimum requirements
 

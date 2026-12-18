@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-09
  * Authors: kwan, oda, sokpheng001
  *
@@ -7,8 +7,8 @@
  * testers say which virtual machine they ran in.
  */
 
-#ifndef OS001_LIB_HYPERVISOR_H
-#define OS001_LIB_HYPERVISOR_H
+#ifndef WYRM_LIB_HYPERVISOR_H
+#define WYRM_LIB_HYPERVISOR_H
 
 #include "types.h"
 
@@ -23,4 +23,4 @@
  */
 const char *hypervisor_name(const u8 sig[HYPERVISOR_SIG_LEN], char out[HYPERVISOR_SIG_LEN + 1]);
 
-#endif /* OS001_LIB_HYPERVISOR_H */
+#endif /* WYRM_LIB_HYPERVISOR_H */

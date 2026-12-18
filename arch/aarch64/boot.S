@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-25
  * Authors: kwan, oda, sokpheng001
  *
@@ -40,7 +40,7 @@ _start:
 
 boot_entry:
 	/*
-	 * x1 is 0 under the arm64 boot protocol; OS-001's AArch64 UEFI loader passes its
+	 * x1 is 0 under the arm64 boot protocol; Wyrm OS's AArch64 UEFI loader passes its
 	 * struct boot_info there (include/boot_info.h). Keep it before x1 is reused.
 	 */
 	mov	x20, x1

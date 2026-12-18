@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-11
  * Authors: kwan, oda, sokpheng001
  *
@@ -57,7 +57,7 @@ static void table(unsigned char *t, const char *sig, unsigned len)
 	memcpy(t, sig, 4);
 	put32(t + 4, len);
 	t[8] = 1;
-	memcpy(t + 10, "OS001 ", 6);
+	memcpy(t + 10, "WYRMOS", 6);
 	t[9] = fix(t, len);
 }
 
@@ -77,7 +77,7 @@ static void build(int xsdt)
 
 	memset(rsdp, 0, sizeof(rsdp));
 	memcpy(rsdp, "RSD PTR ", 8);
-	memcpy(rsdp + 9, "OS001\x01", 6);
+	memcpy(rsdp + 9, "WYRMO\x01", 6);
 	rsdp[15] = xsdt ? 2 : 0;
 	if (xsdt) {
 		put32(rsdp + 20, 36);
@@ -132,7 +132,7 @@ int main(void)
 	build(1);
 	CHECK(acpi_root_init((u64)(uptr)rsdp, NULL, &r, &why), "good XSDT accepted");
 	CHECK(r.revision == 2 && r.xsdt && r.count == 2, "XSDT: revision 2, 2 entries");
-	CHECK(strcmp(r.oem_id, "OS001?") == 0, "OEM ID printable");
+	CHECK(strcmp(r.oem_id, "WYRMO?") == 0, "OEM ID printable");
 	CHECK(acpi_find(&r, "APIC", 44) == (const void *)apic, "APIC found");
 	CHECK(acpi_find(&r, "SPCR", 80) == (const void *)spcr, "SPCR found");
 	CHECK(acpi_find(&r, "SPCR", 81) == NULL, "too short a table not found");

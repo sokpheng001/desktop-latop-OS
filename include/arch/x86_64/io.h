@@ -1,13 +1,13 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-01
  * Authors: kwan, oda, sokpheng001
  *
  * x86 port I/O: the IN and OUT instructions (Intel SDM, Volume 2).
  */
 
-#ifndef OS001_ARCH_X86_64_IO_H
-#define OS001_ARCH_X86_64_IO_H
+#ifndef WYRM_ARCH_X86_64_IO_H
+#define WYRM_ARCH_X86_64_IO_H
 
 #include "types.h"
 
@@ -41,4 +41,4 @@ static inline u16 inw(u16 port)
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_ARCH_X86_64_IO_H */
+#endif /* WYRM_ARCH_X86_64_IO_H */

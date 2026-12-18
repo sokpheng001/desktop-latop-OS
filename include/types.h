@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-25
  * Authors: kwan, oda, sokpheng001
  *
@@ -7,8 +7,8 @@
  * Built on compiler-provided type macros so no libc headers are needed.
  */
 
-#ifndef OS001_TYPES_H
-#define OS001_TYPES_H
+#ifndef WYRM_TYPES_H
+#define WYRM_TYPES_H
 
 #ifndef __ASSEMBLY__
 
@@ -45,4 +45,4 @@ _Static_assert(sizeof(uptr) == sizeof(void *), "uptr must hold a pointer");
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_TYPES_H */
+#endif /* WYRM_TYPES_H */

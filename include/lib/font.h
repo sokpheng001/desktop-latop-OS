@@ -1,13 +1,13 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-01
  * Authors: kwan, oda, sokpheng001
  *
- * The OS-001 bitmap font: our own 5x8 pixel glyphs for printable ASCII.
+ * The Wyrm OS bitmap font: our own 5x8 pixel glyphs for printable ASCII.
  */
 
-#ifndef OS001_LIB_FONT_H
-#define OS001_LIB_FONT_H
+#ifndef WYRM_LIB_FONT_H
+#define WYRM_LIB_FONT_H
 
 #include "types.h"
 
@@ -27,4 +27,4 @@ bool font_pixel(char c, u32 x, u32 y);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_LIB_FONT_H */
+#endif /* WYRM_LIB_FONT_H */

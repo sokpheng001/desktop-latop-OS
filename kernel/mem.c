@@ -1,11 +1,11 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-25
  * Authors: kwan, oda, sokpheng001
  *
  * Physical memory discovery: RAM ranges from the Device Tree the loader passes,
  * then the page allocator over that RAM minus everything already in use. Started by
- * OS-001's UEFI loader, only the RAM the UEFI memory map calls usable is handed out.
+ * Wyrm OS's UEFI loader, only the RAM the UEFI memory map calls usable is handed out.
  */
 
 #include "boot_info.h"

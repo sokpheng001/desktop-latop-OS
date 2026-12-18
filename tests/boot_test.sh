@@ -1,5 +1,5 @@
 #!/bin/sh
-# Project: OS-001
+# Project: Wyrm OS
 # Date: 2026-11-25
 # Authors: kwan, oda, sokpheng001
 #
@@ -39,7 +39,7 @@
 #          are refused, a destroyed key is dead, one program holds at most 8 keys,
 #          and the keys a program still holds are wiped when it ends (rpi4: no keys
 #          yet, the random generator is not strong)
-#   pc     (board) x86_64 PC: OVMF firmware must start the OS-001 UEFI loader, which must
+#   pc     (board) x86_64 PC: OVMF firmware must start the Wyrm OS UEFI loader, which must
 #          check the kernel's signature (KERNEL.SIG, SLH-DSA, made by the build),
 #          load the kernel, leave the firmware and start it; the kernel must report the
 #          memory map and screen it was handed, on COM1, after loading its own GDT and
@@ -104,7 +104,7 @@
 #   image  (pc only) the normal kernel booted from the GPT disk image (make BOARD=pc
 #          image) instead of the folder; the image must be unchanged afterwards
 #   vhd    (pc only) the same from the fixed-size VHD made for VirtualBox
-#          (os001-pc.vhd), read through QEMU's VHD driver; it must be unchanged too
+#          (wyrm-pc.vhd), read through QEMU's VHD driver; it must be unchanged too
 #   guard  self-test kernel (pc only): a push into the unmapped page below the boot
 #          stack must fault there and end in a double fault
 #   ioapic self-test kernel (pc only): a device interrupt (the 8254 on ISA IRQ 0) must
@@ -174,11 +174,11 @@ UEFI_FW_AA64=${UEFI_FW_AA64:-$(for f in /opt/homebrew/share/qemu/edk2-aarch64-co
     /usr/share/AAVMF/AAVMF_CODE.fd; do [ -f "$f" ] && echo "$f" && break; done)}
 
 # What the keyboard run types: capitals and shifted symbols exercise Shift.
-KEYS_TEXT='Hello, OS-001! a+b=(c) "ok"? [x]_y'
+KEYS_TEXT='Hello, Wyrm OS! a+b=(c) "ok"? [x]_y'
 
 # The shell's prompt (include/shell.h), and the commands the shell run types ("\b" is
 # Backspace: "echo Hi theX\bre" must print "Hi there").
-SHELL_PROMPT="os-001> "
+SHELL_PROMPT="wyrm> "
 SHELL_INPUT='version\nls\ncat HELLO.TXT\ncat CONTROL.TXT\nrun HELLO.BIN 41\necho Hi theX\bre\nbogus\n'
 
 # Screen mode of both boards (board/*/board.h), the console's character cell height and
@@ -188,8 +188,8 @@ SCREEN_H=768
 CELL_H=20
 CELL_W=12 # FBCON_CELL_W: (FONT_WIDTH + 1) * FBCON_SCALE
 CONSOLE_BG=000030
-BANNER="$(sed -n 's/^#define OS001_NAME *"\(.*\)"/\1/p' include/version.h) $(sed -n \
-    's/^#define OS001_VERSION *"\(.*\)"/\1/p' include/version.h)"
+BANNER="$(sed -n 's/^#define WYRM_NAME *"\(.*\)"/\1/p' include/version.h) $(sed -n \
+    's/^#define WYRM_VERSION *"\(.*\)"/\1/p' include/version.h)"
 
 mkdir -p "$LOG_DIR"
 status=0
@@ -232,10 +232,10 @@ common_expect() {
     # firmware and starts it; the kernel reports what it was handed. (OVMF's vendor string
     # varies: "EDK II" from Homebrew, "Debian distribution of EDK II".)
     if [ "$1" = pc ]; then
-        printf '%s\n' "$(sed -n 's/^#define OS001_NAME *"\(.*\)"/\1/p' include/version.h) UEFI loader" \
+        printf '%s\n' "$(sed -n 's/^#define WYRM_NAME *"\(.*\)"/\1/p' include/version.h) UEFI loader" \
             "UEFI:   2." ", firmware " "EDK II" \
             "Loader: kernel signature OK (SLH-DSA-SHAKE-256s, key " \
-            'Loader: kernel \OS001\KERNEL.ELF, ' \
+            'Loader: kernel \WYRM\KERNEL.ELF, ' \
             ", entry 0x0000000000200000" "Loader: left UEFI, starting the kernel" "$BANNER" \
             "Board:  pc (x86_64, UEFI)" "CPU:    own GDT, TSS and IDT loaded" \
             "$PC_VM_LINE" \
@@ -252,19 +252,19 @@ common_expect() {
             "PCI:    00:00.0 8086:29c0 host bridge, needs no driver" \
             "PCI:    00:1f.3 8086:2930 SMBus, no driver" " devices without a working driver" \
             "Disk:   ahci1: \"QEMU HARDDISK\", 64 MiB, read-only" \
-            "FS:     FAT32 volume \"OS-001 TEST\" on ahci1" \
-            "Hello from OS-001 on x86_64!"
+            "FS:     FAT32 volume \"WYRMOS TEST\" on ahci1" \
+            "Hello from Wyrm OS on x86_64!"
         return
     fi
     printf '%s\n' "Board:  $(board_name "$1")" "EL:     1" "$(board_ram "$1")" \
-        "$(board_pages "$1")" "MMU:    on, caches on" "Hello from OS-001!" \
+        "$(board_pages "$1")" "MMU:    on, caches on" "Hello from Wyrm OS!" \
         "Timer:  100 Hz tick" " ms, ticking"
     case "$1" in
     virt) printf '%s\n' "Disk:   virtio block device at 0x" "131072 sectors (65536 KiB)" \
-        "virtio: 32 slots, 2 in use" "Keys:   QEMU Virtio Keyboard at 0x" 'FS:     FAT32 volume "OS-001 TEST" on vda' \
+        "virtio: 32 slots, 2 in use" "Keys:   QEMU Virtio Keyboard at 0x" 'FS:     FAT32 volume "WYRMOS TEST" on vda' \
         "Screen: 1024x768 ramfb, 32-bit pixels at 0x" "Console: 85x38 characters on the screen" ;;
     rpi4) printf '%s\n' "Disk:   SD card (SDSC) at 0x" "131072 sectors (65536 KiB)" \
-        'FS:     FAT32 volume "OS-001 TEST" on sd0' \
+        'FS:     FAT32 volume "WYRMOS TEST" on sd0' \
         "Screen: 1024x768 firmware framebuffer, 32-bit pixels at 0x" \
         "Console: 85x38 characters on the screen" ;;
     esac
@@ -272,6 +272,11 @@ common_expect() {
 
 # "NAME SIZE bytes adler32 SUM" for a file in tests/disk/, as the FAT32 self-test prints
 # it after reading the file from the disk: Adler-32 from RFC 1950, section 8.2.
+# The shell's ls line for a file on the test disk: its size, right-aligned in 8 columns.
+ls_line() {
+    printf '%8d  %s' "$(wc -c < "tests/disk/$1")" "$1"
+}
+
 disk_file() {
     sum=$(od -An -v -tu1 "tests/disk/$1" |
         awk 'BEGIN { a = 1; b = 0 }
@@ -421,7 +426,7 @@ for run in $RUNS; do
                 "Random: 256 bits from virtio-rng at 00:04.0, keys allowed" \
                 "PCI:    00:04.0 1af4:1005 other, driver virtio-rng" \
                 "PCI:    01:00.0 1af4:1042 storage, driver virtio-blk" \
-                'FS:     FAT32 volume "OS-001 TEST" on vda' \
+                'FS:     FAT32 volume "WYRMOS TEST" on vda' \
                 "$(first_program_expect virt)") # last: the run waits for it
             forbid="(MCFG)"
         else
@@ -478,9 +483,9 @@ for run in $RUNS; do
             ", 8 ports, 64 slots; 2 of 2 devices set up" \
             ", class 00/00/00, storage" \
             "\"QEMU QEMU HARDDISK\", 64 MiB in 512-byte blocks, removable, read-only" \
-            "FS:     FAT32 volume \"OS-001 TEST\" on usb0" \
+            "FS:     FAT32 volume \"WYRMOS TEST\" on usb0" \
             "Part:   usb1: GPT with 1 partition" \
-            "FS:     FAT32 volume \"OS-001 BOOT\" on usb1p1" \
+            "FS:     FAT32 volume \"WYRM OS\" on usb1p1" \
             "Self-test: USB usb0 reads OK, bad requests and writes refused" \
             "Self-test: USB usb1 reads OK, bad requests and writes refused" \
             "Self-test: AHCI disk OK")
@@ -508,13 +513,13 @@ for run in $RUNS; do
               -drive if=none,id=stick,format=raw,file=$stick_img
               -device usb-storage,bus=xhci.0,drive=stick,removable=on
               -drive if=none,format=raw,file=$nvme_img,id=nvm0
-              -device nvme,serial=OS001TEST,drive=nvm0"
+              -device nvme,serial=WYRMTEST,drive=nvm0"
         expect=$(printf '%s\n' "$expect" "Loader: booted from GPT partition" \
-            "FS:     FAT32 volume \"OS-001 TEST\" on ahci1" \
-            "FS:     FAT32 volume \"OS-001 BOOT\" on nvme0p1" \
+            "FS:     FAT32 volume \"WYRMOS TEST\" on ahci1" \
+            "FS:     FAT32 volume \"WYRM OS\" on nvme0p1" \
             "Part:   usb0: GPT with 1 partition" \
-            "FS:     FAT32 volume \"OS-001 BOOT\" on usb0p1" \
-            "Boot:   volume \"OS-001 BOOT\" on usb0p1, the partition the loader was read from" \
+            "FS:     FAT32 volume \"WYRM OS\" on usb0p1" \
+            "Boot:   volume \"WYRM OS\" on usb0p1, the partition the loader was read from" \
             "Exec:   starting HELLO.BIN from usb0p1" "$HELLO_BIN_LINE" \
             "Shell:  type help for the commands" "$SHELL_PROMPT")
         ;;
@@ -546,8 +551,8 @@ for run in $RUNS; do
         expect=$(printf '%s\n' "$expect" "1af4:1042 storage, driver virtio-blk" "1af4:1001 storage, driver virtio-blk" \
             "Disk:   vblk0: virtio at 00:02.0, 64 MiB, read-only" \
             "Disk:   vblk1: virtio at 00:03.0, 3145728 MiB, read-only" \
-            "FS:     FAT32 volume \"OS-001 TEST\" on vblk0" \
-            "FS:     FAT32 volume \"OS-001 TEST\" on vblk1" \
+            "FS:     FAT32 volume \"WYRMOS TEST\" on vblk0" \
+            "FS:     FAT32 volume \"WYRMOS TEST\" on vblk1" \
             "Self-test: virtio vblk0 reads OK, bad requests and writes refused" \
             "Self-test: virtio vblk1 reads OK, bad requests and writes refused" \
             "Self-test: AHCI disk OK")
@@ -593,7 +598,7 @@ for run in $RUNS; do
             'Disk:   usb0: "QEMU QEMU HARDDISK", 64 MiB in 512-byte blocks, read-only' \
             "USB:    port 5, high speed: 0627:0001, keyboard" \
             "PCI:    00:01.0 1b36:000d USB, driver xhci, as ACPI" \
-            'FS:     FAT32 volume "OS-001 TEST" on usb0') # last: the run waits for it
+            'FS:     FAT32 volume "WYRMOS TEST" on usb0') # last: the run waits for it
         ;;
     vconsole)
         # virt only: a virtio console over PCI, as Apple's Virtualization framework
@@ -639,7 +644,7 @@ for run in $RUNS; do
                 "USB:    port 3, super speed: 46f4:0001, storage" \
                 "USB:    port 5, high speed: 0627:0001, keyboard" \
                 "USB:    port 6, high speed: 0627:0001, tablet" \
-                'FS:     FAT32 volume "OS-001 TEST" on usb0' \
+                'FS:     FAT32 volume "WYRMOS TEST" on usb0' \
                 "Self-test: pointer ready at 512,384" \
                 "Self-test: pointer press 1 at 511,383, buttons 1" \
                 "Self-test: pointer press 2 at 0,767, buttons 2" "Self-test: pointer done")
@@ -671,7 +676,7 @@ for run in $RUNS; do
         expect=$(printf '%s\n' "$expect" "virtio: 32 slots, 0 in use" \
             'Disk:   ahci0: "QEMU HARDDISK", 64 MiB, read-only' \
             "PCI:    00:01.0 8086:2922 SATA (AHCI), driver ahci" \
-            'FS:     FAT32 volume "OS-001 TEST" on ahci0' \
+            'FS:     FAT32 volume "WYRMOS TEST" on ahci0' \
             "Exec:   starting HELLO.BIN from ahci0" "$HELLO_BIN_LINE" \
             "Shell:  type help for the commands" "$SHELL_PROMPT") # last: waited for
         ;;
@@ -697,7 +702,7 @@ for run in $RUNS; do
                 'Disk:   usb0: "QEMU QEMU HARDDISK", 64 MiB in 512-byte blocks, read-only' \
                 "USB:    port 5, high speed: 0627:0001, keyboard" \
                 "PCI:    00:01.0 1b36:000d USB, driver xhci" \
-                'FS:     FAT32 volume "OS-001 TEST" on usb0' \
+                'FS:     FAT32 volume "WYRMOS TEST" on usb0' \
                 "Self-test: keyboard ready" "Self-test: keyboard got \"$KEYS_TEXT\" (0 dropped)")
         else
         # pc: the keyboard self-test kernel on a PC without PS/2 (QEMU's i8042=off)
@@ -746,7 +751,7 @@ for run in $RUNS; do
             # virt: started without firmware, the test disk on an NVMe SSD as the only
             # disk: the kernel must place its BAR, take it over, mount it and start
             # HELLO.BIN from it.
-            virt_pci_direct="-device nvme,serial=OS001TEST,drive=disk0"
+            virt_pci_direct="-device nvme,serial=WYRMTEST,drive=disk0"
             expect=$(printf '%s\n' "$expect" | grep -vF -e "virtio: 32 slots" \
                 -e "Keys:   QEMU" -e "Disk:   virtio block device at 0x" \
                 -e "131072 sectors (65536 KiB)" -e " on vda")
@@ -755,7 +760,7 @@ for run in $RUNS; do
                 "PCI:    2 devices, configuration space at 0x0000004010000000, buses 0-255" \
                 'Disk:   nvme0: "QEMU NVMe Ctrl", 64 MiB in namespace 1, 512-byte sectors, read-only' \
                 "PCI:    00:01.0 1b36:0010 NVMe, driver nvme" \
-                'FS:     FAT32 volume "OS-001 TEST" on nvme0' \
+                'FS:     FAT32 volume "WYRMOS TEST" on nvme0' \
                 "Exec:   starting HELLO.BIN from nvme0" "$HELLO_BIN_LINE" \
                 "Shell:  type help for the commands" "$SHELL_PROMPT") # last: waited for
         else
@@ -779,11 +784,11 @@ for run in $RUNS; do
         pc_firmware="-drive if=pflash,format=raw,readonly=on,file=${OVMF_PAIR%%:*}
               -drive if=pflash,format=raw,file=$LOG_DIR/vars-$run.fd"
         pc_extra="-drive if=none,format=raw,file=$nvme_img,id=nvm0
-              -device nvme,serial=OS001TEST,drive=nvm0"
+              -device nvme,serial=WYRMTEST,drive=nvm0"
         expect=$(printf '%s\n' "$expect" "1b36:0010 NVMe, driver nvme" \
             "Disk:   nvme0: \"QEMU NVMe Ctrl\", 64 MiB in namespace 1, 512-byte sectors, read-only" \
             "Part:   nvme0: GPT with 1 partition" \
-            "FS:     FAT32 volume \"OS-001 BOOT\" on nvme0p1" \
+            "FS:     FAT32 volume \"WYRM OS\" on nvme0p1" \
             "Self-test: NVMe nvme0 reads OK, bad requests and writes refused")
         fi
         ;;
@@ -794,9 +799,9 @@ for run in $RUNS; do
         # VHD ("vpc") driver, which must find the footer and give the full 64 MiB (the
         # backup GPT is in the last sector).
         make_args="$make_args all image"
-        pc_boot="$build_dir/os001-pc.img"
+        pc_boot="$build_dir/wyrm-pc.img"
         if [ "$variant" = vhd ]; then
-            pc_boot="$build_dir/os001-pc.vhd"
+            pc_boot="$build_dir/wyrm-pc.vhd"
             pc_boot_fmt=vpc
         fi
         if [ -z "$OVMF_PAIR" ]; then
@@ -811,8 +816,8 @@ for run in $RUNS; do
         # The kernel must find the EFI system partition through the GPT, mount it and
         # start HELLO.BIN from it.
         expect=$(printf '%s\n' "$expect" "Part:   ahci0: GPT with 1 partition" \
-            "FS:     FAT32 volume \"OS-001 BOOT\" on ahci0p1" \
-            "Boot:   volume \"OS-001 BOOT\" on ahci0p1, the partition the loader was read from" \
+            "FS:     FAT32 volume \"WYRM OS\" on ahci0p1" \
+            "Boot:   volume \"WYRM OS\" on ahci0p1, the partition the loader was read from" \
             "Exec:   starting HELLO.BIN from ahci0p1" "$HELLO_BIN_LINE" \
             "Shell:  type help for the commands" "$SHELL_PROMPT")
         ;;
@@ -833,7 +838,7 @@ for run in $RUNS; do
         if [ "$variant" = uefiimage ] || [ "$variant" = uefiboot ] ||
             [ "$variant" = uefihvf ] || [ "$variant" = uefisata ]; then
             make_args="$make_args image"
-            uefi_drive="build/virt/os001-arm64.img"
+            uefi_drive="build/virt/wyrm-arm64.img"
         fi
         boots=0
         if [ -z "$UEFI_FW_AA64" ]; then
@@ -854,20 +859,20 @@ for run in $RUNS; do
             gicline="GIC:    v3, distributor at 0x0000000008000000, redistributors at 0x00000000080a0000, 1 CPU (MADT)"
         fi
         expect=$(printf '%s\n' \
-            "$(sed -n 's/^#define OS001_NAME *"\(.*\)"/\1/p' include/version.h) UEFI loader" \
+            "$(sed -n 's/^#define WYRM_NAME *"\(.*\)"/\1/p' include/version.h) UEFI loader" \
             "(AArch64)" "UEFI:   2." ", firmware " "EDK II" \
             " MiB free in the firmware's memory map" "$tables" "$screen")
         if [ "$variant" = uefibad ]; then
             # A copy of the ESP folder with the kernel changed (made below).
             refused=$LOG_DIR/esp-$run
             uefi_esp=$refused
-            forbid="Loader: kernel \OS001\KERNEL.ELF"
+            forbid="Loader: kernel \WYRM\KERNEL.ELF"
             expect=$(printf '%s\n' "$expect" \
                 "Loader: the kernel's signature is not valid (refusing a changed kernel), halting")
         else
             expect=$(printf '%s\n' "$expect" \
                 "Loader: kernel signature OK (SLH-DSA-SHAKE-256s, key " \
-                'Loader: kernel \OS001\KERNEL.ELF, ' \
+                'Loader: kernel \WYRM\KERNEL.ELF, ' \
                 ", entry 0x0000000040080000")
             if [ "$variant" = uefidt ]; then
                 expect=$(printf '%s\n' "$expect" \
@@ -904,11 +909,11 @@ for run in $RUNS; do
                     "Serial: PL011 at 0x0000000009000000, GSI 33 (SPCR), the console; first written now, the report before it replayed" \
                     "$gicline" \
                     "Screen: 800x600 from UEFI (GOP), 32-bit pixels at 0x" \
-                    "Console: 66x30 characters on the screen" "Hello from OS-001!" \
+                    "Console: 66x30 characters on the screen" "Hello from Wyrm OS!" \
                     "Timer:  100 Hz tick" " ms, ticking" "Timer:  EL1 physical timer on GSI 30, level, active high (GTDT)" \
                     "virtio: 32 slots, 2 in use (DSDT)" "Keys:   QEMU Virtio Keyboard at 0x" \
                     "Disk:   virtio block device at 0x" "131072 sectors (65536 KiB)" \
-                    'FS:     FAT32 volume "OS-001 TEST" on vda' "$(first_program_expect virt)")
+                    'FS:     FAT32 volume "WYRMOS TEST" on vda' "$(first_program_expect virt)")
                 if [ "$variant" = uefipci ] || [ "$variant" = uefiboot ] ||
                     [ "$variant" = uefihvf ] || [ "$variant" = uefisata ]; then
                     # Only PCI devices: the disk and the keyboard as virtio over PCI,
@@ -937,7 +942,7 @@ for run in $RUNS; do
                     # the processor has no random number instruction.
                     virt_image_only=1
                     expect=$(printf '%s\n' "$expect" | grep -vF -e "PCI:    4 devices" \
-                        -e "PCI:    00:04.0" -e 'FS:     FAT32 volume "OS-001 TEST"' \
+                        -e "PCI:    00:04.0" -e 'FS:     FAT32 volume "WYRMOS TEST"' \
                         -e "Exec:   starting" -e "$HELLO_BIN_LINE" -e "Shell:  type help" \
                         -e "$SHELL_PROMPT")
                     expect=$(printf '%s\n' "$expect" \
@@ -945,7 +950,7 @@ for run in $RUNS; do
                         "Random: 256 bits from virtio-rng at 00:03.0, keys allowed" \
                         "PCI:    00:03.0 1af4:1005 other, driver virtio-rng" \
                         "Loader: booted from GPT partition " "Part:   vda: GPT with 1 partition" \
-                        'Boot:   volume "OS-001 BOOT" on vdap1, the partition the loader was read from' \
+                        'Boot:   volume "WYRM OS" on vdap1, the partition the loader was read from' \
                         "Exec:   starting HELLO.BIN from vdap1" "$HELLO_BIN_LINE" \
                         "Shell:  type help for the commands" "$SHELL_PROMPT")
                 fi
@@ -962,7 +967,7 @@ for run in $RUNS; do
                         -e "Disk:   virtio block device" -e "Keys:   virtio keyboard" \
                         -e "131072 sectors (65536 KiB)" \
                         -e "PCI:    00:01.0" -e "PCI:    00:02.0" \
-                        -e 'FS:     FAT32 volume "OS-001 TEST"' -e "Exec:   starting" \
+                        -e 'FS:     FAT32 volume "WYRMOS TEST"' -e "Exec:   starting" \
                         -e "$HELLO_BIN_LINE" -e "Shell:  type help" -e "$SHELL_PROMPT")
                     expect=$(printf '%s\n' "$expect" \
                         "PCI:    5 devices, configuration space at 0x0000004010000000, buses 0-255 (MCFG)" \
@@ -976,7 +981,7 @@ for run in $RUNS; do
                         "PCI:    00:03.0 1af4:1005 other, driver virtio-rng" \
                         "Loader: not booted from a GPT partition" \
                         "Part:   ahci0: GPT with 1 partition" \
-                        'FS:     FAT32 volume "OS-001 BOOT" on ahci0p1' \
+                        'FS:     FAT32 volume "WYRM OS" on ahci0p1' \
                         "Exec:   starting HELLO.BIN from ahci0p1" "$HELLO_BIN_LINE" \
                         "Shell:  type help for the commands" "$SHELL_PROMPT")
                 fi
@@ -998,11 +1003,11 @@ for run in $RUNS; do
         boots=0
         forbid="Loader: left UEFI"
         case "$variant" in
-        nosig) why='Loader: no kernel signature \OS001\KERNEL.SIG (refusing an unsigned kernel), halting' ;;
+        nosig) why='Loader: no kernel signature \WYRM\KERNEL.SIG (refusing an unsigned kernel), halting' ;;
         *) why="Loader: the kernel's signature is not valid (refusing a changed kernel), halting" ;;
         esac
         expect=$(printf '%s\n' \
-            "$(sed -n 's/^#define OS001_NAME *"\(.*\)"/\1/p' include/version.h) UEFI loader" \
+            "$(sed -n 's/^#define WYRM_NAME *"\(.*\)"/\1/p' include/version.h) UEFI loader" \
             "UEFI:   2." "$why")
         ;;
     basecpu)
@@ -1217,8 +1222,8 @@ for run in $RUNS; do
         # (ls also lists HELLO.BIN with its size: added once it is built, below.)
         expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")" \
             "${SHELL_PROMPT}version" "$BANNER" \
-            "     140  CONTROL.TXT" "      99  HELLO.TXT" "    2372  NOTES.TXT" "4 files" \
-            "Hello from the OS-001 test disk!" \
+            "$(ls_line CONTROL.TXT)" "$(ls_line HELLO.TXT)" "$(ls_line NOTES.TXT)" "4 files" \
+            "Hello from the Wyrm OS test disk!" \
             "A file with terminal control bytes: ?[2J? must reach the screen as ?[2J?." \
             "[HELLO.BIN exited with code 42]" "Hi there")
         ;;
@@ -1262,7 +1267,7 @@ for run in $RUNS; do
                 "Self-test: exec OK (HELLO.BIN loaded from ahci1 ran twice, exit code 42)")
         else
         expect=$(printf '%s\n' "$expect" "Self-test: disk OK" \
-            "Self-test: FAT32 OK (volume \"OS-001 TEST\", $(disk_file HELLO.TXT), $(disk_file NOTES.TXT))" \
+            "Self-test: FAT32 OK (volume \"WYRMOS TEST\", $(disk_file HELLO.TXT), $(disk_file NOTES.TXT))" \
             "$HELLO_BIN_LINE" "(hello.bin) denied console" \
             "Self-test: exec OK (HELLO.BIN loaded from $(board_disk "$board") ran twice, exit code 42)")
         fi
@@ -1374,13 +1379,13 @@ for run in $RUNS; do
             # One bit in the middle of the code: the file still parses as an ELF, so
             # only the signature check can catch it.
             $PYTHON -c 'import sys; f = open(sys.argv[1], "r+b"); n = f.seek(0, 2) // 2
-f.seek(n); b = f.read(1); f.seek(n); f.write(bytes([b[0] ^ 1]))' "$refused/OS001/KERNEL.ELF" ;;
-        nosig) rm "$refused/OS001/KERNEL.SIG" ;;
+f.seek(n); b = f.read(1); f.seek(n); f.write(bytes([b[0] ^ 1]))' "$refused/WYRM/KERNEL.ELF" ;;
+        nosig) rm "$refused/WYRM/KERNEL.SIG" ;;
         otherkey)
-            rm -f "$LOG_DIR/other.pub" "$LOG_DIR/other.key" "$refused/OS001/KERNEL.SIG"
+            rm -f "$LOG_DIR/other.pub" "$LOG_DIR/other.key" "$refused/WYRM/KERNEL.SIG"
             build/host/slhsign keygen "$LOG_DIR/other.pub" "$LOG_DIR/other.key" &&
-                build/host/slhsign sign "$LOG_DIR/other.key" "$refused/OS001/KERNEL.ELF" \
-                    "$refused/OS001/KERNEL.SIG" ;;
+                build/host/slhsign sign "$LOG_DIR/other.key" "$refused/WYRM/KERNEL.ELF" \
+                    "$refused/WYRM/KERNEL.SIG" ;;
         esac
     fi
     if [ "$variant" = shell ]; then
@@ -1403,7 +1408,7 @@ f.seek(n); b = f.read(1); f.seek(n); f.write(bytes([b[0] ^ 1]))' "$refused/OS001
     stick_sum=
     if [ "$variant" = usbstick ]; then
         cp "$build_dir/disk.img" "$stick_img"
-        cp "$build_dir/os001-pc.img" "$stick2_img"
+        cp "$build_dir/wyrm-pc.img" "$stick2_img"
         stick_sum=$(cat "$stick_img" "$stick2_img" | head -c 134217728 | cksum)
     elif [ "$variant" = virtio ]; then
         cp "$build_dir/disk.img" "$stick_img"
@@ -1411,14 +1416,14 @@ f.seek(n); b = f.read(1); f.seek(n); f.write(bytes([b[0] ^ 1]))' "$refused/OS001
         $PYTHON -c 'import sys; open(sys.argv[1], "r+b").truncate(3 << 40)' "$stick2_img"
         stick_sum=$(cat "$stick_img" "$stick2_img" | head -c 134217728 | cksum)
     elif [ "$variant" = usbboot ]; then
-        cp "$build_dir/os001-pc.img" "$stick_img"
-        cp "$build_dir/os001-pc.img" "$nvme_img"
+        cp "$build_dir/wyrm-pc.img" "$stick_img"
+        cp "$build_dir/wyrm-pc.img" "$nvme_img"
         $PYTHON tests/set_part_guid.py "$nvme_img" 0123456789abcdef0123456789abcdef
         stick2_img=$nvme_img
         stick_sum=$(cat "$stick_img" "$stick2_img" | head -c 134217728 | cksum)
     fi
     if [ "$variant" = nvme ] && [ "$board" = pc ]; then
-        cp "$build_dir/os001-pc.img" "$nvme_img"
+        cp "$build_dir/wyrm-pc.img" "$nvme_img"
         nvme_sum=$(cksum < "$nvme_img")
     fi
     $qemu_cmd $qemu_args -display none -monitor none -serial "file:$log" \

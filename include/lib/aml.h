@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-09
  * Authors: kwan, oda, sokpheng001
  *
@@ -8,8 +8,8 @@
  * and interrupt of simple memory-mapped devices (their _HID and _CRS).
  */
 
-#ifndef OS001_LIB_AML_H
-#define OS001_LIB_AML_H
+#ifndef WYRM_LIB_AML_H
+#define WYRM_LIB_AML_H
 
 #include "types.h"
 
@@ -65,4 +65,4 @@ int aml_find_pci_windows(const u8 *aml, u32 len, struct aml_window *out, int max
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_LIB_AML_H */
+#endif /* WYRM_LIB_AML_H */

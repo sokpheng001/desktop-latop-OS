@@ -1,13 +1,13 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-27
  * Authors: kwan, oda, sokpheng001
  *
  * SD Host Controller (SDHCI) driver with one SD card, polled (no DMA, no interrupts).
  */
 
-#ifndef OS001_DRIVERS_SDHCI_H
-#define OS001_DRIVERS_SDHCI_H
+#ifndef WYRM_DRIVERS_SDHCI_H
+#define WYRM_DRIVERS_SDHCI_H
 
 #include "types.h"
 
@@ -41,4 +41,4 @@ int sdhci_rw(struct sdhci *host, u64 block, void *buf, u32 count, bool write);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_DRIVERS_SDHCI_H */
+#endif /* WYRM_DRIVERS_SDHCI_H */

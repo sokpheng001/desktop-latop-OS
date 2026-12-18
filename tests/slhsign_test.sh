@@ -1,5 +1,5 @@
 #!/bin/sh
-# Project: OS-001
+# Project: Wyrm OS
 # Date: 2026-12-09
 # Authors: kwan, oda, sokpheng001
 #
@@ -45,7 +45,7 @@ if "$S" keygen "$WORK/c.pub" "$WORK/a.key" 2>/dev/null; then
 fi
 cmp -s "$WORK/a.key" "$WORK/a.key.orig" || bad "an existing secret key was changed"
 
-printf 'OS-001 test kernel\n' > "$WORK/kernel"
+printf 'Wyrm OS test kernel\n' > "$WORK/kernel"
 head -c 5000 /dev/urandom >> "$WORK/kernel"
 "$S" sign "$WORK/a.key" "$WORK/kernel" "$WORK/kernel.sig"
 "$S" sign "$WORK/a.key" "$WORK/kernel" "$WORK/kernel2.sig"

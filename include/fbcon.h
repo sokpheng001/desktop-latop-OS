@@ -1,14 +1,14 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-01
  * Authors: kwan, oda, sokpheng001
  *
- * Text console on a framebuffer: a grid of character cells drawn with the OS-001 font
+ * Text console on a framebuffer: a grid of character cells drawn with the Wyrm OS font
  * (lib/font.h), with line wrap and scrolling.
  */
 
-#ifndef OS001_FBCON_H
-#define OS001_FBCON_H
+#ifndef WYRM_FBCON_H
+#define WYRM_FBCON_H
 
 #include "fb.h"
 #include "lib/font.h"
@@ -55,4 +55,4 @@ void fbcon_putc(struct fbcon *con, char c);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_FBCON_H */
+#endif /* WYRM_FBCON_H */

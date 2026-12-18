@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-03
  * Authors: kwan, oda, sokpheng001
  *
@@ -7,8 +7,8 @@
  * device of its own, a window onto its disk that cannot reach outside the partition.
  */
 
-#ifndef OS001_GPT_H
-#define OS001_GPT_H
+#ifndef WYRM_GPT_H
+#define WYRM_GPT_H
 
 #include "block.h"
 #include "types.h"
@@ -42,4 +42,4 @@ int gpt_scan(const struct block_dev *disk, struct gpt_part *parts, int max, bool
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_GPT_H */
+#endif /* WYRM_GPT_H */

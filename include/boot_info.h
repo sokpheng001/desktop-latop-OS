@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-01
  * Authors: kwan, oda, sokpheng001
  *
@@ -9,15 +9,15 @@
  * AArch64 loader (boot/uefi-aarch64/) in x1, next to the device tree in x0.
  */
 
-#ifndef OS001_BOOT_INFO_H
-#define OS001_BOOT_INFO_H
+#ifndef WYRM_BOOT_INFO_H
+#define WYRM_BOOT_INFO_H
 
 #include "types.h"
 
 #ifndef __ASSEMBLY__
 
-/* "OS001BI1": a boot_info really came from our loader, in this layout. */
-#define BOOT_INFO_MAGIC 0x314942313030534full
+/* "WYRMBI01": a boot_info really came from our loader, in this layout. */
+#define BOOT_INFO_MAGIC 0x313049424d525957ull
 
 /* Most memory regions passed (more are merged into the last or dropped). */
 #define BOOT_INFO_MAX_REGIONS 128u
@@ -67,4 +67,4 @@ struct boot_info {
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_BOOT_INFO_H */
+#endif /* WYRM_BOOT_INFO_H */

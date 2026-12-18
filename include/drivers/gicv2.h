@@ -1,13 +1,13 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-25
  * Authors: kwan, oda, sokpheng001
  *
  * Arm Generic Interrupt Controller v2 driver interface (GIC-400 and QEMU's GICv2).
  */
 
-#ifndef OS001_DRIVERS_GICV2_H
-#define OS001_DRIVERS_GICV2_H
+#ifndef WYRM_DRIVERS_GICV2_H
+#define WYRM_DRIVERS_GICV2_H
 
 #include "types.h"
 
@@ -44,4 +44,4 @@ void gicv2_send_sgi_self(const struct gicv2 *gic, u32 sgi);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_DRIVERS_GICV2_H */
+#endif /* WYRM_DRIVERS_GICV2_H */

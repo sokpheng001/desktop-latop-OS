@@ -1,10 +1,10 @@
 <!--
-  Project: OS-001
+  Project: Wyrm OS
   Date: 2026-11-25
   Authors: kwan, oda, sokpheng001
 -->
 
-# OS-001 — Roadmap
+# Wyrm OS — Roadmap
 
 Work moves top to bottom. Each `[ ]` item is one small, testable step.
 When a whole phase is done, builds cleanly and passes its tests, it is merged
@@ -20,7 +20,7 @@ Coarse items (later phases) are split into small steps before work on them start
 - [x] HAL interface `include/hal.h`: `hal_init`, `hal_console_putc`, `hal_console_getc`
 - [x] PL011 UART driver; `board/virt` (UART at 0x09000000) and `board/rpi4` (UART at 0xFE201000)
 - [x] `lib/`: `memset`, `memcpy`, `strlen`, `kprintf` (%s %c %d %u %x %p)
-- [x] `kernel_main` prints the OS-001 banner; boots in QEMU on both boards
+- [x] `kernel_main` prints the Wyrm OS banner; boots in QEMU on both boards
 - [x] `tests/boot_test.sh` + `make test`: boots each board in QEMU headless and checks the banner appears
 - [x] GitHub Actions CI (`.github/workflows/ci.yml`): on Ubuntu with `aarch64-linux-gnu-gcc` + `qemu-system-aarch64`, run `make check-format`, build both boards, `make test`
 
@@ -137,7 +137,7 @@ device's replies as untrusted input.
 - [x] Authenticated encryption, part 2b: system calls for the key store (new key, seal, open, destroy), keys released when a program ends, and a user-mode self-test; AES-256 with the CPUs' AES instructions can join later
 
 ## Phase 9 — ARM PCs and Apple Silicon virtual machines (v0.9.0)
-Goal: OS-001 boots on 64-bit ARM machines with UEFI firmware, as ARM PCs and the virtual
+Goal: Wyrm OS boots on 64-bit ARM machines with UEFI firmware, as ARM PCs and the virtual
 machines on Apple Silicon Macs have, finding its hardware through ACPI.
 - [x] UEFI on AArch64, part 1: the AArch64 loader (`BOOTAA64.EFI`, clang and lld-link) reports itself, the firmware, its free memory and the ACPI and device tree tables the firmware hands over; boot runs on QEMU `virt` with edk2 firmware
 - [x] UEFI on AArch64, part 2: the loader shares its file reading, signature check and ELF loading with the PC loader, and loads and checks the AArch64 kernel (`KERNEL.ELF` and `KERNEL.SIG`)
@@ -165,7 +165,7 @@ machines on Apple Silicon Macs have, finding its hardware through ACPI.
 - [x] Virtual machines on Apple Silicon Macs, part 4c: the pointer on AArch64: the `virt` kernel sets up the pointer layer over its screen, and a pointer self-test boot run with a USB tablet on `virt`
 - [x] Virtual machines on Apple Silicon Macs, part 5a: a virtio console over PCI (Apple's Virtualization framework gives a virtual machine its serial port this way): typed bytes reach the shell and everything written from then on goes out through it too, with a boot run
 - [x] Virtual machines on Apple Silicon Macs, part 5b: no fixed device addresses on an ACPI-only boot (the board's PL011 written only if the SPCR names it, as Apple's Virtualization framework may have nothing there), and the boot report kept in memory and replayed to a virtio console when one is found
-- [x] Virtual machines on Apple Silicon Macs, part 5c: Parallels Desktop, from what Parallels documents (no NVMe on Apple Silicon, so a SATA or virtio boot disk; a virtio GPU): the disk image's GPT partition found on a SATA disk under UEFI, with a USB keyboard and tablet, in a boot run; the virtual machines and what OS-001 uses of each in docs/HARDWARE.md
+- [x] Virtual machines on Apple Silicon Macs, part 5c: Parallels Desktop, from what Parallels documents (no NVMe on Apple Silicon, so a SATA or virtio boot disk; a virtio GPU): the disk image's GPT partition found on a SATA disk under UEFI, with a USB keyboard and tablet, in a boot run; the virtual machines and what Wyrm OS uses of each in docs/HARDWARE.md
 - [ ] Virtual machines on Apple Silicon Macs, part 6: the image checked in UTM and Parallels on a real Mac; results in docs/HARDWARE.md
 - [x] ARM laptops, part 1: ACPI devices found by their _HID or _CID (as a string or an EISA ID, a _CID also as a package), with the device's own _CRS wherever it is in the device, in the DSDT and every SSDT (host-tested), as laptops name their USB controllers (generic xHCI ID `PNP0D10`)
 - [x] ARM laptops, part 2: the xHCI driver on a register block named by ACPI (`PNP0D10`), not only on PCI
@@ -204,8 +204,8 @@ Goal: wired networking in virtual machines, closed by default, with encrypted co
 - [ ] USB Ethernet adapters (CDC-ECM/NCM), to get real laptops online without Wi-Fi
 - [ ] Wi-Fi: research first (laptop chips need closed firmware), then split into steps
 
-## Writing code on OS-001 (after the network)
-Goal: OS-001 can be used to write, build and run programs on itself, one small step at
+## Writing code on Wyrm OS (after the network)
+Goal: Wyrm OS can be used to write, build and run programs on itself, one small step at
 a time.
 - [x] FAT32 writing, part 1: allocate and free cluster chains in every FAT copy, in an order that leaves at most lost space if the power fails part-way; host-tested on disk images, with writes cut off at every point
 - [x] FAT32 writing, part 2a: create a file in the root directory and write its data (the data and its chain written before the directory entry that refers to them; a full root directory grows by a cluster); host-tested, with writes cut off at every point
@@ -219,9 +219,9 @@ a time.
 - [ ] Larger programs: more code and data pages, a heap that grows on request, and arguments from the shell
 - [ ] Shell commands for files: `ls`, `cat`, `cp`, `mv`, `rm`, `mkdir`
 - [ ] A text editor (our own, a user program): open, edit, search and save a file, full-screen on the console
-- [ ] A compiler that runs on OS-001
-  - Note: waiting for the owner's decision: write our own (for a subset of C), or port an existing one as a program running on OS-001
-- [ ] Edit, build and run a program entirely on OS-001, checked by a boot run
+- [ ] A compiler that runs on Wyrm OS
+  - Note: waiting for the owner's decision: write our own (for a subset of C), or port an existing one as a program running on Wyrm OS
+- [ ] Edit, build and run a program entirely on Wyrm OS, checked by a boot run
 - [ ] Coding help in the editor from the local AI service (after Phase 10's AI service)
 
 ## Phase 10 and beyond

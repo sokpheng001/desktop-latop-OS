@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-01
  * Authors: kwan, oda, sokpheng001
  *
@@ -1028,7 +1028,7 @@ void x86_start(const struct boot_info *bi)
 	 * printed for the screen, which is attached once memory is up. */
 	uart16550_init(COM1);
 	console_init();
-	kprintf("\n%s %s\n", OS001_NAME, OS001_VERSION);
+	kprintf("\n%s %s\n", WYRM_NAME, WYRM_VERSION);
 	kprintf("Board:  pc (x86_64, UEFI)\n");
 	x86_cpu_init();
 	kprintf("CPU:    own GDT, TSS and IDT loaded; CPU exceptions are reported\n");
@@ -1094,7 +1094,7 @@ void x86_start(const struct boot_info *bi)
 
 	kprintf("User:   programs %s: %s\n", user_ok ? "allowed" : "refused", why);
 	keyboard_init();
-	kprintf("Hello from OS-001 on x86_64!\n");
+	kprintf("Hello from Wyrm OS on x86_64!\n");
 #if !defined(KERNEL_SELFTEST)
 	run_first_program(user_ok);
 	/* The shell on the PC keyboard, the screen and COM1; it never returns. */

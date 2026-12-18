@@ -1,13 +1,13 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-26
  * Authors: kwan, oda, sokpheng001
  *
  * Virtual memory: the kernel's address space.
  */
 
-#ifndef OS001_VM_H
-#define OS001_VM_H
+#ifndef WYRM_VM_H
+#define WYRM_VM_H
 
 #include "types.h"
 
@@ -36,4 +36,4 @@ bool vm_map_device(uptr base, usize size);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_VM_H */
+#endif /* WYRM_VM_H */

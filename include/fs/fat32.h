@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-30
  * Authors: kwan, oda, sokpheng001
  *
@@ -7,8 +7,8 @@
  * the root directory by their 8.3 names, and allocate and free cluster chains.
  */
 
-#ifndef OS001_FS_FAT32_H
-#define OS001_FS_FAT32_H
+#ifndef WYRM_FS_FAT32_H
+#define WYRM_FS_FAT32_H
 
 #include "block.h"
 #include "compiler.h"
@@ -166,4 +166,4 @@ int fat32_sync(struct fat32 *fs);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_FS_FAT32_H */
+#endif /* WYRM_FS_FAT32_H */

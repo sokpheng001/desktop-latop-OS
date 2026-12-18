@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-01
  * Authors: kwan, oda, sokpheng001
  *
@@ -8,8 +8,8 @@
  * "Mailbox property interface"). Used for the framebuffer.
  */
 
-#ifndef OS001_DRIVERS_BCM_MBOX_H
-#define OS001_DRIVERS_BCM_MBOX_H
+#ifndef WYRM_DRIVERS_BCM_MBOX_H
+#define WYRM_DRIVERS_BCM_MBOX_H
 
 #include "fb.h"
 #include "types.h"
@@ -39,4 +39,4 @@ bool bcm_mbox_framebuffer(const struct bcm_mbox *mb, u32 width, u32 height, stru
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_DRIVERS_BCM_MBOX_H */
+#endif /* WYRM_DRIVERS_BCM_MBOX_H */

@@ -1,16 +1,16 @@
 <!--
-  Project: OS-001
+  Project: Wyrm OS
   Date: 2026-11-25
   Authors: kwan, oda, sokpheng001
 -->
 
-# OS-001 — Vision
+# Wyrm OS — Vision
 
 > **A private, lightweight desktop OS where AI is built in and runs entirely on your own machine.**
 
 ## Two systems in one
 
-OS-001 is **both a complete normal operating system and a human-AI system**:
+Wyrm OS is **both a complete normal operating system and a human-AI system**:
 
 - **As a normal OS** it does everything people expect from a desktop: boot, files, apps, windows,
   a shell, networking, devices, users and permissions. All of it works with AI switched off.
@@ -21,7 +21,7 @@ Both are first-class. The AI layer is built on top of a solid conventional core,
 
 ## Why this OS exists
 
-| Today's desktops | OS-001 |
+| Today's desktops | Wyrm OS |
 |---|---|
 | AI features send your data to the cloud | AI runs **locally**; your data never leaves the machine |
 | AI is an app bolted on top | AI is a **system service**, part of the OS |

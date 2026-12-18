@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-02
  * Authors: kwan, oda, sokpheng001
  *
@@ -7,8 +7,8 @@
  * I/O APICs is HAL interrupt (vector) PC_VEC_GSI_BASE + g.
  */
 
-#ifndef OS001_ARCH_X86_64_PC_IRQ_H
-#define OS001_ARCH_X86_64_PC_IRQ_H
+#ifndef WYRM_ARCH_X86_64_PC_IRQ_H
+#define WYRM_ARCH_X86_64_PC_IRQ_H
 
 #include "arch/x86_64/acpi.h"
 
@@ -29,4 +29,4 @@ u64 pc_irq_dropped(void);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_ARCH_X86_64_PC_IRQ_H */
+#endif /* WYRM_ARCH_X86_64_PC_IRQ_H */

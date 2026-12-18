@@ -1,13 +1,13 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-02
  * Authors: kwan, oda, sokpheng001
  *
  * i8042 PS/2 controller with a keyboard on its first port (drivers/i8042/i8042.c).
  */
 
-#ifndef OS001_DRIVERS_I8042_H
-#define OS001_DRIVERS_I8042_H
+#ifndef WYRM_DRIVERS_I8042_H
+#define WYRM_DRIVERS_I8042_H
 
 #include "types.h"
 
@@ -30,4 +30,4 @@ void i8042_reset_cpu(void);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_DRIVERS_I8042_H */
+#endif /* WYRM_DRIVERS_I8042_H */

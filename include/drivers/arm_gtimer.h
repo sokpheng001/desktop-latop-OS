@@ -1,13 +1,13 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-25
  * Authors: kwan, oda, sokpheng001
  *
  * Arm generic timer driver interface (EL1 physical timer and system counter).
  */
 
-#ifndef OS001_DRIVERS_ARM_GTIMER_H
-#define OS001_DRIVERS_ARM_GTIMER_H
+#ifndef WYRM_DRIVERS_ARM_GTIMER_H
+#define WYRM_DRIVERS_ARM_GTIMER_H
 
 #include "types.h"
 
@@ -25,4 +25,4 @@ void arm_gtimer_rearm(void);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_DRIVERS_ARM_GTIMER_H */
+#endif /* WYRM_DRIVERS_ARM_GTIMER_H */

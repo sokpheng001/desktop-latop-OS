@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-25
  * Authors: kwan, oda, sokpheng001
  *
@@ -7,8 +7,8 @@
  * through these helpers so that every device access is visible and ordered.
  */
 
-#ifndef OS001_MMIO_H
-#define OS001_MMIO_H
+#ifndef WYRM_MMIO_H
+#define WYRM_MMIO_H
 
 #include "compiler.h"
 #include "types.h"
@@ -124,4 +124,4 @@ static inline void mmio_order(void)
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_MMIO_H */
+#endif /* WYRM_MMIO_H */

@@ -1,13 +1,13 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-01
  * Authors: kwan, oda, sokpheng001
  *
  * 16550-compatible UART on x86 I/O ports (the PC serial ports, COM1 at 0x3f8), polled.
  */
 
-#ifndef OS001_DRIVERS_UART16550_H
-#define OS001_DRIVERS_UART16550_H
+#ifndef WYRM_DRIVERS_UART16550_H
+#define WYRM_DRIVERS_UART16550_H
 
 #include "types.h"
 
@@ -27,4 +27,4 @@ int uart16550_getc(u16 base);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_DRIVERS_UART16550_H */
+#endif /* WYRM_DRIVERS_UART16550_H */

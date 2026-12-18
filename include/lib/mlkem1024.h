@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-04
  * Authors: kwan, oda, sokpheng001
  *
@@ -12,8 +12,8 @@
  * strong random source (the kernel's random_key_bytes); this library does not choose them.
  */
 
-#ifndef OS001_LIB_MLKEM1024_H
-#define OS001_LIB_MLKEM1024_H
+#ifndef WYRM_LIB_MLKEM1024_H
+#define WYRM_LIB_MLKEM1024_H
 
 #include "types.h"
 
@@ -52,4 +52,4 @@ bool mlkem1024_dk_valid(const u8 dk[MLKEM1024_DK_BYTES]);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_LIB_MLKEM1024_H */
+#endif /* WYRM_LIB_MLKEM1024_H */

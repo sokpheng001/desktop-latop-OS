@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-08
  * Authors: kwan, oda, sokpheng001
  *
@@ -8,8 +8,8 @@
  * tested on the host (tests/usbhid_test.c, tests/usbmsc_test.c).
  */
 
-#ifndef OS001_DRIVERS_USB_H
-#define OS001_DRIVERS_USB_H
+#ifndef WYRM_DRIVERS_USB_H
+#define WYRM_DRIVERS_USB_H
 
 #include "types.h"
 
@@ -46,4 +46,4 @@ int usb_find_interface(const u8 *config, u32 len, u8 class, u8 subclass, u8 prot
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_DRIVERS_USB_H */
+#endif /* WYRM_DRIVERS_USB_H */

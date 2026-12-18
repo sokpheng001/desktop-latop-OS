@@ -1,15 +1,15 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-25
  * Authors: kwan, oda, sokpheng001
  *
  * Kernel formatted output. Supports %s %c %d %u %x %p and %%, the l length
- * modifier (long: 64-bit on every OS-001 target), and a minimum field width with optional 0
+ * modifier (long: 64-bit on every Wyrm OS target), and a minimum field width with optional 0
  * padding.
  */
 
-#ifndef OS001_LIB_KPRINTF_H
-#define OS001_LIB_KPRINTF_H
+#ifndef WYRM_LIB_KPRINTF_H
+#define WYRM_LIB_KPRINTF_H
 
 #include "compiler.h"
 #include "types.h"
@@ -31,4 +31,4 @@ int kprintf(const char *fmt, ...) ATTR_PRINTF(1, 2);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_LIB_KPRINTF_H */
+#endif /* WYRM_LIB_KPRINTF_H */

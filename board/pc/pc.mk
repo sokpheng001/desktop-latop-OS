@@ -1,4 +1,4 @@
-# Project: OS-001
+# Project: Wyrm OS
 # Date: 2026-12-01
 # Authors: kwan, oda, sokpheng001
 #
@@ -32,9 +32,9 @@ endif
 ESP	  := $(BUILD_DIR)/esp
 LOADER	  := $(ESP)/EFI/BOOT/BOOTX64.EFI
 
-KERNEL	  := $(ESP)/OS001/KERNEL.ELF
-KERNEL_SIG := $(ESP)/OS001/KERNEL.SIG
-ELF	  := $(BUILD_DIR)/os001.elf
+KERNEL	  := $(ESP)/WYRM/KERNEL.ELF
+KERNEL_SIG := $(ESP)/WYRM/KERNEL.SIG
+ELF	  := $(BUILD_DIR)/wyrm.elf
 
 # The loader's copy of the signing key's public half (SIGN_KEY: see the top Makefile).
 KEY_SRC      := $(BUILD_DIR)/loader/kernel_key.c
@@ -121,7 +121,7 @@ $(LOADER): $(LOADER_OBJS)
 
 # q35: a PCI Express PC. The ESP folder is served as a FAT disk (QEMU's vvfat); OVMF
 # boots \EFI\BOOT\BOOTX64.EFI from it, the path for removable media; the loader then
-# reads \OS001\KERNEL.ELF from the same disk. The test disk (FAT32, tests/disk/) is the
+# reads \WYRM\KERNEL.ELF from the same disk. The test disk (FAT32, tests/disk/) is the
 # second SATA disk, on the AHCI controller's port 1.
 QEMU_ARGS := -M q35 -cpu max -m 1G -nic none \
 	     -drive if=pflash,format=raw,readonly=on,file=$(OVMF) \
@@ -157,13 +157,13 @@ $(DISK): $(MKFAT32) $(DISK_FILES)
 # Bootable disk image (tools/mkdisk.c): a GPT disk whose EFI system partition holds the
 # loader at the removable-media path and the kernel, as the ESP folder does, and the user
 # programs in its root folder (the kernel starts HELLO.BIN from there). Written to
-# a USB stick as it is; VMware uses it through os001-pc.vmdk, a "monolithicFlat"
+# a USB stick as it is; VMware uses it through wyrm-pc.vmdk, a "monolithicFlat"
 # descriptor (VMware Virtual Disk Format 5.0) naming the image as its one flat extent.
-# VirtualBox uses os001-pc.vhd, a fixed-size VHD: the image with a footer (tools/mkvhd.c).
+# VirtualBox uses wyrm-pc.vhd, a fixed-size VHD: the image with a footer (tools/mkvhd.c).
 IMAGE_MIB := 64
-IMAGE	  := $(BUILD_DIR)/os001-pc.img
-IMAGE_VMDK := $(BUILD_DIR)/os001-pc.vmdk
-IMAGE_VHD := $(BUILD_DIR)/os001-pc.vhd
+IMAGE	  := $(BUILD_DIR)/wyrm-pc.img
+IMAGE_VMDK := $(BUILD_DIR)/wyrm-pc.vmdk
+IMAGE_VHD := $(BUILD_DIR)/wyrm-pc.vhd
 IMAGE_SECTORS := $(shell echo $$(( $(IMAGE_MIB) * 2048 )))
 
 image: $(IMAGE) $(IMAGE_VMDK) $(IMAGE_VHD)
@@ -174,8 +174,8 @@ $(IMAGE_VHD): $(MKVHD) $(IMAGE)
 
 $(IMAGE): $(MKDISK) $(LOADER) $(KERNEL) $(KERNEL_SIG) $(USER_BINS)
 	$(call echo_cmd,MKDISK,$@)
-	$(Q)$(MKDISK) $@ $(IMAGE_MIB) EFI/BOOT/BOOTX64.EFI=$(LOADER) OS001/KERNEL.ELF=$(KERNEL) \
-		OS001/KERNEL.SIG=$(KERNEL_SIG) \
+	$(Q)$(MKDISK) $@ $(IMAGE_MIB) EFI/BOOT/BOOTX64.EFI=$(LOADER) WYRM/KERNEL.ELF=$(KERNEL) \
+		WYRM/KERNEL.SIG=$(KERNEL_SIG) \
 		$(foreach b,$(USER_BINS),$(notdir $(b))=$(b))
 
 # Geometry as VMware gives IDE disks: 16 heads, 63 sectors per track.

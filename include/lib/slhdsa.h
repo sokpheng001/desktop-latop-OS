@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-09
  * Authors: kwan, oda, sokpheng001
  *
@@ -10,8 +10,8 @@
  * (sections 9 and 10, pure SLH-DSA; the pre-hash variant is not implemented).
  */
 
-#ifndef OS001_LIB_SLHDSA_H
-#define OS001_LIB_SLHDSA_H
+#ifndef WYRM_LIB_SLHDSA_H
+#define WYRM_LIB_SLHDSA_H
 
 #include "types.h"
 
@@ -153,4 +153,4 @@ bool slhdsa_verify(const u8 *m, usize m_len, const u8 *sig, usize sig_len, const
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_LIB_SLHDSA_H */
+#endif /* WYRM_LIB_SLHDSA_H */

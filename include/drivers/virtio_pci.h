@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-08
  * Authors: kwan, oda, sokpheng001
  *
@@ -9,8 +9,8 @@
  * entropy devices (random data) and consoles.
  */
 
-#ifndef OS001_DRIVERS_VIRTIO_PCI_H
-#define OS001_DRIVERS_VIRTIO_PCI_H
+#ifndef WYRM_DRIVERS_VIRTIO_PCI_H
+#define WYRM_DRIVERS_VIRTIO_PCI_H
 
 #include "drivers/pci.h"
 #include "drivers/virtio.h"
@@ -101,4 +101,4 @@ int virtio_console_getc(struct virtio_console *con);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_DRIVERS_VIRTIO_PCI_H */
+#endif /* WYRM_DRIVERS_VIRTIO_PCI_H */

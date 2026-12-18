@@ -1,13 +1,13 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-25
  * Authors: kwan, oda, sokpheng001
  *
  * Physical memory layout discovered at boot.
  */
 
-#ifndef OS001_MEM_H
-#define OS001_MEM_H
+#ifndef WYRM_MEM_H
+#define WYRM_MEM_H
 
 #include "boot_info.h"
 #include "lib/fdt.h"
@@ -21,7 +21,7 @@
 /*
  * Read the RAM ranges from the Device Tree at dtb (0 if the loader passed none) and
  * start the page allocator (pmm.h) on the RAM nothing else is using. boot_info is the
- * struct boot_info from OS-001's UEFI loader (0 if none): then only the RAM its memory
+ * struct boot_info from Wyrm OS's UEFI loader (0 if none): then only the RAM its memory
  * map calls usable is handed out, and the firmware's runtime regions are kept.
  */
 void mem_init(uptr dtb, uptr boot_info);
@@ -39,4 +39,4 @@ bool mem_in_ram(u64 base, u64 size);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_MEM_H */
+#endif /* WYRM_MEM_H */

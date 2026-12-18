@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-03
  * Authors: kwan, oda, sokpheng001
  *
@@ -7,8 +7,8 @@
  * security check: anyone can compute it, so it only catches accidental damage.
  */
 
-#ifndef OS001_LIB_CRC32_H
-#define OS001_LIB_CRC32_H
+#ifndef WYRM_LIB_CRC32_H
+#define WYRM_LIB_CRC32_H
 
 #include "types.h"
 
@@ -32,4 +32,4 @@ static inline u32 crc32(const void *data, usize len)
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_LIB_CRC32_H */
+#endif /* WYRM_LIB_CRC32_H */

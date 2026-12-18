@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-27
  * Authors: kwan, oda, sokpheng001
  *
@@ -7,8 +7,8 @@
  * travel in registers.
  */
 
-#ifndef OS001_IPC_H
-#define OS001_IPC_H
+#ifndef WYRM_IPC_H
+#define WYRM_IPC_H
 
 #include "types.h"
 
@@ -37,4 +37,4 @@ void ipc_exit(struct user_proc *self);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_IPC_H */
+#endif /* WYRM_IPC_H */

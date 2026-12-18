@@ -1,13 +1,13 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-04
  * Authors: kwan, oda, sokpheng001
  *
  * Kernel random number generator: a 256-bit key turned into output by SHAKE256 (FIPS
  * 202), the extendable-output function the post-quantum algorithms are built on.
  *
- *   reseed:   key = SHAKE256("OS-001 random add" || key || len || input)[0..32)
- *   generate: s   = SHAKE256("OS-001 random out" || key || counter)
+ *   reseed:   key = SHAKE256("Wyrm OS random add" || key || len || input)[0..32)
+ *   generate: s   = SHAKE256("Wyrm OS random out" || key || counter)
  *             key = s[0..32), output = s[32..32+n)
  *
  * The key that produced an output is replaced before the output is returned ("fast key
@@ -27,8 +27,8 @@
 /* Credit is counted up to here, so the sum cannot overflow. */
 #define CREDIT_MAX (1u << 30)
 
-static const char DOMAIN_ADD[] = "OS-001 random add";
-static const char DOMAIN_OUT[] = "OS-001 random out";
+static const char DOMAIN_ADD[] = "Wyrm OS random add";
+static const char DOMAIN_OUT[] = "Wyrm OS random out";
 
 static u8 key[KEY_BYTES];
 static u64 counter;

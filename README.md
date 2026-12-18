@@ -1,10 +1,10 @@
 <!--
-  Project: OS-001
+  Project: Wyrm OS
   Date: 2026-11-25
   Authors: kwan, oda, sokpheng001
 -->
 
-# OS-001
+# Wyrm OS
 
 A private, lightweight desktop OS where AI is built in and runs entirely on your own machine.
 Our own kernel, written from scratch. Raspberry Pi first, then x86_64 PCs, and VMs everywhere.

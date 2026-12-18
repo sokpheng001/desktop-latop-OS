@@ -1,23 +1,23 @@
 <!--
-  Project: OS-001
+  Project: Wyrm OS
   Date: 2026-11-25
   Authors: kwan, oda, sokpheng001
 -->
 
-# OS-001 — Research Foundations
+# Wyrm OS — Research Foundations
 
-Papers that guide how OS-001 is designed and optimized. We take **ideas** from them, never code
+Papers that guide how Wyrm OS is designed and optimized. We take **ideas** from them, never code
 (see [CONTRIBUTING.md](../CONTRIBUTING.md) §1). When a design follows a paper, cite it in a code comment.
 
 Every entry was checked against a live page (arXiv, USENIX, NeurIPS, IEEE, or an author or university copy).
 Add only verified papers with real links.
 
-## How the research shapes OS-001
+## How the research shapes Wyrm OS
 
-OS-001 is two systems in one: a **normal OS** (kernel, processes, files, desktop) and an **AI system**
+Wyrm OS is two systems in one: a **normal OS** (kernel, processes, files, desktop) and an **AI system**
 (a local model that runs as an OS service). The papers map onto both halves:
 
-| OS-001 subsystem | Roadmap phase | Key papers | Design decision we take from them |
+| Wyrm OS subsystem | Roadmap phase | Key papers | Design decision we take from them |
 |---|---|---|---|
 | Kernel scope | All | Liedtke 1995 | Keep in the kernel only what *must* be there (minimality principle) |
 | IPC and syscalls | 4 | Liedtke 1993, Heiser & Elphinstone 2016 | Short messages in registers, direct process switch, no IPC timeouts |

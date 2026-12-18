@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-26
  * Authors: kwan, oda, sokpheng001
  *
@@ -8,8 +8,8 @@
  * `svc #0`, result in x0 (negative = error).
  */
 
-#ifndef OS001_SYSCALL_H
-#define OS001_SYSCALL_H
+#ifndef WYRM_SYSCALL_H
+#define WYRM_SYSCALL_H
 
 /*
  * write(buf, len): print len bytes of the caller's memory on the console; returns len.
@@ -109,4 +109,4 @@
 #define SYS_ENOSYS	 38 /* no such system call */
 #define SYS_EBADMSG	 74 /* a sealed message that is damaged or changed */
 
-#endif /* OS001_SYSCALL_H */
+#endif /* WYRM_SYSCALL_H */

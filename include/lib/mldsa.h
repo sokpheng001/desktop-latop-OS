@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-04
  * Authors: kwan, oda, sokpheng001
  *
@@ -8,8 +8,8 @@
  * functions (Power2Round, Decompose, hints). The signature scheme is built on these.
  */
 
-#ifndef OS001_LIB_MLDSA_H
-#define OS001_LIB_MLDSA_H
+#ifndef WYRM_LIB_MLDSA_H
+#define WYRM_LIB_MLDSA_H
 
 #include "types.h"
 
@@ -104,4 +104,4 @@ void mldsa_sample_in_ball(struct mldsa_poly *c, const u8 *seed, usize seed_len, 
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_LIB_MLDSA_H */
+#endif /* WYRM_LIB_MLDSA_H */

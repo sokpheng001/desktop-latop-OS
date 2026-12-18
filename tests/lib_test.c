@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-25
  * Authors: kwan, oda, sokpheng001
  *
@@ -112,14 +112,14 @@ static void test_string(void)
 		check(a[i] == (u8)i, "FAIL memcpy copies every byte");
 
 	check(strlen("") == 0, "FAIL strlen empty");
-	check(strlen("OS-001") == 6, "FAIL strlen");
+	check(strlen("Wyrm OS") == 7, "FAIL strlen");
 }
 
 static void test_kprintf(void)
 {
 	check_fmt("plain text", "plain text");
 	check_fmt("100%", "100%%");
-	check_fmt("a OS-001 z", "a %s z", "OS-001");
+	check_fmt("a Wyrm OS z", "a %s z", "Wyrm OS");
 	/* volatile hides the constant NULL from GCC's format checker; kprintf must handle it. */
 	const char *volatile null_str = NULL;
 	check_fmt("(null)", "%s", null_str);

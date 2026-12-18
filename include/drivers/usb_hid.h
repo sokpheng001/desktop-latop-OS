@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-12-08
  * Authors: kwan, oda, sokpheng001
  *
@@ -9,8 +9,8 @@
  * (tests/usbhid_test.c).
  */
 
-#ifndef OS001_DRIVERS_USB_HID_H
-#define OS001_DRIVERS_USB_HID_H
+#ifndef WYRM_DRIVERS_USB_HID_H
+#define WYRM_DRIVERS_USB_HID_H
 
 #include "types.h"
 
@@ -79,4 +79,4 @@ u32 usb_kbd_code(u8 usage);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_DRIVERS_USB_HID_H */
+#endif /* WYRM_DRIVERS_USB_HID_H */

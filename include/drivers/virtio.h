@@ -1,5 +1,5 @@
 /*
- * Project: OS-001
+ * Project: Wyrm OS
  * Date: 2026-11-27
  * Authors: kwan, oda, sokpheng001
  *
@@ -9,8 +9,8 @@
  * (include/drivers/virtio_pci.h).
  */
 
-#ifndef OS001_DRIVERS_VIRTIO_H
-#define OS001_DRIVERS_VIRTIO_H
+#ifndef WYRM_DRIVERS_VIRTIO_H
+#define WYRM_DRIVERS_VIRTIO_H
 
 #include "types.h"
 
@@ -95,4 +95,4 @@ void virtio_input_poll(struct virtio_input *in);
 
 #endif /* !__ASSEMBLY__ */
 
-#endif /* OS001_DRIVERS_VIRTIO_H */
+#endif /* WYRM_DRIVERS_VIRTIO_H */
