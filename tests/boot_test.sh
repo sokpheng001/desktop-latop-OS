@@ -186,7 +186,7 @@ SHELL_INPUT='version\nls\ncat HELLO.TXT\ncat CONTROL.TXT\nrun HELLO.BIN 41\necho
 SCREEN_W=1024
 SCREEN_H=768
 CELL_H=20
-CELL_W=12 # FBCON_CELL_W: (FONT_WIDTH + 1) * FBCON_SCALE
+CELL_W=12 # FBCON_CELL_W(2): these screens all use the console scale 2
 CONSOLE_BG=000030
 BANNER="$(sed -n 's/^#define WYRM_NAME *"\(.*\)"/\1/p' include/version.h) $(sed -n \
     's/^#define WYRM_VERSION *"\(.*\)"/\1/p' include/version.h)"

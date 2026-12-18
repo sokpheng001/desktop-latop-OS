@@ -16,11 +16,18 @@
 
 #ifndef __ASSEMBLY__
 
-/* Each font pixel is drawn as a FBCON_SCALE x FBCON_SCALE square. A cell is the glyph
- * plus one blank column on the right and one blank row above and below it. */
-#define FBCON_SCALE  2u
-#define FBCON_CELL_W ((FONT_WIDTH + 1u) * FBCON_SCALE)
-#define FBCON_CELL_H ((FONT_HEIGHT + 2u) * FBCON_SCALE)
+/*
+ * Each font pixel is drawn as a scale x scale square. A cell is the glyph plus one blank
+ * column on the right and one blank row above and below it. The scale follows the
+ * screen: the largest (up to FBCON_SCALE_MAX) that still gives at least FBCON_MIN_COLS x
+ * FBCON_MIN_ROWS cells, so text stays readable on high-resolution screens and a small
+ * screen still holds a useful amount of it; 1 if even that falls short.
+ */
+#define FBCON_CELL_W(scale) ((FONT_WIDTH + 1u) * (scale))
+#define FBCON_CELL_H(scale) ((FONT_HEIGHT + 2u) * (scale))
+#define FBCON_SCALE_MAX	    8u
+#define FBCON_MIN_COLS	    64u
+#define FBCON_MIN_ROWS	    30u
 
 /* Colors: light gray text on a very dark blue background. */
 #define FBCON_FG 0xd0d0d0u
@@ -33,11 +40,20 @@ struct fbcon {
 	const struct fb *fb;
 	char *cells; /* cols * rows characters, row by row */
 	u32 cols, rows;
-	u32 cx, cy; /* cursor: where the next character goes */
+	u32 scale;	    /* font pixel size, from fbcon_scale */
+	u32 cell_w, cell_h; /* a cell in pixels */
+	u32 cx, cy;	    /* cursor: where the next character goes */
 	/* Told of every pixel rectangle the console changes (NULL: nobody to tell). */
 	void (*damage)(void *ctx, u32 x, u32 y, u32 w, u32 h);
 	void *damage_ctx;
 };
+
+/* The font scale a console on a width x height screen uses (see above). */
+u32 fbcon_scale(u32 width, u32 height);
+
+/* Columns and rows of text a console on fb has. */
+u32 fbcon_cols(const struct fb *fb);
+u32 fbcon_rows(const struct fb *fb);
 
 /* Character cells a console on fb needs (cols * rows). */
 usize fbcon_cells_needed(const struct fb *fb);

@@ -158,8 +158,8 @@ static void screen_init(const struct boot_info *bi)
 			     .stride = bi->fb.stride};
 	fb_register(&screen);
 	if (console_attach_screen(&screen))
-		kprintf("Console: %ux%u characters on the screen\n", screen.width / FBCON_CELL_W,
-			screen.height / FBCON_CELL_H);
+		kprintf("Console: %ux%u characters on the screen\n", fbcon_cols(&screen),
+			fbcon_rows(&screen));
 	else
 		kprintf("Console: cannot use the screen\n");
 }

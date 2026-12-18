@@ -49,17 +49,18 @@ static u32 pixel(const struct fb *fb, u32 x, u32 y)
 	return *(const u32 *)(fb->base + (uptr)y * fb->stride + (uptr)x * FB_BYTES_PER_PIXEL);
 }
 
-/* Cell (col, row) shows exactly character c. */
-static bool cell_shows(const struct fb *fb, u32 col, u32 row, char c)
+/* Cell (col, row) of con shows exactly character c, at con's scale. */
+static bool cell_shows(const struct fbcon *con, u32 col, u32 row, char c)
 {
-	for (u32 y = 0; y < FBCON_CELL_H; y++)
-		for (u32 x = 0; x < FBCON_CELL_W; x++) {
-			u32 fy = y / FBCON_SCALE;
-			bool on =
-			    fy >= 1 && fy <= FONT_HEIGHT && font_pixel(c, x / FBCON_SCALE, fy - 1);
+	u32 sc = con->scale, cw = FBCON_CELL_W(sc), ch = FBCON_CELL_H(sc);
+
+	for (u32 y = 0; y < ch; y++)
+		for (u32 x = 0; x < cw; x++) {
+			u32 fy = y / sc;
+			bool on = fy >= 1 && fy <= FONT_HEIGHT && font_pixel(c, x / sc, fy - 1);
 			u32 want = on ? FBCON_FG : FBCON_BG;
 
-			if (pixel(fb, col * FBCON_CELL_W + x, row * FBCON_CELL_H + y) != want)
+			if (pixel(con->fb, col * cw + x, row * ch + y) != want)
 				return false;
 		}
 	return true;
@@ -113,20 +114,21 @@ static void test_font(void)
 
 static void test_console(void)
 {
-	/* 4 x 3 cells, plus a strip right and below that no cell covers. */
-	struct fb fb = make_fb(4 * FBCON_CELL_W + 5, 3 * FBCON_CELL_H + 3);
+	/* 4 x 3 cells, plus a strip right and below that no cell covers (a screen this
+	 * small uses scale 1). */
+	struct fb fb = make_fb(4 * FBCON_CELL_W(1) + 5, 3 * FBCON_CELL_H(1) + 3);
 	static char cells[12];
 	struct fbcon con;
 
 	check(fbcon_cells_needed(&fb) == 12, "console: wrong cell count");
 	check(!fbcon_init(&con, &fb, cells, 11), "console: started with too few cells");
-	check(fbcon_init(&con, &fb, cells, 12), "console: did not start");
+	check(fbcon_init(&con, &fb, cells, 12) && con.scale == 1, "console: did not start");
 	check(pixel(&fb, fb.width - 1, fb.height - 1) == FBCON_BG,
 	      "console: the screen was not cleared");
 
 	puts_con(&con, "Hi!");
-	check(cell_shows(&fb, 0, 0, 'H') && cell_shows(&fb, 1, 0, 'i') &&
-		  cell_shows(&fb, 2, 0, '!') && cell_shows(&fb, 3, 0, ' '),
+	check(cell_shows(&con, 0, 0, 'H') && cell_shows(&con, 1, 0, 'i') &&
+		  cell_shows(&con, 2, 0, '!') && cell_shows(&con, 3, 0, ' '),
 	      "console: text drawn wrong");
 	check(con.cx == 3 && con.cy == 0, "console: cursor wrong after text");
 
@@ -134,21 +136,21 @@ static void test_console(void)
 	fbcon_putc(&con, 'x');
 	check(con.cx == 4 && con.cy == 0, "console: wrapped too early");
 	fbcon_putc(&con, 'y');
-	check(con.cx == 1 && con.cy == 1 && cell_shows(&fb, 0, 1, 'y'),
+	check(con.cx == 1 && con.cy == 1 && cell_shows(&con, 0, 1, 'y'),
 	      "console: a full line did not wrap");
 
 	fbcon_putc(&con, '\b');
 	fbcon_putc(&con, 'z');
-	check(cell_shows(&fb, 0, 1, 'z'), "console: backspace did not move back");
+	check(cell_shows(&con, 0, 1, 'z'), "console: backspace did not move back");
 	fbcon_putc(&con, '\r');
 	check(con.cx == 0 && con.cy == 1, "console: carriage return wrong");
 	fbcon_putc(&con, '\t');
-	check(con.cx == 4 && cell_shows(&fb, 0, 1, ' '), "console: tab wrong");
+	check(con.cx == 4 && cell_shows(&con, 0, 1, ' '), "console: tab wrong");
 
 	/* Line 3, then one more: the text scrolls up by a line. */
 	puts_con(&con, "\nabc\ndef");
-	check(con.cy == 2 && cell_shows(&fb, 0, 0, ' ') && cell_shows(&fb, 0, 1, 'a') &&
-		  cell_shows(&fb, 2, 2, 'f') && cell_shows(&fb, 3, 2, ' '),
+	check(con.cy == 2 && cell_shows(&con, 0, 0, ' ') && cell_shows(&con, 0, 1, 'a') &&
+		  cell_shows(&con, 2, 2, 'f') && cell_shows(&con, 3, 2, ' '),
 	      "console: did not scroll");
 	check(pixel(&fb, fb.width - 1, fb.height - 1) == FBCON_BG &&
 		  pixel(&fb, fb.width - 1, 0) == FBCON_BG,
@@ -166,12 +168,62 @@ static void test_console(void)
 	check(blank, "console: clear left text behind");
 	check(con.cx == 0 && con.cy == 0, "console: cursor not at the top left after clear");
 	fbcon_putc(&con, 'Q');
-	check(cell_shows(&fb, 0, 0, 'Q') && con.cx == 1 && con.cy == 0,
+	check(cell_shows(&con, 0, 0, 'Q') && con.cx == 1 && con.cy == 0,
 	      "console: text after clear not at the top left");
 	/* The cells must stay emptied: a scroll redraws from them. */
 	puts_con(&con, "\n\n\n");
-	check(cell_shows(&fb, 0, 0, ' ') && cell_shows(&fb, 1, 1, ' '),
+	check(cell_shows(&con, 0, 0, ' ') && cell_shows(&con, 1, 1, ' '),
 	      "console: old text came back after clear");
+}
+
+/* The text size follows the screen: common sizes, then every size the rule covers. */
+static void test_scale(void)
+{
+	static const u32 sizes[][3] = {
+	    {640, 480, 1},   {800, 600, 2},   {1024, 768, 2},	{1280, 800, 2},	 {1366, 768, 2},
+	    {1920, 1080, 3}, {2560, 1440, 4}, {2880, 1800, 6},	{3840, 2160, 7}, {7680, 4320, 8},
+	    {10, 10, 1},     {0, 0, 1},	      {100000, 300, 1},
+	};
+
+	for (unsigned i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++)
+		if (fbcon_scale(sizes[i][0], sizes[i][1]) != sizes[i][2]) {
+			printf("scale: %ux%u gives %u, expected %u\n", sizes[i][0], sizes[i][1],
+			       fbcon_scale(sizes[i][0], sizes[i][1]), sizes[i][2]);
+			failures++;
+		}
+
+	/* The scale chosen holds the minimum text, and the next one up would not. */
+	bool ok = true;
+
+	for (u32 w = 0; w <= 8000 && ok; w += 37)
+		for (u32 h = 0; h <= 5000 && ok; h += 29) {
+			u32 s = fbcon_scale(w, h);
+			bool fits = w / FBCON_CELL_W(s) >= FBCON_MIN_COLS &&
+				    h / FBCON_CELL_H(s) >= FBCON_MIN_ROWS;
+			bool next = s < FBCON_SCALE_MAX &&
+				    w / FBCON_CELL_W(s + 1) >= FBCON_MIN_COLS &&
+				    h / FBCON_CELL_H(s + 1) >= FBCON_MIN_ROWS;
+
+			ok = s >= 1 && s <= FBCON_SCALE_MAX && (fits || s == 1) && !next;
+			if (!ok)
+				printf("scale: %ux%u gives %u\n", w, h, s);
+		}
+	check(ok, "scale: not the largest that holds the minimum text");
+
+	/* A 1920x1080 console draws its text three times the font's size. */
+	struct fb fb = make_fb(1920, 1080);
+	usize n = fbcon_cells_needed(&fb);
+	char *cells = calloc(n, 1);
+	struct fbcon con;
+
+	check(n == (1920 / 18) * (1080 / 30) && fbcon_cols(&fb) == 106 && fbcon_rows(&fb) == 36,
+	      "scale: wrong cells on a 1920x1080 screen");
+	check(fbcon_init(&con, &fb, cells, n) && con.scale == 3, "scale: 1920x1080 not at 3");
+	puts_con(&con, "Wyrm\n\tg~");
+	check(cell_shows(&con, 0, 0, 'W') && cell_shows(&con, 3, 0, 'm') &&
+		  cell_shows(&con, 8, 1, 'g') && cell_shows(&con, 9, 1, '~') &&
+		  cell_shows(&con, 105, 35, ' '),
+	      "scale: text drawn wrong at scale 3");
 }
 
 /* Draw lines on a w x h console and write the screen as a binary PPM. */
@@ -237,6 +289,7 @@ int main(int argc, char **argv)
 
 	test_font();
 	test_console();
+	test_scale();
 	if (failures) {
 		printf("fbcon_test: %d failure(s)\n", failures);
 		return 1;

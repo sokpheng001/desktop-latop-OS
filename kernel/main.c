@@ -212,8 +212,8 @@ void kernel_main(uptr dtb, uptr boot_info)
 	pointer_init(fb_get() ? fb_get()->width : 0, fb_get() ? fb_get()->height : 0);
 	if (fb_get()) {
 		if (console_attach_screen(fb_get()))
-			kprintf("Console: %ux%u characters on the screen\n",
-				fb_get()->width / FBCON_CELL_W, fb_get()->height / FBCON_CELL_H);
+			kprintf("Console: %ux%u characters on the screen\n", fbcon_cols(fb_get()),
+				fbcon_rows(fb_get()));
 		else
 			kprintf("Console: cannot use the screen\n");
 	}

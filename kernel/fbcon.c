@@ -24,31 +24,50 @@ void fbcon_set_damage(struct fbcon *con, void (*damage)(void *ctx, u32 x, u32 y,
 	con->damage_ctx = ctx;
 }
 
+u32 fbcon_scale(u32 width, u32 height)
+{
+	for (u32 s = FBCON_SCALE_MAX; s > 1; s--)
+		if (width / FBCON_CELL_W(s) >= FBCON_MIN_COLS &&
+		    height / FBCON_CELL_H(s) >= FBCON_MIN_ROWS)
+			return s;
+	return 1;
+}
+
+u32 fbcon_cols(const struct fb *fb)
+{
+	return fb->width / FBCON_CELL_W(fbcon_scale(fb->width, fb->height));
+}
+
+u32 fbcon_rows(const struct fb *fb)
+{
+	return fb->height / FBCON_CELL_H(fbcon_scale(fb->width, fb->height));
+}
+
 usize fbcon_cells_needed(const struct fb *fb)
 {
-	return (usize)(fb->width / FBCON_CELL_W) * (fb->height / FBCON_CELL_H);
+	return (usize)fbcon_cols(fb) * fbcon_rows(fb);
 }
 
 /* Draw cell (col, row) holding c. */
 static void draw_cell(const struct fbcon *con, u32 col, u32 row, char c)
 {
 	const struct fb *fb = con->fb;
-	uptr top = fb->base + (uptr)row * FBCON_CELL_H * fb->stride +
-		   (uptr)col * FBCON_CELL_W * FB_BYTES_PER_PIXEL;
+	uptr top = fb->base + (uptr)row * con->cell_h * fb->stride +
+		   (uptr)col * con->cell_w * FB_BYTES_PER_PIXEL;
 
-	for (u32 y = 0; y < FBCON_CELL_H; y++) {
+	for (u32 y = 0; y < con->cell_h; y++) {
 		volatile u32 *p = (volatile u32 *)(top + (uptr)y * fb->stride);
 		/* Font row, or none in the blank rows above and below the glyph. */
-		u32 fy = y / FBCON_SCALE;
+		u32 fy = y / con->scale;
 		bool glyph_row = fy >= 1 && fy <= FONT_HEIGHT;
 
-		for (u32 x = 0; x < FBCON_CELL_W; x++) {
-			bool on = glyph_row && font_pixel(c, x / FBCON_SCALE, fy - 1);
+		for (u32 x = 0; x < con->cell_w; x++) {
+			bool on = glyph_row && font_pixel(c, x / con->scale, fy - 1);
 
 			p[x] = on ? FBCON_FG : FBCON_BG;
 		}
 	}
-	changed(con, col * FBCON_CELL_W, row * FBCON_CELL_H, FBCON_CELL_W, FBCON_CELL_H);
+	changed(con, col * con->cell_w, row * con->cell_h, con->cell_w, con->cell_h);
 }
 
 static void redraw(const struct fbcon *con)
@@ -68,8 +87,11 @@ bool fbcon_init(struct fbcon *con, const struct fb *fb, char *cells, usize ncell
 	con->damage = NULL;
 	con->damage_ctx = NULL;
 	con->cells = cells;
-	con->cols = fb->width / FBCON_CELL_W;
-	con->rows = fb->height / FBCON_CELL_H;
+	con->scale = fbcon_scale(fb->width, fb->height);
+	con->cell_w = FBCON_CELL_W(con->scale);
+	con->cell_h = FBCON_CELL_H(con->scale);
+	con->cols = fbcon_cols(fb);
+	con->rows = fbcon_rows(fb);
 	fbcon_clear(con);
 	return true;
 }

@@ -159,7 +159,7 @@ static void test_console(void)
 {
 	struct backbuf b;
 	struct fbcon con;
-	static char cells[(W / FBCON_CELL_W) * (H / FBCON_CELL_H)];
+	static char cells[(W / FBCON_CELL_W(1)) * (H / FBCON_CELL_H(1))]; /* scale 1 */
 
 	reset_screen();
 	check(backbuf_init(&b, &screen, back_mem), "console: no back buffer");
@@ -175,7 +175,7 @@ static void test_console(void)
 			same = same && on_screen(x, y) == back_mem[y * W + x];
 	check(same, "console: the screen differs from the back buffer");
 	fbcon_putc(&con, 'B');
-	check(backbuf_present(&b) == FBCON_CELL_W * FBCON_CELL_H,
+	check(backbuf_present(&b) == (u64)con.cell_w * con.cell_h,
 	      "console: a character copied more than its cell");
 	fbcon_clear(&con);
 	check(backbuf_present(&b) == (u64)W * H, "console: clear did not copy the screen");
