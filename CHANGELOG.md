@@ -14,6 +14,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Changed
+- Roadmap: the first window step waits for the owner to choose the desktop's look from design samples
 - Roadmap: two new tracks after Phase 9, before "Writing code on OS-001": Desktop (a back buffer, the mouse pointer, a better screen mode, windows with focus and their own permission for programs, a terminal window, a desktop bar and a file browser) and Network (virtio-net and Intel e1000 drivers, IPv4, DHCP, DNS, TCP, socket calls behind a permission, TLS 1.3 with ML-KEM, USB Ethernet adapters, then Wi-Fi research); networking leaves Phase 10
 - Roadmap: a new track, "Writing code on OS-001", after Phase 9: writing files, file system calls, larger programs, file commands, a text editor, a compiler (own or ported: the owner's decision), and editing, building and running a program on OS-001 itself
 - The block layer holds up to 8 devices (disks and their partitions), and the `pc` kernel keeps one list of disks from every driver

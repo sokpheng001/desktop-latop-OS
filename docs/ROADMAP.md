@@ -182,6 +182,7 @@ step is checked by boot runs with screen dumps.
 - [ ] Drawing, part 3: text in any colour at any position, and a larger font for high-resolution screens
 - [ ] Screen mode: the loader picks the best mode the firmware offers (GOP) instead of the default
 - [ ] Windows, part 1: a window manager: windows with a title bar, a stacking order, and drawing clipped to each window; a boot run with a screen dump
+  - Note: waiting for the owner to choose the desktop's look from design samples (light with a top bar, dark with a dock, or tiling); the steps before this one do not depend on it
 - [ ] Windows, part 2: click to focus and raise, drag by the title bar, a close button; the keyboard goes only to the focused window
 - [ ] Windows, part 3: window system calls for programs (create a window, draw into its own surface, receive its own input), with a new permission; a program can never read or draw outside its own windows; checked by the user-mode boot runs
 - [ ] Terminal window: the shell runs in a window, several at once
