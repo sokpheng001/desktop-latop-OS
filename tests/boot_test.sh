@@ -339,6 +339,13 @@ check_screen() {
         else
             screen_bad="cannot render the reference screen"
         fi
+    elif [ -n "$screen_pixels" ]; then
+        # the run says which pixels must have which color (the mouse pointer's arrow)
+        sw=$SCREEN_W sh_=$SCREEN_H
+        [ "$board" = pc ] && sw=1280 sh_=800
+        # shellcheck disable=SC2086 # screen_pixels holds several pixels on purpose
+        screen_bad=$($PYTHON tests/screen_check.py "$qmp" "$LOG_DIR/screen-$run.ppm" \
+            $sw $sh_ $screen_pixels 2>&1) || screen_bad=${screen_bad:-"screen check failed"}
     elif [ -z "$variant" ] || [ "$variant" = el2 ] || [ "$run" = virt-uefidt ] ||
         [ "$run" = virt-uefi ]; then
         ref="$LOG_DIR/screen-ref-$run.ppm"
@@ -385,6 +392,7 @@ for run in $RUNS; do
     type_when=
     type_text=
     screen_lines=
+    screen_pixels=
     type_device=
     pointer_steps=
     must_exit=
@@ -643,9 +651,21 @@ for run in $RUNS; do
         # protocol: the driver must read its report descriptor and place the pointer
         # where the tablet is (QEMU's range 0 to 32767 over the screen): the middle,
         # then the bottom left corner. virt: started without firmware, the test disk as
-        # a USB stick, on its 1024x768 screen; pc: on the 1280x800 one.
+        # a USB stick, on its 1024x768 screen; pc: on the 1280x800 one. A last move to the
+        # right side: the screen dump must show the arrow there (outline at its tip and
+        # on its right edge, fill inside), and the background again where it was before:
+        # the bottom left corner and, in the middle, a pixel of the gap between two
+        # character cells that was inside the arrow.
         type_when="Self-test: pointer ready"
-        pointer_steps="abs:16384,16384 click:left abs:0,32767 click:right"
+        pointer_steps="abs:16384,16384 click:left abs:0,32767 click:right abs:30000,24576"
+        if [ "$board" = virt ]; then
+            px=936 py=575 old_x=515 old_y=393 corner_y=767
+        else
+            px=1170 py=599 old_x=647 old_y=409 corner_y=799
+        fi
+        screen_pixels="$px,$py=000000 $((px + 1)),$((py + 5))=ffffff
+            $((px + 5)),$((py + 10))=ffffff $((px + 11)),$((py + 11))=000000
+            0,$corner_y=$CONSOLE_BG $old_x,$old_y=$CONSOLE_BG"
         if [ "$board" = virt ]; then
             make_args="$make_args KERNEL_TEST=pointer"
             build_dir="build/$board-test-pointer"

@@ -3,9 +3,9 @@
 # Date: 2026-12-18
 # Authors: kwan, oda, sokpheng001
 #
-# Builds the screen back buffer (kernel/backbuf.c) with the text console and drawing
-# library for the host and runs tests/backbuf_test.c, with the address and
-# undefined-behaviour checkers where the host compiler has them.
+# Builds the screen back buffer (kernel/backbuf.c) with the text console, the pointer's
+# arrow and the drawing library for the host and runs tests/backbuf_test.c, with the
+# address and undefined-behaviour checkers where the host compiler has them.
 
 set -eu
 
@@ -20,7 +20,7 @@ fi
 
 $HOSTCC -std=c17 -O1 -g -Wall -Wextra -Werror -ffreestanding -fno-builtin $SAN \
     -Dmemset=lib_memset -Dmemcpy=lib_memcpy -Dstrlen=lib_strlen -Iinclude \
-    tests/backbuf_test.c kernel/backbuf.c kernel/fbcon.c kernel/fb.c lib/gfx.c lib/font.c \
+    tests/backbuf_test.c kernel/backbuf.c kernel/fbcon.c kernel/fb.c lib/gfx.c lib/font.c lib/cursor.c \
     lib/string.c -o "$OUT/backbuf_test"
 
 "$OUT/backbuf_test"

@@ -48,6 +48,13 @@ void pointer_event(s32 dx, s32 dy, u32 buttons);
  */
 void pointer_absolute(u32 x, u32 x_range, u32 y, u32 y_range, u32 buttons);
 
+/*
+ * fn is called with the pointer's place after every movement or button report (in the
+ * driver's context: keep it short); NULL stops the calls. The console uses it to move
+ * the arrow on the screen.
+ */
+void pointer_set_listener(void (*fn)(u32 x, u32 y));
+
 /* The pointer now, read whole (never half of one update and half of the next). */
 void pointer_get(struct pointer_state *s);
 

@@ -119,8 +119,11 @@ free-running counter for `time_uptime_ms`.
 **Console and screen.** `kprintf` (`lib/kprintf.c`) writes through `console.c` to the serial
 port and, once there is a screen, to the text console `fbcon.c`, drawn with our own font
 (`lib/font.c`). Text from programs or files goes through `console_write_untrusted`, which
-replaces control bytes so nobody can fake kernel output. `lib/gfx.c` is the clipped 2D
-drawing library the desktop is built on.
+replaces control bytes so nobody can fake kernel output. The console draws into a back
+buffer in memory (`backbuf.c`) and only the changed rectangles are copied to the screen; the
+mouse pointer's arrow (`lib/cursor.c`) floats above it as an overlay, added during that copy
+and never drawn into the buffer. `lib/gfx.c` is the clipped 2D drawing library the desktop is
+built on.
 
 **Devices.** A driver finds its device (from the Device Tree, PCI or ACPI), checks every
 value the device or firmware gives it, and registers with a kernel layer: `block.c` for

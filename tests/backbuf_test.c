@@ -6,10 +6,13 @@
  * Host tests for the screen back buffer (kernel/backbuf.c) and the text console drawing
  * through it, run by tests/backbuf_test.sh. The "screen" is memory with guard pixels
  * around it and past the end of each row, so a copy outside the screen is caught.
+ * Also the overlay floating above the picture (the mouse pointer) and its arrow
+ * (lib/cursor.c).
  */
 
 #include "backbuf.h"
 #include "fbcon.h"
+#include "lib/cursor.h"
 
 int puts(const char *s);
 int printf(const char *fmt, ...);
@@ -179,11 +182,165 @@ static void test_console(void)
 	check(guards_intact(), "console: wrote outside the screen");
 }
 
+/* The overlay used below: 5x4, its key pixels in a pattern, a stride past its width. */
+#define OW  5
+#define OH  4
+#define KEY 0xabcdefu
+
+static u32 over_mem[OH * (OW + 2)];
+static const struct gfx_surface over_img = {over_mem, OW, OH, OW + 2};
+
+static void make_overlay(void)
+{
+	for (u32 y = 0; y < OH; y++)
+		for (u32 x = 0; x < OW + 2; x++)
+			over_mem[y * (OW + 2) + x] = x >= OW		? GUARD
+						     : (x + y) % 3 == 0 ? KEY
+									: 0x200000u + y * OW + x;
+}
+
+/* The whole screen is the back buffer with the overlay at ox, oy on top (if shown). */
+static bool screen_is_model(bool shown, s64 ox, s64 oy)
+{
+	for (u32 y = 0; y < H; y++)
+		for (u32 x = 0; x < W; x++) {
+			u32 want = back_mem[y * W + x];
+
+			if (shown && x >= ox && y >= oy && x < ox + OW && y < oy + OH) {
+				u32 p = over_mem[(y - oy) * (OW + 2) + (x - ox)];
+
+				if (p != KEY)
+					want = p;
+			}
+			if (on_screen(x, y) != want)
+				return false;
+		}
+	return true;
+}
+
+static void test_overlay(void)
+{
+	struct backbuf b;
+	struct gfx_surface huge = {over_mem, GFX_COORD_MAX + 1u, 1, GFX_COORD_MAX + 1u};
+	struct gfx_surface short_rows = {over_mem, OW, OH, OW - 1};
+
+	reset_screen();
+	make_overlay();
+	backbuf_init(&b, &screen, back_mem);
+	paint_back();
+	backbuf_move_overlay(&b, 3, 3); /* no overlay yet: nothing happens */
+	check(!backbuf_set_overlay(&b, &huge, KEY), "overlay: accepted a too-wide picture");
+	check(!backbuf_set_overlay(&b, &short_rows, KEY), "overlay: accepted a short stride");
+	check(backbuf_set_overlay(&b, &over_img, KEY), "overlay: refused a good picture");
+	backbuf_damage(&b, 0, 0, W, H);
+	backbuf_present(&b);
+	check(screen_is_model(false, 0, 0), "overlay: shown before it was moved");
+
+	/* Shown: only its rectangle is copied, key pixels showing the picture under it. */
+	backbuf_move_overlay(&b, 10, 10);
+	check(backbuf_present(&b) == OW * OH, "overlay: showing copied more than it covers");
+	check(screen_is_model(true, 10, 10), "overlay: wrong pixels where it is shown");
+
+	/* Moved (overlapping its old place, then far away): what was under it comes back. */
+	backbuf_move_overlay(&b, 12, 11);
+	backbuf_present(&b);
+	check(screen_is_model(true, 12, 11), "overlay: the old place was not restored");
+	backbuf_move_overlay(&b, 30, 2);
+	backbuf_present(&b);
+	check(screen_is_model(true, 30, 2), "overlay: a far move left a trail");
+
+	/* The same place again changes nothing. */
+	backbuf_move_overlay(&b, 30, 2);
+	check(backbuf_present(&b) == 0, "overlay: a move to the same place copied pixels");
+
+	/* Drawing under it: the overlay stays on top, the new picture shows around it. */
+	for (u32 y = 0; y < H; y++)
+		for (u32 x = 0; x < W; x++)
+			back_mem[y * W + x] ^= 0x5a5a5au;
+	backbuf_damage(&b, 0, 0, W, H);
+	backbuf_present(&b);
+	check(screen_is_model(true, 30, 2), "overlay: lost when the picture under it changed");
+
+	/* Partly or wholly past every edge, and at extreme coordinates. */
+	static const s32 places[][2] = {
+	    {-2, -1},
+	    {W - 2, H - 1},
+	    {-OW, 5},
+	    {W, H},
+	    {-100, -100},
+	    {W - 1, -3},
+	    {-4, H - 2},
+	    {0x7fffffff, 0},
+	    {0, (s32)0x80000000},
+	    {(s32)0x80000000, 0x7fffffff},
+	    {0, 0},
+	    {W - OW, H - OH},
+	};
+
+	for (unsigned i = 0; i < sizeof(places) / sizeof(places[0]); i++) {
+		s32 x = places[i][0], y = places[i][1];
+
+		backbuf_move_overlay(&b, x, y);
+		backbuf_present(&b);
+		if (!screen_is_model(true, x, y)) {
+			printf("overlay: wrong screen at %d,%d\n", x, y);
+			failures++;
+		}
+	}
+	check(guards_intact(), "overlay: wrote outside the screen");
+
+	/* Taken away: the screen is the picture alone again. */
+	backbuf_move_overlay(&b, 7, 8);
+	backbuf_present(&b);
+	check(backbuf_set_overlay(&b, NULL, 0), "overlay: could not be taken away");
+	backbuf_present(&b);
+	check(screen_is_model(false, 0, 0), "overlay: left behind when taken away");
+	backbuf_move_overlay(&b, 1, 1);
+	check(backbuf_present(&b) == 0, "overlay: moved after it was taken away");
+}
+
+/* The arrow: its size, its tip at the top-left pixel, three colors only, and an outline
+ * that closes the fill in (no fill pixel touches a see-through one or the edge). */
+static void test_arrow(void)
+{
+	const struct gfx_surface *a = cursor_arrow();
+	bool colors = true, closed = true;
+
+	check(a == cursor_arrow(), "arrow: a different surface on the second call");
+	check(a->width == CURSOR_W && a->height == CURSOR_H && a->stride >= a->width,
+	      "arrow: wrong size");
+	check(a->pixels[0] == CURSOR_OUTLINE, "arrow: the tip is not at the top left");
+	check(CURSOR_KEY != CURSOR_OUTLINE && CURSOR_KEY != CURSOR_FILL,
+	      "arrow: the key is one of its colors");
+	for (u32 y = 0; y < a->height; y++)
+		for (u32 x = 0; x < a->width; x++) {
+			u32 p = a->pixels[y * a->stride + x];
+
+			colors =
+			    colors && (p == CURSOR_OUTLINE || p == CURSOR_FILL || p == CURSOR_KEY);
+			if (p != CURSOR_FILL)
+				continue;
+			static const s32 d[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+
+			for (int k = 0; k < 4; k++) {
+				s64 nx = (s64)x + d[k][0], ny = (s64)y + d[k][1];
+
+				closed = closed && nx >= 0 && ny >= 0 && nx < a->width &&
+					 ny < a->height &&
+					 a->pixels[ny * a->stride + nx] != CURSOR_KEY;
+			}
+		}
+	check(colors, "arrow: a pixel of another color");
+	check(closed, "arrow: the outline has a gap");
+}
+
 int main(void)
 {
 	test_present();
 	test_overflow();
 	test_console();
+	test_overlay();
+	test_arrow();
 	if (failures) {
 		printf("backbuf_test: %d failure(s)\n", failures);
 		return 1;

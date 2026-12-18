@@ -13,7 +13,9 @@
 #include "fbcon.h"
 #include "hal.h"
 #include "heap.h"
+#include "lib/cursor.h"
 #include "lib/kprintf.h"
+#include "pointer.h"
 
 /* Output before a screen is attached, kept for it: a ring of the latest bytes. */
 static char early[CONSOLE_EARLY_LOG];
@@ -35,6 +37,19 @@ static void show(void)
 {
 	if (use_back)
 		(void)backbuf_present(&back);
+}
+
+/*
+ * The mouse moved: the arrow follows it. It first appears with the first movement or
+ * button report, so a machine without a mouse shows none.
+ */
+static void pointer_moved(u32 x, u32 y)
+{
+	unsigned long flags = arch_irq_save();
+
+	backbuf_move_overlay(&back, (s32)x, (s32)y);
+	show();
+	arch_irq_restore(flags);
 }
 
 /* Serial terminals need CR+LF to start a new line; kernel code just writes '\n'. */
@@ -77,6 +92,8 @@ bool console_attach_screen(const struct fb *fb)
 	if (use_back) {
 		fbcon_set_damage(&screen, back_damage, &back);
 		backbuf_damage(&back, 0, 0, fb->width, fb->height);
+		/* The pointer's arrow floats above the text (only with the back buffer). */
+		(void)backbuf_set_overlay(&back, cursor_arrow(), CURSOR_KEY);
 	}
 
 	unsigned long flags = arch_irq_save();
@@ -87,6 +104,8 @@ bool console_attach_screen(const struct fb *fb)
 	show();
 	on_screen = true;
 	arch_irq_restore(flags);
+	if (use_back)
+		pointer_set_listener(pointer_moved);
 	return true;
 }
 
