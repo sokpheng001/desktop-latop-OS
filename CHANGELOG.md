@@ -14,7 +14,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Changed
-- The project is renamed from OS-001 to **Wyrm OS**: the boot banner and loaders say "Wyrm OS", the shell prompt is `wyrm> `, the images are `wyrm-pc.img`, `wyrm-pc.vmdk`, `wyrm-pc.vhd` and `wyrm-arm64.img`, the kernel lives in `\WYRM\KERNEL.ELF` and `\WYRM\KERNEL.SIG` on the boot disk, the boot volume is labelled `WYRM OS`, code names use `WYRM_`, and every file header says `Project: Wyrm OS` (each header's date is unchanged). The kernel signature context is now "Wyrm OS kernel" and the random generator's domain strings "Wyrm OS random add/out", so kernels signed before the rename are refused; the `boot_info` magic is now "WYRMBI01". The shell boot run now works out the `ls` sizes from the test disk instead of fixed numbers. Earlier entries below keep the old names
+- The project is renamed from OS-001 to **Wyrm OS**: the boot banner and loaders say "Wyrm OS", the shell prompt is `wyrm> `, the images are `wyrm-pc.img`, `wyrm-pc.vmdk`, `wyrm-pc.vhd` and `wyrm-arm64.img`, the kernel lives in `\WYRM\KERNEL.ELF` and `\WYRM\KERNEL.SIG` on the boot disk, the boot volume is labelled `WYRM OS`, code names use `WYRM_`, and every file header says `Project: Wyrm OS` (each header's date is unchanged). The kernel signature context is now "Wyrm OS kernel" and the random generator's domain strings "Wyrm OS random add/out", so kernels signed before the rename are refused; the `boot_info` magic is now "WYRMBI01". The shell boot run now works out the `ls` sizes from the test disk instead of fixed numbers. Earlier entries below keep the old names. The GitHub repository is now `sokpheng001/wyrm-os` (the old address redirects)
 - Roadmap: the first window step waits for the owner to choose the desktop's look from design samples
 - Roadmap: two new tracks after Phase 9, before "Writing code on OS-001": Desktop (a back buffer, the mouse pointer, a better screen mode, windows with focus and their own permission for programs, a terminal window, a desktop bar and a file browser) and Network (virtio-net and Intel e1000 drivers, IPv4, DHCP, DNS, TCP, socket calls behind a permission, TLS 1.3 with ML-KEM, USB Ethernet adapters, then Wi-Fi research); networking leaves Phase 10
 - Roadmap: a new track, "Writing code on OS-001", after Phase 9: writing files, file system calls, larger programs, file commands, a text editor, a compiler (own or ported: the owner's decision), and editing, building and running a program on OS-001 itself
@@ -350,11 +350,11 @@ First boot: OS-001 boots on QEMU `virt` and Raspberry Pi 4 (`raspi4b`) and print
 - `README.md`, `AUTHORS`, `.gitignore`
 - This changelog
 
-[Unreleased]: https://github.com/sokpheng001/desktop-latop-OS/compare/v0.6.0...HEAD
-[0.6.0]: https://github.com/sokpheng001/desktop-latop-OS/compare/v0.5.0...v0.6.0
-[0.5.0]: https://github.com/sokpheng001/desktop-latop-OS/compare/v0.4.0...v0.5.0
-[0.4.0]: https://github.com/sokpheng001/desktop-latop-OS/compare/v0.3.0...v0.4.0
-[0.3.0]: https://github.com/sokpheng001/desktop-latop-OS/compare/v0.2.0...v0.3.0
-[0.2.0]: https://github.com/sokpheng001/desktop-latop-OS/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/sokpheng001/desktop-latop-OS/compare/v0.0.1...v0.1.0
-[0.0.1]: https://github.com/sokpheng001/desktop-latop-OS/releases/tag/v0.0.1
+[Unreleased]: https://github.com/sokpheng001/wyrm-os/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/sokpheng001/wyrm-os/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/sokpheng001/wyrm-os/compare/v0.4.0...v0.5.0
+[0.4.0]: https://github.com/sokpheng001/wyrm-os/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/sokpheng001/wyrm-os/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/sokpheng001/wyrm-os/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/sokpheng001/wyrm-os/compare/v0.0.1...v0.1.0
+[0.0.1]: https://github.com/sokpheng001/wyrm-os/releases/tag/v0.0.1
