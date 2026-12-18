@@ -174,8 +174,9 @@ machines on Apple Silicon Macs have, finding its hardware through ACPI.
 
 ## Desktop (after Phase 9)
 Goal: a graphical desktop that can be booted and used with a mouse and keyboard in VMware,
-VirtualBox, UTM and Parallels: a pointer, windows, a terminal window and first apps. Each
-step is checked by boot runs with screen dumps.
+VirtualBox, UTM and Parallels: a pointer, windows, a terminal window and first apps, in the
+approved look of docs/DESIGN.md (clear glass, light and dark, adjustable corners, a dock).
+Each step is checked by boot runs with screen dumps.
 - [x] Shell command `clear`: empty the text console and put the prompt at the top
 - [x] Drawing, part 1a: a drawing library on surfaces in memory: rectangles, lines and copies of other surfaces (with a transparent color), each clipped to a rectangle and the surface; host-tested against a model, with guard pixels around every surface
 - [ ] Drawing, part 1b: a back buffer in memory for the screen, with only the changed rectangles copied to the screen, and the text console drawing through it
@@ -183,11 +184,20 @@ step is checked by boot runs with screen dumps.
 - [ ] Drawing, part 3: text in any colour at any position, and a larger font for high-resolution screens
 - [ ] Screen mode: the loader picks the best mode the firmware offers (GOP) instead of the default
 - [ ] Windows, part 1: a window manager: windows with a title bar, a stacking order, and drawing clipped to each window; a boot run with a screen dump
-  - Note: waiting for the owner to choose the desktop's look from design samples (light with a top bar, dark with a dock, or tiling); the steps before this one do not depend on it
 - [ ] Windows, part 2: click to focus and raise, drag by the title bar, a close button; the keyboard goes only to the focused window
 - [ ] Windows, part 3: window system calls for programs (create a window, draw into its own surface, receive its own input), with a new permission; a program can never read or draw outside its own windows; checked by the user-mode boot runs
+- [ ] Appearance settings: light and dark mode (and by time of day), the accent colour and the corner style, applied to every window, bar and button
+- [ ] Glass, part 1: see-through panels over a wallpaper blurred once when it is set (a box blur run three times, close to a Gaussian), with the bright edge and top highlight of docs/DESIGN.md; host-tested
+- [ ] Glass, part 2: the glass slider, from frosted to clear
 - [ ] Terminal window: the shell runs in a window, several at once
-- [ ] Desktop: a background, a bar with the clock, and a menu that starts programs
+- [ ] Top bar: the Wyrm OS mark, the active app's menus, the on-device AI badge, the light/dark switch, the date and the time
+- [ ] Icons: our own icon set (docs/DESIGN.md), drawn at every dock size
+- [ ] Dock, part 1: the dock with the apps, marks under open apps, starting and switching apps
+- [ ] Dock, part 2: the ask field in the dock (Space opens it); it searches apps and files for now, and the AI later
+- [ ] Dock, part 3: customizing the dock: add, remove and reorder apps, position left, bottom or right, icon size, hide until the pointer reaches it; kept on the disk
+- [ ] Permission requests as their own window (Deny / Allow once), which a program cannot draw over or fake
+- [ ] Wallpapers, part 1: photos from the disk, scaled to the screen
+- [ ] Wallpapers, part 2: living scenes drawn by Wyrm OS itself, at a low frame rate, paused on battery, when covered or when "Reduce motion" is on, and following the time of day
 - [ ] File browser: list the boot volume and open text files in a viewer window
 - [ ] Desktop checked in VMware, VirtualBox, UTM and Parallels by the owner; results and screenshots in docs/HARDWARE.md
 
@@ -225,7 +235,18 @@ a time.
 - [ ] Edit, build and run a program entirely on Wyrm OS, checked by a boot run
 - [ ] Coding help in the editor from the local AI service (after Phase 10's AI service)
 
+## Running other software (after writing code on Wyrm OS)
+Goal: more than our own programs run on Wyrm OS, each only with the permissions it is given.
+- [ ] App kit: a library for Wyrm OS apps (windows in the desktop's look, the dock, permissions), with an example app
+- [ ] Our own C library, part 1: memory, strings, formatted output and files over the Wyrm OS system calls
+- [ ] A POSIX layer, part 1: the most used Unix calls (files, directories, processes, pipes, time), so ordinary C programs can be compiled for Wyrm OS
+  - Note: waiting for the owner's decision on porting: may existing open-source programs be ported as apps (Wyrm OS's own code stays from scratch either way)?
+- [ ] WebAssembly apps, part 1: our own WebAssembly interpreter, from the W3C specification, running sandboxed apps that work the same on ARM and PCs
+- [ ] WebAssembly apps, part 2: the WASI interface, limited by the app's permissions
+- [ ] Linux programs: running unchanged Linux programs through the Linux system call interface (research first, then split into steps)
+
 ## Phase 10 and beyond
 - [ ] SMP: use all CPU cores
 - [ ] Semantic file index and local AI service (see VISION.md)
 - [ ] Audio, laptop power management (sleep, battery)
+- [ ] Graphics card drivers, live glass blur, and video wallpapers (an AV1 decoder)
