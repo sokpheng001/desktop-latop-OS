@@ -10,6 +10,7 @@
 
 #include "kload.h"
 #include "devpath.h"
+#include "screenmode.h"
 #include "kernel_sig.h"
 
 /* The kernel file is read whole into a buffer of this many pages (4 MiB). */
@@ -277,6 +278,53 @@ void kload_regions(struct boot_info *bi, const u8 *map, u64 map_size, u64 desc_s
 	}
 }
 
+/* Modes looked at when choosing one; firmware rarely offers more. */
+#define KLOAD_MAX_MODES 64u
+
+/*
+ * Switch to the mode of the display's own size (its EDID's preferred timing), if the
+ * firmware offers it; otherwise keep the firmware's mode. A failed switch keeps it too.
+ */
+static void choose_mode(struct efi_system_table *st, struct efi_graphics_output *gop)
+{
+	static const struct efi_guid edid_guid = EFI_EDID_ACTIVE_PROTOCOL_GUID;
+	static struct screenmode modes[KLOAD_MAX_MODES];
+	struct efi_boot_services *bs = st->boot_services;
+	struct efi_edid_active *edid;
+	u32 w, h, n = gop->mode->max_mode;
+
+	if (bs->locate_protocol(&edid_guid, NULL, (void **)&edid) != EFI_SUCCESS ||
+	    !screenmode_edid_size(edid->edid, edid->size_of_edid, &w, &h))
+		return;
+	if (n > KLOAD_MAX_MODES)
+		n = KLOAD_MAX_MODES;
+	for (u32 i = 0; i < n; i++) {
+		struct efi_gop_mode_info *info;
+		u64 size;
+
+		modes[i].usable = false;
+		if (gop->query_mode(gop, i, &size, &info) != EFI_SUCCESS)
+			continue;
+		if (size >= sizeof(*info)) {
+			modes[i].width = info->horizontal_resolution;
+			modes[i].height = info->vertical_resolution;
+			modes[i].usable = info->pixel_format == EFI_PIXEL_BGR_RESERVED_8BIT ||
+					  info->pixel_format == EFI_PIXEL_RGB_RESERVED_8BIT;
+		}
+		bs->free_pool(info);
+	}
+
+	u32 pick = screenmode_pick(modes, n, gop->mode->mode, w, h);
+
+	if (pick == SCREENMODE_KEEP || gop->set_mode(gop, pick) != EFI_SUCCESS)
+		return;
+	loader_puts("Loader: screen set to ");
+	loader_put_dec(w);
+	loader_puts("x");
+	loader_put_dec(h);
+	loader_puts(", the display's own size\n");
+}
+
 /* Graphics Output Protocol (UEFI 2.10, 12.9). */
 void kload_find_screen(struct efi_system_table *st, struct boot_info *bi)
 {
@@ -286,6 +334,9 @@ void kload_find_screen(struct efi_system_table *st, struct boot_info *bi)
 	bi->fb.format = BOOT_FB_NONE;
 	if (st->boot_services->locate_protocol(&gop_guid, NULL, (void **)&gop) != EFI_SUCCESS ||
 	    !gop->mode || !gop->mode->info)
+		return;
+	choose_mode(st, gop);
+	if (!gop->mode->info)
 		return;
 
 	const struct efi_gop_mode_info *info = gop->mode->info;

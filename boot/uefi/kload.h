@@ -70,8 +70,9 @@ void kload_regions(struct boot_info *bi, const u8 *map, u64 map_size, u64 desc_s
 void kload_find_boot_partition(efi_handle image, struct efi_system_table *st, struct boot_info *bi);
 
 /*
- * The screen the firmware set up into bi->fb, if it has a linear 32-bit framebuffer;
- * otherwise bi->fb.format is BOOT_FB_NONE.
+ * The screen into bi->fb, if it has a linear 32-bit framebuffer (otherwise bi->fb.format
+ * is BOOT_FB_NONE): first switched to the display's own size when the firmware knows it
+ * (EDID) and offers that mode, else as the firmware set it up.
  */
 void kload_find_screen(struct efi_system_table *st, struct boot_info *bi);
 

@@ -91,7 +91,7 @@ struct efi_boot_services {
 	efi_status (*get_memory_map)(u64 *map_size, struct efi_memory_descriptor *map, u64 *map_key,
 				     u64 *descriptor_size, u32 *descriptor_version);
 	void *allocate_pool;
-	void *free_pool;
+	efi_status (*free_pool)(void *buffer);
 	void *create_event;
 	void *set_timer;
 	void *wait_for_event;
@@ -233,10 +233,21 @@ struct efi_gop_mode {
 };
 
 struct efi_graphics_output {
-	void *query_mode;
-	void *set_mode;
+	/* *info: allocated by the firmware (free it with FreePool), *size_of_info bytes. */
+	efi_status (*query_mode)(struct efi_graphics_output *self, u32 mode, u64 *size_of_info,
+				 struct efi_gop_mode_info **info);
+	efi_status (*set_mode)(struct efi_graphics_output *self, u32 mode);
 	void *blt;
 	struct efi_gop_mode *mode;
+};
+
+/* EDID Active Protocol (12.9.3.2): the EDID of the display the GOP drives. */
+#define EFI_EDID_ACTIVE_PROTOCOL_GUID                                                              \
+	{0xbd8c1056, 0x9f36, 0x44ec, {0x92, 0xa8, 0xa6, 0x33, 0x7f, 0x81, 0x79, 0x86}}
+
+struct efi_edid_active {
+	u32 size_of_edid;
+	u8 *edid; /* NULL if there is none */
 };
 
 #endif /* WYRM_BOOT_EFI_H */
