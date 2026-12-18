@@ -16,6 +16,7 @@
 #include "lib/cursor.h"
 #include "lib/kprintf.h"
 #include "pointer.h"
+#include "version.h"
 #include "wm.h"
 
 /* Output before a screen is attached, kept for it: a ring of the latest bytes. */
@@ -35,15 +36,27 @@ static void back_damage(void *ctx, u32 x, u32 y, u32 w, u32 h)
 
 /* The desktop (console_desktop): a window manager drawing into the back buffer, and the
  * console in one of its windows. */
-#define DESKTOP_COLOR  0x5b7fa6u /* until wallpapers come */
-#define DESKTOP_MARGIN 20	 /* free space around the console's window */
-#define DESKTOP_TOP    40	 /* above it: room for the top bar */
+#define DESKTOP_COLOR	  0x5b7fa6u /* until wallpapers come */
+#define DESKTOP_MARGIN	  20	    /* free space around the console's window */
+#define DESKTOP_TOP	  40	    /* above it: room for the top bar */
+#define DESKTOP_CONSOLE_W 800	    /* narrowest console window, if the screen allows */
 
 static struct wm wm;
 static struct gfx_surface desk;
 static struct fb win_fb; /* the console window's content */
 static u32 win_id;
 static bool desktop_on;
+
+/* The About window (console_about): its content is drawn once into about_pixels, kept
+ * for the next time it opens (freeing memory from the mouse's interrupt is not safe). */
+#define ABOUT_W	     420
+#define ABOUT_H	     180
+#define ABOUT_MARGIN 20 /* from the screen's right edge */
+#define ABOUT_TOP    80
+#define ABOUT_BG     0xffffffu
+#define ABOUT_FG     0x1c1c24u
+static u32 *about_pixels;
+static u32 about_id;
 
 /* The window manager changed r: draw it into the back buffer and note it for the screen. */
 static void wm_damaged(void *ctx, struct gfx_rect r)
@@ -80,8 +93,14 @@ static void pointer_moved(u32 x, u32 y, u32 buttons)
 {
 	unsigned long flags = arch_irq_save();
 
-	if (desktop_on)
-		(void)wm_pointer(&wm, (s32)x, (s32)y, buttons);
+	if (desktop_on) {
+		u32 clicked = wm_pointer(&wm, (s32)x, (s32)y, buttons);
+
+		if (clicked && clicked == about_id) {
+			wm_close(&wm, about_id);
+			about_id = 0;
+		}
+	}
 	backbuf_move_overlay(&back, (s32)x, (s32)y);
 	show();
 	arch_irq_restore(flags);
@@ -205,8 +224,17 @@ bool console_desktop(void)
 	if (!on_screen || !use_back)
 		return false;
 
+	/* The console's window: the screen's height, and 5/8 of its width but at least
+	 * DESKTOP_CONSOLE_W (64 characters at the usual text size), so other windows have
+	 * room beside it. */
 	const struct fb *scr = back.screen;
-	struct gfx_rect frame = {DESKTOP_MARGIN, DESKTOP_TOP, (s32)scr->width - 2 * DESKTOP_MARGIN,
+	s32 full = (s32)scr->width - 2 * DESKTOP_MARGIN, w = (s32)(scr->width * 5 / 8);
+
+	if (w < DESKTOP_CONSOLE_W)
+		w = DESKTOP_CONSOLE_W;
+	if (w > full)
+		w = full;
+	struct gfx_rect frame = {DESKTOP_MARGIN, DESKTOP_TOP, w,
 				 (s32)scr->height - DESKTOP_TOP - DESKTOP_MARGIN};
 
 	if (frame.w < WM_MIN_W || frame.h < WM_MIN_H)
@@ -254,6 +282,50 @@ bool console_desktop(void)
 	kprintf("Desktop: the console is in a window, %ux%u characters\n", screen.cols,
 		screen.rows);
 	return true;
+}
+
+bool console_has_focus(void)
+{
+	unsigned long flags = arch_irq_save();
+	bool focus = !desktop_on || wm_focused(&wm) == win_id;
+
+	arch_irq_restore(flags);
+	return focus;
+}
+
+bool console_about(void)
+{
+	if (!desktop_on)
+		return false;
+	struct gfx_rect c = wm_content_rect((struct gfx_rect){0, 0, ABOUT_W, ABOUT_H});
+
+	if (!about_pixels) {
+		u32 *p = kmalloc((usize)c.w * c.h * FB_BYTES_PER_PIXEL);
+
+		if (!p)
+			return false;
+		struct gfx_surface s = {p, (u32)c.w, (u32)c.h, (u32)c.w};
+		struct gfx_rect all = {0, 0, c.w, c.h};
+		static const char line1[] = WYRM_NAME " " WYRM_VERSION;
+		static const char line2[] = "Drag a window by its title bar.";
+
+		gfx_fill_rect(&s, all, all, ABOUT_BG);
+		gfx_text(&s, all, 16, 16, line1, sizeof(line1) - 1, 2, ABOUT_FG);
+		gfx_text(&s, all, 16, 48, line2, sizeof(line2) - 1, 2, ABOUT_FG);
+		about_pixels = p;
+	}
+
+	unsigned long flags = arch_irq_save();
+	struct gfx_rect frame = {(s32)desk.width - ABOUT_MARGIN - ABOUT_W, ABOUT_TOP, ABOUT_W,
+				 ABOUT_H};
+
+	if (about_id)
+		wm_raise(&wm, about_id);
+	else
+		about_id = wm_open(&wm, frame, "About", about_pixels);
+	show();
+	arch_irq_restore(flags);
+	return about_id != 0;
 }
 
 void console_init(void)

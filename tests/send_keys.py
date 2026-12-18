@@ -77,4 +77,5 @@ def main():
     s.close()
 
 
-main()
+if __name__ == "__main__":  # also imported by send_pointer.py for keys_for
+    main()

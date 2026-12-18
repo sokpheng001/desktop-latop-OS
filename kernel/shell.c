@@ -42,6 +42,10 @@ static char read_char(void)
 	for (;;) {
 		int c = keyboard_getc();
 
+		/* The keyboard goes only to the focused window: not ours, the key is not for
+		 * us (the serial terminal is not a window and always reaches the shell). */
+		if (c >= 0 && !console_has_focus())
+			continue;
 		if (c < 0)
 			c = hal_console_getc();
 		if (c == CH_CR)
@@ -139,6 +143,7 @@ static void cmd_help(void)
 		"  echo TEXT        print TEXT\n"
 		"  clear            empty the screen\n"
 		"  desktop          show the desktop, with this console in a window\n"
+		"  about            on the desktop: open the About window\n"
 		"  ls               files on the disk\n"
 		"  cat FILE         print a file\n"
 		"  run PROGRAM [N]  run a program from the disk with argument N\n"
@@ -244,6 +249,9 @@ static void run_command(char *line)
 	} else if (equal(argv[0], "desktop") && argc == 1) {
 		if (!console_desktop())
 			kprintf("desktop: needs a screen with a back buffer\n");
+	} else if (equal(argv[0], "about") && argc == 1) {
+		if (!console_about())
+			kprintf("about: only on the desktop\n");
 	} else if (equal(argv[0], "poweroff") && argc == 1) {
 		kprintf("Switching off\n");
 		hal_poweroff();

@@ -52,6 +52,15 @@ bool console_attach_screen(const struct fb *fb);
  */
 bool console_desktop(void);
 
+/* True if typed keys are for the console: always, except on the desktop when another
+ * window is focused (the keyboard goes only to the focused window). */
+bool console_has_focus(void);
+
+/* On the desktop, open the About window on top (or bring it there): it has the focus,
+ * so keys no longer reach the console until its window is clicked. False if the
+ * desktop is not shown or out of memory. */
+bool console_about(void);
+
 /* Bytes of output kept until a screen is attached. */
 #define CONSOLE_EARLY_LOG 4096u
 

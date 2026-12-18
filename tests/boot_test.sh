@@ -124,6 +124,9 @@
 #   desktop the normal kernel (virt, pc): the shell command desktop must move the
 #          console into a window over the desktop; a screen dump must show the desktop,
 #          the window's frame, buttons and title bar, and the console's background inside
+#   windows (pc only) desktop and about, then the tablet drags the About window and
+#          clicks the console's: keys typed while About has the focus must not reach the
+#          shell, and the screen dump must show the windows where they were moved
 #   keyboard self-test kernel (make KERNEL_TEST=keyboard; virt, and pc with the PS/2
 #          keyboard through the I/O APIC): once it is
 #          ready, a line typed through QMP (tests/send_keys.py) must come back exactly
@@ -149,7 +152,7 @@ set -u
 
 QEMU=${QEMU:-qemu-system-aarch64}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-10}
-RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-desktop virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
+RUNS=${RUNS:-"virt virt-el2 rpi4 virt-fault rpi4-fault virt-abort rpi4-abort virt-irq rpi4-irq virt-timer rpi4-timer virt-pmm rpi4-pmm virt-rodata rpi4-rodata virt-nx rpi4-nx virt-null rpi4-null virt-heap rpi4-heap virt-thread rpi4-thread virt-sched rpi4-sched virt-user rpi4-user virt-disk rpi4-disk virt-keyboard virt-shell virt-desktop virt-pci virt-nvme virt-usbkbd virt-usbtablet virt-sata virt-vconsole virt-xhciacpi pc pc-basecpu pc-fullhd pc-pci pc-fault pc-stack pc-pmm pc-rodata pc-nx pc-null pc-guard pc-irq pc-timer pc-ioapic pc-keyboard pc-disk pc-user pc-shell pc-desktop pc-windows pc-poweroff pc-reboot pc-nvme pc-usb pc-usbkbd pc-usbmouse pc-usbtablet pc-usbstick pc-usbboot pc-virtio pc-virtkbd pc-image pc-vhd pc-badsig pc-nosig pc-otherkey virt-uefi virt-uefiimage virt-uefidt virt-uefibad virt-uefigic3 virt-uefipci virt-uefiboot virt-uefihvf virt-uefisata virt-gic3 virt-irqgic3 virt-smash rpi4-smash pc-smash virt-heapsmash rpi4-heapsmash pc-heapsmash virt-kstack rpi4-kstack pc-kstack"}
 LOG_DIR=build/test
 MAKE=${MAKE:-make}
 QEMU_X86=${QEMU_X86:-qemu-system-x86_64}
@@ -1292,8 +1295,8 @@ for run in $RUNS; do
         timeout=$((timeout + 10))
         ;;
     desktop)
-        # desktop at the shell: the console moves into a window (frame at 20,40, 20
-        # pixels from the sides and bottom), its text still answering; the screen dump
+        # desktop at the shell: the console moves into a window (frame at 20,40, 800
+        # wide, 20 pixels from the bottom), its text still answering; the screen dump
         # must show the desktop above, beside and below it, the frame line, the close
         # button, the title bar and the console's background in the content area. After
         # clear the window's first rows are known: "wyrm> echo in a window", then "in a
@@ -1302,8 +1305,8 @@ for run in $RUNS; do
         # text typed after the switch is drawn in the window.
         type_when="$SHELL_PROMPT"
         type_text='desktop\nclear\necho in a window\n'
-        sw=$SCREEN_W sh_=$SCREEN_H chars=81x33
-        [ "$board" = pc ] && sw=1280 sh_=800 chars=103x35
+        sw=$SCREEN_W sh_=$SCREEN_H chars=66x33
+        [ "$board" = pc ] && sw=1280 sh_=800 chars=66x35
         expect=$(printf '%s\n' "$expect" "$(first_program_expect "$board")" \
             "${SHELL_PROMPT}desktop" "Desktop: the console is in a window, $chars characters" \
             "${SHELL_PROMPT}echo in a window" "in a window")
@@ -1312,6 +1315,29 @@ for run in $RUNS; do
             $((sw / 2)),$((sh_ - 28))=$CONSOLE_BG 21,78=d0d0d0 23,78=$CONSOLE_BG
             25,94=d0d0d0 21,94=$CONSOLE_BG"
         timeout=$((timeout + 5))
+        ;;
+    windows)
+        # pc only: the normal kernel with a USB tablet and keyboard. desktop, then about
+        # opens the About window (at 840,80, 420x180) with the focus: a line typed then
+        # must not reach the shell. The tablet drags About by its title bar 140 left and
+        # 320 down (to 700,400) and clicks the console's window, which takes the focus
+        # back and comes on top: the next line reaches the shell. The screen dump must
+        # show About at its new place (frame line, title bar, content) partly under the
+        # console's window, and the desktop where About was. Tablet positions are
+        # chosen so the kernel's scaling lands on exact pixels.
+        type_when="$SHELL_PROMPT"
+        pointer_steps="key:desktop%0a wait:2 key:about%0a wait:1 key:echo%20lost%0a wait:1
+            abs:29206,3937 down:left abs:27500,10000 abs:25620,17061 up:left wait:1
+            abs:2562,8203 click:left wait:1 key:echo%20focus%20back%0a"
+        pc_extra="-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
+              -device usb-tablet,bus=xhci.0"
+        forbid="lost"
+        expect=$(printf '%s\n' "$expect" "$(first_program_expect pc)" \
+            "${SHELL_PROMPT}desktop" "Desktop: the console is in a window, 66x35 characters" \
+            "${SHELL_PROMPT}about" "${SHELL_PROMPT}echo focus back" "focus back")
+        screen_pixels="1000,405=f4f4f7 1000,400=c4c4ce 1000,552=ffffff 1000,150=5b7fa6
+            816,500=$CONSOLE_BG"
+        timeout=$((timeout + 15))
         ;;
     poweroff)
         # pc only: poweroff at the shell must switch the machine off through ACPI (the
