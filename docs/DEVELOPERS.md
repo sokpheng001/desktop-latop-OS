@@ -123,7 +123,8 @@ replaces control bytes so nobody can fake kernel output. The console draws into 
 buffer in memory (`backbuf.c`) and only the changed rectangles are copied to the screen; the
 mouse pointer's arrow (`lib/cursor.c`) floats above it as an overlay, added during that copy
 and never drawn into the buffer. `lib/gfx.c` is the clipped 2D drawing library the desktop is
-built on, with text in any colour and size from `lib/gfx_text.c`.
+built on, with text in any colour and size from `lib/gfx_text.c`; `wm.c` is the window manager
+(windows, stacking order, title bars) drawing with it.
 
 **Devices.** A driver finds its device (from the Device Tree, PCI or ACPI), checks every
 value the device or firmware gives it, and registers with a kernel layer: `block.c` for
