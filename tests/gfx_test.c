@@ -3,7 +3,8 @@
  * Date: 2026-12-18
  * Authors: kwan, oda, sokpheng001
  *
- * Host tests for the 2D drawing library (lib/gfx.c), run by tests/gfx_test.sh. Every
+ * Host tests for the 2D drawing library (lib/gfx.c, and text from lib/gfx_text.c), run
+ * by tests/gfx_test.sh. Every
  * surface sits inside a larger buffer filled with a guard value, so a write outside the
  * surface or its clip rectangle is caught, and results are compared pixel by pixel with
  * a simple model.
@@ -313,6 +314,112 @@ static void test_random(void)
 	check(ok, "random: fill or line wrong or outside the surface");
 }
 
+/* The model's text: the pixel is the color iff it is in clip and inside the glyph square
+ * of a set font pixel of one of the characters. */
+static bool text_pixel(s64 px, s64 py, s64 x, s64 y, const char *s, usize len, u32 scale)
+{
+	s64 adv = GFX_TEXT_ADVANCE(scale), dx = px - x, dy = py - y;
+
+	if (dx < 0 || dy < 0 || dy >= (s64)FONT_HEIGHT * scale)
+		return false;
+	s64 i = dx / adv, ox = dx % adv;
+
+	return (u64)i < len && ox < (s64)FONT_WIDTH * scale &&
+	       font_pixel(s[i], (u32)(ox / scale), (u32)(dy / scale));
+}
+
+static bool text_ok(const struct test_surface *t, struct gfx_rect clip, s32 x, s32 y, const char *s,
+		    usize len, u32 scale, u32 color, u32 fill)
+{
+	for (s32 py = 0; py < (s32)t->s.height; py++)
+		for (s32 px = 0; px < (s32)t->s.width; px++) {
+			bool on = in_rect(clip, px, py) && text_pixel(px, py, x, y, s, len, scale);
+
+			if (at(t, px, py) != (on ? color : fill))
+				return false;
+		}
+	return guards_intact(t);
+}
+
+static void test_text(void)
+{
+	static const char hello[] = "Wyrm OS: Hi!\x01~";
+	usize n = sizeof(hello) - 1;
+	struct test_surface t = make(120, 40, 7);
+
+	/* Exactly the glyphs' pixels, in the color, at every scale that fits. */
+	for (u32 scale = 1; scale <= 4; scale++) {
+		struct test_surface u = make(120, 40, 7);
+
+		check(gfx_text(&u.s, gfx_surface_rect(&u.s), 2, 3, hello, n, scale, 0xff8800u),
+		      "text: refused a good scale");
+		if (!text_ok(&u, gfx_surface_rect(&u.s), 2, 3, hello, n, scale, 0xff8800u, 7)) {
+			printf("text: wrong pixels at scale %u\n", scale);
+			failures++;
+		}
+		free(u.buf);
+	}
+	/* A glyph's pixels and the gap: 'H' at scale 2 sets its left column, not the gap. */
+	gfx_text(&t.s, gfx_surface_rect(&t.s), 0, 0, "H", 1, 2, 1);
+	check(at(&t, 0, 0) == 1 && at(&t, 1, 1) == 1 && at(&t, 2, 0) == 7 && at(&t, 10, 0) == 7 &&
+		  at(&t, 11, 0) == 7,
+	      "text: 'H' drawn wrong");
+
+	/* Bad scales draw nothing. */
+	struct test_surface u = make(30, 20, 7);
+
+	check(!gfx_text(&u.s, gfx_surface_rect(&u.s), 0, 0, "A", 1, 0, 1),
+	      "text: scale 0 accepted");
+	check(!gfx_text(&u.s, gfx_surface_rect(&u.s), 0, 0, "A", 1, GFX_TEXT_SCALE_MAX + 1, 1),
+	      "text: a too-large scale accepted");
+	check(text_ok(&u, R(0, 0, 0, 0), 0, 0, "", 0, 1, 1, 7), "text: a refused call drew");
+	check(gfx_text(&u.s, gfx_surface_rect(&u.s), 0, 0, NULL, 0, 1, 1),
+	      "text: an empty string refused");
+	free(u.buf);
+	free(t.buf);
+
+	/* Far-out positions and a huge length: clipped, no wrap-around, quick. */
+	static const s32 far[][2] = {{-0x7fffffff - 1, 0}, {0x7fffffff, 0},  {0, 0x7fffffff},
+				     {0, -0x7fffffff - 1}, {-0x7ffffff0, 5}, {-50, -5}};
+	static char many[4096];
+
+	for (usize i = 0; i < sizeof(many); i++)
+		many[i] = (char)(' ' + i % 95);
+	for (unsigned i = 0; i < sizeof(far) / sizeof(far[0]); i++) {
+		struct test_surface v = make(60, 30, 7);
+
+		gfx_text(&v.s, gfx_surface_rect(&v.s), far[i][0], far[i][1], many, sizeof(many), 3,
+			 2);
+		if (!text_ok(&v, gfx_surface_rect(&v.s), far[i][0], far[i][1], many, sizeof(many),
+			     3, 2, 7)) {
+			printf("text: wrong at %d,%d\n", far[i][0], far[i][1]);
+			failures++;
+		}
+		free(v.buf);
+	}
+
+	/* Random positions, clips, scales and strings against the model. */
+	bool ok = true;
+
+	for (int k = 0; k < 1000 && ok; k++) {
+		struct test_surface v = make(37, 23, 7);
+		struct gfx_rect clip = R(rnd(-10, 30), rnd(-10, 20), rnd(-5, 40), rnd(-5, 30));
+		s32 x = rnd(-60, 40), y = rnd(-40, 25);
+		u32 scale = (u32)rnd(1, 5);
+		char str[9];
+		usize len = (usize)rnd(0, 8);
+
+		for (usize i = 0; i < len; i++)
+			str[i] = (char)rnd(0, 130);
+		gfx_text(&v.s, clip, x, y, str, len, scale, 3);
+		ok = text_ok(&v, clip, x, y, str, len, scale, 3, 7);
+		if (!ok)
+			printf("text: random case %d wrong (at %d,%d, scale %u)\n", k, x, y, scale);
+		free(v.buf);
+	}
+	check(ok, "text: random cases differ from the model");
+}
+
 int main(void)
 {
 	test_intersect();
@@ -320,6 +427,7 @@ int main(void)
 	test_line();
 	test_blit();
 	test_random();
+	test_text();
 	if (failures) {
 		printf("gfx_test: %d failure(s)\n", failures);
 		return 1;

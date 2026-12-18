@@ -11,6 +11,7 @@
 #ifndef WYRM_LIB_GFX_H
 #define WYRM_LIB_GFX_H
 
+#include "lib/font.h"
 #include "types.h"
 
 #ifndef __ASSEMBLY__
@@ -60,6 +61,23 @@ void gfx_blit(struct gfx_surface *dst, struct gfx_rect clip, s32 x, s32 y,
  * mouse pointer drawn over the screen. */
 void gfx_blit_key(struct gfx_surface *dst, struct gfx_rect clip, s32 x, s32 y,
 		  const struct gfx_surface *src, struct gfx_rect src_r, u32 key);
+
+/* Largest text scale: each font pixel at most this many screen pixels wide and high. */
+#define GFX_TEXT_SCALE_MAX 16u
+
+/* Pixels from one character to the next at scale (the glyph and a one-pixel gap). */
+#define GFX_TEXT_ADVANCE(scale) ((FONT_WIDTH + 1u) * (scale))
+
+/*
+ * Draw the len characters of s (lib/font.c, a box for those without a glyph) in color
+ * with the first glyph's top-left pixel at (x, y), each font pixel a scale x scale
+ * square, inside clip (lib/gfx_text.c). Only the glyphs' pixels are drawn; what lies
+ * between them is left as it was. Returns false (drawing nothing) if scale is 0 or above
+ * GFX_TEXT_SCALE_MAX. Characters wholly outside clip cost almost nothing, so len may be
+ * large.
+ */
+bool gfx_text(struct gfx_surface *dst, struct gfx_rect clip, s32 x, s32 y, const char *s, usize len,
+	      u32 scale, u32 color);
 
 #endif /* !__ASSEMBLY__ */
 
