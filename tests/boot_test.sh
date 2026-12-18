@@ -179,7 +179,7 @@ KEYS_TEXT='Hello, Wyrm OS! a+b=(c) "ok"? [x]_y'
 # The shell's prompt (include/shell.h), and the commands the shell run types ("\b" is
 # Backspace: "echo Hi theX\bre" must print "Hi there").
 SHELL_PROMPT="wyrm> "
-SHELL_INPUT='version\nls\ncat HELLO.TXT\ncat CONTROL.TXT\nrun HELLO.BIN 41\necho Hi theX\bre\nbogus\n'
+SHELL_INPUT='version\nls\ncat HELLO.TXT\ncat CONTROL.TXT\nrun HELLO.BIN 41\necho Hi theX\bre\nbogus\nclear\necho screen  cleared\n'
 
 # Screen mode of both boards (board/*/board.h), the console's character cell height and
 # background color (include/fbcon.h), and the banner the kernel prints first.
@@ -325,7 +325,21 @@ random_expect() {
 # the screen (the pc), it has scrolled: the three lines that should now be at the top
 # are taken from the serial log, which gets the same text. Sets screen_bad.
 check_screen() {
-    if [ -z "$variant" ] || [ "$variant" = el2 ] || [ "$run" = virt-uefidt ] ||
+    if [ -n "$screen_lines" ]; then
+        # the run says what the top rows show: compare just those
+        sw=$SCREEN_W sh_=$SCREEN_H
+        [ "$board" = pc ] && sw=1280 sh_=800
+        ref="$LOG_DIR/screen-ref-$run.ppm"
+        top1=${screen_lines%%|*} top2=${screen_lines#*|}
+        if build/host/fbcon_test render "$ref" $sw $sh_ "$top1" "$top2"; then
+            screen_bad=$($PYTHON tests/screen_check.py "$qmp" "$LOG_DIR/screen-$run.ppm" \
+                $sw $sh_ --ref "$ref" 0 $((2 * CELL_H)) \
+                "$((sw - 1)),$((sh_ - 1))=$CONSOLE_BG" 2>&1) ||
+                screen_bad=${screen_bad:-"screen check failed"}
+        else
+            screen_bad="cannot render the reference screen"
+        fi
+    elif [ -z "$variant" ] || [ "$variant" = el2 ] || [ "$run" = virt-uefidt ] ||
         [ "$run" = virt-uefi ]; then
         ref="$LOG_DIR/screen-ref-$run.ppm"
         # pc: the screen mode OVMF picks in QEMU (1280x800); virt-uefidt: the one edk2
@@ -370,6 +384,7 @@ for run in $RUNS; do
     [ "$board" = pc ] && timeout=$PC_BOOT_TIMEOUT
     type_when=
     type_text=
+    screen_lines=
     type_device=
     pointer_steps=
     must_exit=
@@ -1225,7 +1240,14 @@ for run in $RUNS; do
             "$(ls_line CONTROL.TXT)" "$(ls_line HELLO.TXT)" "$(ls_line NOTES.TXT)" "4 files" \
             "Hello from the Wyrm OS test disk!" \
             "A file with terminal control bytes: ?[2J? must reach the screen as ?[2J?." \
-            "[HELLO.BIN exited with code 42]" "Hi there")
+            "[HELLO.BIN exited with code 42]" "Hi there" \
+            "${SHELL_PROMPT}clear" "screen cleared")
+        # clear: the screen then holds only what came after it, from its top row (the
+        # echo joins its words with one space, so "screen cleared" is its output, not
+        # the typed line)
+        screen_lines="${SHELL_PROMPT}echo screen  cleared|screen cleared"
+        # typing takes a moment per key (tests/send_keys.py): more time for the input
+        timeout=$((timeout + 10))
         ;;
     poweroff)
         # pc only: poweroff at the shell must switch the machine off through ACPI (the

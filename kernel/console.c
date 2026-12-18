@@ -75,6 +75,21 @@ void console_write_untrusted(const char *buf, usize len)
 	}
 }
 
+/* ECMA-48 control sequences: erase the whole display, then cursor to row 1, column 1. */
+#define CONSOLE_SERIAL_CLEAR "\x1b[2J\x1b[H"
+
+void console_clear(void)
+{
+	for (const char *s = CONSOLE_SERIAL_CLEAR; *s; s++)
+		hal_console_putc(*s);
+
+	unsigned long flags = arch_irq_save();
+
+	if (on_screen)
+		fbcon_clear(&screen);
+	arch_irq_restore(flags);
+}
+
 void console_init(void)
 {
 	kprintf_set_output(console_sink, NULL);

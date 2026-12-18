@@ -153,6 +153,25 @@ static void test_console(void)
 	check(pixel(&fb, fb.width - 1, fb.height - 1) == FBCON_BG &&
 		  pixel(&fb, fb.width - 1, 0) == FBCON_BG,
 	      "console: drew outside its cells");
+
+	/* Clearing empties every cell and the strips, and the cursor goes to the top left. */
+	fbcon_clear(&con);
+	bool blank = true;
+
+	for (u32 y = 0; y < fb.height; y++)
+		for (u32 x = 0; x < fb.width; x++)
+			blank = blank && pixel(&fb, x, y) == FBCON_BG;
+	for (usize i = 0; i < 12; i++)
+		blank = blank && cells[i] == ' ';
+	check(blank, "console: clear left text behind");
+	check(con.cx == 0 && con.cy == 0, "console: cursor not at the top left after clear");
+	fbcon_putc(&con, 'Q');
+	check(cell_shows(&fb, 0, 0, 'Q') && con.cx == 1 && con.cy == 0,
+	      "console: text after clear not at the top left");
+	/* The cells must stay emptied: a scroll redraws from them. */
+	puts_con(&con, "\n\n\n");
+	check(cell_shows(&fb, 0, 0, ' ') && cell_shows(&fb, 1, 1, ' '),
+	      "console: old text came back after clear");
 }
 
 /* Draw lines on a w x h console and write the screen as a binary PPM. */

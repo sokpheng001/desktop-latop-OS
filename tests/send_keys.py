@@ -52,6 +52,9 @@ def main():
         keys = [{"type": "qcode", "data": k} for k in keys_for(c)]
         if not slow:
             cmds.append({"execute": "send-key", "arguments": {"keys": keys, "hold-time": 20}})
+            # QEMU queues a key's press, hold and release and drops keys once its input
+            # queue is full: wait about one hold before the next key, so long texts arrive
+            cmds.append(None)
             continue
         # one change per event, then a pause of a few polling periods
         for down, order in ((True, keys), (False, keys[::-1])):

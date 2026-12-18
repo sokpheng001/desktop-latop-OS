@@ -53,6 +53,10 @@ bool fbcon_init(struct fbcon *con, const struct fb *fb, char *cells, usize ncell
  */
 void fbcon_putc(struct fbcon *con, char c);
 
+/* Empty every cell, paint the whole screen in the background color and put the cursor
+ * at the top left. */
+void fbcon_clear(struct fbcon *con);
+
 #endif /* !__ASSEMBLY__ */
 
 #endif /* WYRM_FBCON_H */

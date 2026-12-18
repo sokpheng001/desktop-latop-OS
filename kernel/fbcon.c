@@ -53,13 +53,20 @@ bool fbcon_init(struct fbcon *con, const struct fb *fb, char *cells, usize ncell
 	con->cells = cells;
 	con->cols = fb->width / FBCON_CELL_W;
 	con->rows = fb->height / FBCON_CELL_H;
+	fbcon_clear(con);
+	return true;
+}
+
+void fbcon_clear(struct fbcon *con)
+{
+	usize n = (usize)con->cols * con->rows;
+
+	for (usize i = 0; i < n; i++)
+		con->cells[i] = ' ';
 	con->cx = 0;
 	con->cy = 0;
-	for (usize i = 0; i < need; i++)
-		cells[i] = ' ';
 	/* Also the strips right of and below the last whole cells. */
-	fb_fill_rect(fb, 0, 0, fb->width, fb->height, FBCON_BG);
-	return true;
+	fb_fill_rect(con->fb, 0, 0, con->fb->width, con->fb->height, FBCON_BG);
 }
 
 /* Move every line up by one and clear the last. */

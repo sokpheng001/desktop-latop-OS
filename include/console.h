@@ -30,6 +30,14 @@ void console_write(const char *buf, usize len);
 void console_write_untrusted(const char *buf, usize len);
 
 /*
+ * Clear the console: the screen, if one is attached, is emptied with the cursor at the
+ * top left, and the serial terminal is sent the same request (ECMA-48 "erase in
+ * display" ESC [ 2 J, then "cursor position" ESC [ H). Only the kernel can do this:
+ * console_write_untrusted never lets ESC through.
+ */
+void console_clear(void);
+
+/*
  * Also show console output on the screen fb (needs the heap). The output written so far
  * is replayed first (the last CONSOLE_EARLY_LOG bytes of it), so the screen shows the
  * boot messages too. Returns false if the screen is too small or out of memory.

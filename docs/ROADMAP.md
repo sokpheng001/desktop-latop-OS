@@ -176,7 +176,7 @@ machines on Apple Silicon Macs have, finding its hardware through ACPI.
 Goal: a graphical desktop that can be booted and used with a mouse and keyboard in VMware,
 VirtualBox, UTM and Parallels: a pointer, windows, a terminal window and first apps. Each
 step is checked by boot runs with screen dumps.
-- [ ] Shell command `clear`: empty the text console and put the prompt at the top
+- [x] Shell command `clear`: empty the text console and put the prompt at the top
 - [ ] Drawing, part 1: a back buffer in memory, with only the changed rectangles copied to the screen; rectangles, lines and bitmaps clipped to a rectangle; host-tested
 - [ ] Drawing, part 2: the mouse pointer drawn on the screen and moved by the mouse or tablet, with what lies under it restored; a boot run with a screen dump
 - [ ] Drawing, part 3: text in any colour at any position, and a larger font for high-resolution screens
