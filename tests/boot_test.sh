@@ -871,6 +871,9 @@ for run in $RUNS; do
         # EDK II".)
         make_args="BOARD=virt uefi"
         uefi_aa64=1
+        # edk2 takes several seconds to start before the loader runs (6 to 8 of the 10
+        # here, more on slower machines such as the CI's), as on the pc: allow longer
+        timeout=$((timeout + 10))
         if [ "$variant" = uefihvf ]; then
             if [ "$(sysctl -n kern.hv_support 2>/dev/null)" != 1 ] ||
                 ! $QEMU -accel help 2>/dev/null | grep -qx hvf; then

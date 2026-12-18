@@ -14,6 +14,7 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Fixed
+- The AArch64 UEFI boot runs get 10 more seconds: edk2 alone takes 6 to 8 of their 10 seconds to start, and on the CI's slower machine `virt-uefisata` ran out of time while its kernel was still starting. Only the waiting time changes; every check stays the same
 - The `pc` kernel mapped four times the framebuffer (the row length, already in bytes, was multiplied by 4 again), so the mapping reached past the screen into other devices' registers. On a 1920x1080 screen it covered the AHCI controller's registers, whose driver then could not map them, and the disk was lost. Only the framebuffer is mapped now; the new `pc-fullhd` boot run found it and checks it (with the old mapping it fails)
 
 ### Changed
